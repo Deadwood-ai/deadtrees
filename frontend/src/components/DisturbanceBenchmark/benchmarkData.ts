@@ -5,6 +5,7 @@ import type {
   IBenchmarkSite,
   IBenchmarkSiteSummary,
   PlanetSeriesBasis,
+  BenchmarkResampling,
 } from "./types";
 
 export const CONTEXT_SOURCES: ContextSource[] = ["planet", "google", "esri"];
@@ -131,11 +132,24 @@ export function orderedBenchmarkProducts(products: IBenchmarkProduct[]) {
 export function availablePredictions(
   site: Pick<IBenchmarkSite, "products">,
   products: IBenchmarkProduct[],
+  resampling: BenchmarkResampling = "bilinear",
 ) {
   return orderedBenchmarkProducts(products).flatMap((product) => {
-    const evaluation = site.products.find((item) => item.id === product.id);
+    const base = site.products.find((item) => item.id === product.id);
+    const evaluation =
+      product.id === "dte" || product.id === "tc"
+        ? (base?.resamplingVariants?.[resampling] ??
+          (resampling === "bilinear" ? base : undefined))
+        : base;
     return evaluation?.available && evaluation.prediction
-      ? [{ product, evaluation }]
+      ? [
+          {
+            product: evaluation.definition
+              ? { ...product, definition: evaluation.definition }
+              : product,
+            evaluation,
+          },
+        ]
       : [];
   });
 }

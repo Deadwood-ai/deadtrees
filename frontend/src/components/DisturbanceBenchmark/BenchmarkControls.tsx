@@ -3,8 +3,53 @@ import {
   MinusOutlined,
   PlusOutlined,
   RightOutlined,
+  InfoCircleOutlined,
 } from "@ant-design/icons";
-import { Button, Space } from "antd";
+import { Button, Popover, Radio, Space } from "antd";
+import type { BenchmarkResampling } from "./types";
+
+export function BenchmarkResamplingControl({
+  value,
+  onChange,
+}: {
+  value: BenchmarkResampling;
+  onChange: (value: BenchmarkResampling) => void;
+}) {
+  return (
+    <div className="db-resampling-control">
+      <Radio.Group
+        size="small"
+        value={value}
+        aria-label="Product resampling"
+        onChange={(event) =>
+          onChange(event.target.value as BenchmarkResampling)
+        }
+      >
+        <Radio.Button value="bilinear">Bilinear</Radio.Button>
+        <Radio.Button value="nearest">Nearest Neighbour</Radio.Button>
+      </Radio.Group>
+      <Popover
+        trigger={["hover", "focus", "click"]}
+        title="Product resampling"
+        content={
+          <p className="db-product-popover">
+            Applies to DTE and TCD at the same 10% threshold. Bilinear
+            interpolates neighbouring pixel values; nearest neighbour uses the
+            closest source pixel. Maps and scores switch together. Other
+            products are unchanged.
+          </p>
+        }
+      >
+        <Button
+          type="text"
+          size="small"
+          icon={<InfoCircleOutlined />}
+          aria-label="About product resampling"
+        />
+      </Popover>
+    </div>
+  );
+}
 
 /** Minus / value / plus / reset, for the tile size and the linked image zoom. */
 export function BenchmarkZoomControl({

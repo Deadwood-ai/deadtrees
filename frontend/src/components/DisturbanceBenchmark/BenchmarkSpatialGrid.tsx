@@ -4,12 +4,17 @@ import BenchmarkProductHeading from "./BenchmarkProductHeading";
 import BenchmarkScores from "./BenchmarkScores";
 import BenchmarkLayerControl from "./BenchmarkLayerControl";
 import { useBenchmarkAsset } from "./BenchmarkAccess";
-import { BenchmarkPager, BenchmarkZoomControl } from "./BenchmarkControls";
+import {
+  BenchmarkPager,
+  BenchmarkZoomControl,
+  BenchmarkResamplingControl,
+} from "./BenchmarkControls";
 import { availablePredictions, benchmarkDate } from "./benchmarkData";
 import type {
   IBenchmarkProduct,
   IBenchmarkSite,
   IBenchmarkEvaluation,
+  BenchmarkResampling,
 } from "./types";
 
 interface BenchmarkSpatialGridProps {
@@ -61,6 +66,12 @@ export default function BenchmarkSpatialGrid({
 }: BenchmarkSpatialGridProps) {
   const galleryImage = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
+  const [resampling, setResampling] = useState<BenchmarkResampling>("bilinear");
+  const hasResamplingVariants = site.products.some(
+    (product) =>
+      (product.id === "dte" || product.id === "tc") &&
+      product.resamplingVariants,
+  );
   const [active, setActive] = useState<number | null>(null);
   const [selectedLayers, setSelectedLayers] = useState<Record<string, number>>(
     {},
@@ -77,18 +88,20 @@ export default function BenchmarkSpatialGrid({
       subtitle: "Binary disturbance map: tree-cover loss and standing deadwood",
       image: site.referenceBinary || site.reference,
     },
-    ...availablePredictions(site, products).map(({ product, evaluation }) => ({
-      title: product.name,
-      product,
-      image:
-        evaluation.layers?.[selectedLayers[product.id] || 0]?.image ||
-        evaluation.prediction!,
-      background: site.drone,
-      backgroundPreview: site.dronePreview,
-      counts: evaluation.counts,
-      layers: evaluation.layers,
-      selectedLayer: selectedLayers[product.id] || 0,
-    })),
+    ...availablePredictions(site, products, resampling).map(
+      ({ product, evaluation }) => ({
+        title: product.name,
+        product,
+        image:
+          evaluation.layers?.[selectedLayers[product.id] || 0]?.image ||
+          evaluation.prediction!,
+        background: site.drone,
+        backgroundPreview: site.dronePreview,
+        counts: evaluation.counts,
+        layers: evaluation.layers,
+        selectedLayer: selectedLayers[product.id] || 0,
+      }),
+    ),
   ];
   const move = (step: number) =>
     setActive((current) =>
@@ -129,13 +142,25 @@ export default function BenchmarkSpatialGrid({
               )}
           </div>
         </div>
-        <BenchmarkZoomControl
-          value={zoom}
-          min={1}
-          max={3}
-          label="Image tile size"
-          onChange={setZoom}
-        />
+        <div className="db-spatial-controls">
+          <BenchmarkZoomControl
+            value={zoom}
+            min={1}
+            max={3}
+            label="Image tile size"
+            onChange={setZoom}
+          />
+          {hasResamplingVariants && (
+            <BenchmarkResamplingControl
+              value={resampling}
+              onChange={(value) => {
+                setActive(null);
+                setSelectedLayers({});
+                setResampling(value);
+              }}
+            />
+          )}
+        </div>
       </div>
       {site.dataWarnings?.map((warning) => (
         <Alert

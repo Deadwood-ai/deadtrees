@@ -21,13 +21,15 @@ export interface IBenchmarkSiteSummary {
   detail: string;
   datasetUrl?: string;
 }
-export interface IBenchmarkEvaluation {
+export type BenchmarkResampling = "bilinear" | "nearest";
+export interface IBenchmarkEvaluationResult {
   id: string;
   available: boolean;
   prediction?: string;
   reason?: string;
   source?: string;
   metricNote?: string;
+  definition?: string;
   counts?: { tp: number; fp: number; fn: number; tn: number };
   layers?: {
     image: string;
@@ -37,6 +39,12 @@ export interface IBenchmarkEvaluation {
     source: string;
     band: number;
   }[];
+}
+export interface IBenchmarkEvaluation extends IBenchmarkEvaluationResult {
+  /** Complete alternative evaluations; masks and counts must be selected together. */
+  resamplingVariants?: Partial<
+    Record<BenchmarkResampling, IBenchmarkEvaluationResult>
+  >;
 }
 export type BenchmarkIndex = "ndvi" | "ndii" | "evi" | "kndvi";
 export type ContextSource = "planet" | "google" | "esri";

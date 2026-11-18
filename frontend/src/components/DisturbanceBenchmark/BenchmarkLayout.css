@@ -127,6 +127,19 @@
   margin: 6px 0 7px;
   line-height: 1.3;
 }
+.db-spatial-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+  max-width: 100%;
+}
+.db-resampling-control {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
 .db-spatial-grid {
   /* --db-tile-zoom comes from the tile-size control. */
   --db-tile: calc(210px * var(--db-tile-zoom, 1));

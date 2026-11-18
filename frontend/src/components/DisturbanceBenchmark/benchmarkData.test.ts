@@ -114,3 +114,74 @@ describe("Planet GCC methods text", () => {
     expect(planetGccMethod(undefined)).toMatch(legacy);
   });
 });
+
+describe("product resampling selection", () => {
+  const products = ["dte", "tc", "da"].map((id) => ({
+    id,
+    name: id,
+    color: "#000",
+    resolution: "source",
+    definition: "default",
+  }));
+  const bilinear = { tp: 8, fp: 2, fn: 2, tn: 8 };
+  const nearest = { tp: 3, fp: 1, fn: 7, tn: 9 };
+  const source = {
+    products: products.map(({ id }) => ({
+      id,
+      available: true,
+      prediction: `${id}-bilinear.png`,
+      counts: bilinear,
+      resamplingVariants: {
+        nearest: {
+          id,
+          available: true,
+          prediction: `${id}-nearest.png`,
+          counts: nearest,
+          definition: "nearest evaluation",
+        },
+      },
+    })),
+  };
+  it("switches DTE and TCD masks, counts and definitions together, leaving DIST-ANN unchanged", () => {
+    const result = availablePredictions(source, products, "nearest");
+    for (const id of ["dte", "tc"]) {
+      const chosen = result.find(({ product }) => product.id === id)!;
+      expect(chosen.evaluation.prediction).toBe(`${id}-nearest.png`);
+      expect(chosen.evaluation.counts).toEqual(nearest);
+      expect(chosen.product.definition).toBe("nearest evaluation");
+    }
+    expect(
+      result.find(({ product }) => product.id === "da")!.evaluation.counts,
+    ).toEqual(bilinear);
+    expect(availablePredictions(source, products)[0].evaluation.counts).toEqual(
+      bilinear,
+    );
+  });
+  it("does not substitute bilinear results when the requested alternative is unavailable or absent", () => {
+    const unavailable = {
+      products: source.products.map((p) => ({
+        ...p,
+        resamplingVariants: { nearest: { id: p.id, available: false } },
+      })),
+    };
+    expect(
+      availablePredictions(unavailable, products, "nearest").map(
+        ({ product }) => product.id,
+      ),
+    ).toEqual(["da"]);
+    const legacy = {
+      products: source.products.map(({ id, prediction, counts }) => ({
+        id,
+        prediction,
+        counts,
+        available: true,
+      })),
+    };
+    expect(availablePredictions(legacy, products)).toHaveLength(3);
+    expect(
+      availablePredictions(legacy, products, "nearest").map(
+        ({ product }) => product.id,
+      ),
+    ).toEqual(["da"]);
+  });
+});
