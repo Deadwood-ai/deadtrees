@@ -520,6 +520,80 @@ def test_background_process_skips_ready_task_when_claim_is_lost(monkeypatch):
 	assert processed_tasks == []
 
 
+def test_failed_read_after_claim_requeues_the_unstarted_task(monkeypatch):
+	"""A DNS blip between claim and start must not fail the dataset as a crash (DT-1638)."""
+	task = QueueTask(
+		id=58378,
+		dataset_id=8570,
+		user_id='test-user',
+		task_types=[TaskTypeEnum.georef_check_v1],
+		priority=1,
+		is_processing=False,
+		current_position=1,
+		estimated_time=0.0,
+	)
+	claimed_task = task.model_copy(update={'is_processing': True, 'claimed_by': 'worker-a'})
+	active = {'task': None}
+	released, failed, processed = [], [], []
+
+	def _claim_task(token, current_task, worker_id):
+		active['task'] = claimed_task
+		return claimed_task
+
+	def _release(token, current_task):
+		released.append(current_task.id)
+		active['task'] = None
+
+	class _FailingStatusClient:
+		"""The first status read hits a DNS blip; later reads see the idle status."""
+
+		reads = 0
+
+		def table(self, name):
+			_FailingStatusClient.reads += 1
+			if _FailingStatusClient.reads == 1:
+				raise RuntimeError('[Errno -3] Temporary failure in name resolution')
+			return self
+
+		def select(self, columns):
+			return self
+
+		def eq(self, field, value):
+			return self
+
+		def execute(self):
+			return type('Response', (), {'data': [{'current_status': 'idle', 'has_error': False}]})()
+
+		def __enter__(self):
+			return self
+
+		def __exit__(self, exc_type, exc, tb):
+			return False
+
+	monkeypatch.setattr(processor_module, 'login_verified', lambda username, password: ('token', {'id': 'processor'}))
+	monkeypatch.setattr(processor_module, 'get_worker_id', lambda: 'worker-a')
+	monkeypatch.setattr(processor_module, 'get_active_task', lambda token, worker_id: active['task'])
+	monkeypatch.setattr(processor_module, 'get_next_task', lambda token: task if not released else None)
+	monkeypatch.setattr(processor_module, 'is_dataset_uploaded_or_processed', lambda current_task, token: (True, False))
+	monkeypatch.setattr(processor_module, 'claim_task', _claim_task)
+	monkeypatch.setattr(processor_module, 'release_queue_task', _release)
+	monkeypatch.setattr(processor_module, '_fail_crashed_task', lambda token, current_task, status: failed.append(current_task.id))
+	monkeypatch.setattr(processor_module, 'process_task', lambda current_task, token: processed.append(current_task))
+	monkeypatch.setattr(processor_module, '_reconcile_processing_notifications_safely', lambda: None)
+	monkeypatch.setattr(processor_module, '_kill_dangling_dataset_resources', lambda dataset_id: None)
+	monkeypatch.setattr(processor_module, 'use_client', lambda token: _FailingStatusClient())
+
+	with pytest.raises(RuntimeError, match='name resolution'):
+		background_process()
+
+	# The continuous loop calls again; the leftover claim is this process's own.
+	background_process()
+
+	assert released == [task.id]
+	assert failed == []
+	assert task.id not in processor_module._unstarted_claims
+
+
 class _RecordingQueueQuery:
 	def __init__(self, calls):
 		self.calls = calls
