@@ -97,6 +97,10 @@ def _set_inflight_task(task: QueueTask | None) -> None:
 # container crash, because the process that saw the error is still running.
 _unrecorded_failures: dict[int, tuple[str, str]] = {}
 
+# Queue rows this process claimed but has not handed to process_task yet. If a
+# read in between fails (a DNS blip), nothing ran, so recovery requeues them.
+_unstarted_claims: set[int] = set()
+
 # Set once an orderly shutdown has started. The handler's SystemExit can be
 # replaced by an error raised while a stage unwinds (for example paramiko
 # reporting "Garbage packet received" when an interrupted SFTP transfer is
@@ -783,6 +787,7 @@ def background_process() -> BackgroundProcessResult:
 	   a leftover active row means either a failure this process could not record
 	   yet (it is recorded now with its real error) or a hard kill (SIGKILL/OOM)
 	   or hard crash:
+	   - If this process claimed the row but never started it, it is requeued.
 	   - If the status is idle and all requested stages are done, the row is just removed.
 	   - Otherwise it is a genuine, non-retryable crash: the dataset is marked
 	     errored, a Linear issue is filed, and the task is removed from the queue.
@@ -814,6 +819,10 @@ def background_process() -> BackgroundProcessResult:
 		# can become long-running, so host maintenance does not stop healthy work.
 		clear_loop_unhealthy()
 		active_recovery_attempted = True
+		if active_task is not None and active_task.id in _unstarted_claims:
+			release_queue_task(token, active_task)
+			_unstarted_claims.discard(active_task.id)
+			continue
 		if active_task is not None:
 			logger.warning(
 				f'Found stale active queue task {active_task.id} for dataset {active_task.dataset_id}; '
@@ -941,8 +950,10 @@ def background_process() -> BackgroundProcessResult:
 			_reconcile_processing_notifications_safely()
 			return BackgroundProcessResult.IDLE
 
+		_unstarted_claims.add(task.id)
 		claimed_task = claim_task(token, task, worker_id)
 		if claimed_task is None:
+			_unstarted_claims.discard(task.id)
 			logger.info(
 				f'Skipping queue task {task.id}; another worker claimed it first',
 				LogContext(
@@ -961,6 +972,7 @@ def background_process() -> BackgroundProcessResult:
 		with use_client(token) as client:
 			status_resp = client.table(settings.statuses_table) \
 				.select('*').eq('dataset_id', task.dataset_id).execute()
+		_unstarted_claims.discard(task.id)
 
 		if status_resp.data:
 			status = status_resp.data[0]
