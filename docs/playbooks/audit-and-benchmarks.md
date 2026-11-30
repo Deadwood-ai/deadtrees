@@ -82,9 +82,11 @@ the same: a new ortho asks the dataset evaluation again (a georeferencing answer
 Keys: Enter next step (in the tile view: save and go on), Shift+Enter back, Ctrl+S save,
 Ctrl+Enter save and next (the next dataset opens on the same step). In step 1: 1 OK, 2
 Exclude, Q W E R T I O an exclude reason, B benchmark (operators).
-In the tile view: ← → tiles, Tab next tile without an answer, ↑ ↓ problem, Y N U yes,
-no or unsure, 1 2 3 4 OK, minor, major, ambiguous (and save), T raw or prediction, V side by
-side, - + prediction opacity, M map, B benchmark (operators).
+In the tile view: ← → tiles, Tab next tile without an answer, A S D F G a failure mode yes
+or no (in list order), O other failure mode (in your words; Escape leaves the field), 1 2 3 4
+OK, minor, major, ambiguous, Enter save and next, T raw or prediction, V side by side, - +
+prediction opacity, M map, B benchmark (operators). Minor and major save only with a failure
+mode: one ticked yes or one in your words.
 
 ## Benchmarks
 
