@@ -42,7 +42,7 @@ export default function AuditCropReview({ datasetId, section, evidence, reviews,
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
-	const onAnswer = async (id: number, answer: Pick<TileReviewInput, "verdict" | "problems">, inBenchmark: boolean) => {
+	const onAnswer = async (id: number, answer: Pick<TileReviewInput, "verdict" | "problems" | "note">, inBenchmark: boolean) => {
 		try {
 			// the answer judges the prediction the tile shows
 			const prediction = modelViewImage(evidence, id, OVERLAY[layer])?.prediction_label_id ?? null;

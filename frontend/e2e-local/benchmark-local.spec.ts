@@ -229,9 +229,11 @@ test.describe("benchmark labeling", () => {
     await expect(page.getByText("Labeled blind")).toBeVisible();
     await expect(page.getByTestId("audit-crop-findings")).toHaveCount(0);
 
-    // dead trees missed: yes, and major saves the tile; the deadwood benchmark asks nothing of tree cover
-    await page.keyboard.press("y");
+    // A: dead trees missed yes, 3 major, Enter saves the tile; the deadwood benchmark asks nothing of tree cover
+    await page.keyboard.press("a");
     await page.keyboard.press("3");
+    expect(saved).toHaveLength(0);
+    await page.keyboard.press("Enter");
     await expect.poll(() => saved.length).toBe(1);
     expect(saved[0]).toEqual(
       expect.objectContaining({ dataset_id: 503, tile_id: 103, layer: "deadwood", prediction_label_id: 7001, verdict: "major", problems: { m1_dead_missed: true }, in_benchmark: true }),
@@ -242,6 +244,7 @@ test.describe("benchmark labeling", () => {
     await expect(page.getByTestId("crop-images").getByRole("img").first()).toHaveAttribute("src", /bench\/1040\.png/);
     await expect(page.getByText("Labeled blind")).toBeVisible();
     await page.keyboard.press("4");
+    await page.keyboard.press("Enter");
     await expect.poll(() => saved.length).toBe(2);
     expect(saved[1]).toMatchObject({ layer: "deadwood", verdict: "ambiguous", tile_id: 104, in_benchmark: true });
     // no tile left that is not in the benchmark
@@ -269,6 +272,7 @@ test.describe("benchmark labeling", () => {
     await expect(page.getByTestId("crop-images").getByRole("img")).toHaveCount(2);
     await expect(page.getByText("Tree cover prediction").first()).toBeVisible();
     await page.keyboard.press("1");
+    await page.keyboard.press("Enter");
     await expect.poll(() => saved.length).toBe(1);
     expect(saved[0]).toMatchObject({ layer: "forest_cover", verdict: "ok", prediction_label_id: 7002, in_benchmark: true });
     expect(drawn()[0]).toEqual([]);
@@ -317,9 +321,16 @@ test.describe("benchmark labeling", () => {
     await expect(page.getByTestId("crop-position")).toHaveText("Crop 1 of 2");
     await expect(page.getByTestId("benchmark-labeled-by")).toContainText("second-labeler");
     await expect(page.getByTestId("audit-crop-findings").first()).toContainText("Luna");
+    // major needs a failure mode: none of the listed ones, so O and in your own words
     await page.keyboard.press("3");
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("crop-failure-mode-needed")).toBeVisible();
+    expect(saved).toHaveLength(0);
+    await page.keyboard.press("o");
+    await page.keyboard.type("Crown shadows marked dead");
+    await page.keyboard.press("Enter");
     await expect.poll(() => saved.length).toBe(1);
-    expect(saved[0]).toMatchObject({ tile_id: 101, layer: "deadwood", verdict: "major", in_benchmark: true });
+    expect(saved[0]).toMatchObject({ tile_id: 101, layer: "deadwood", verdict: "major", problems: {}, note: "Crown shadows marked dead", in_benchmark: true });
     // every tile in review has a label: saving goes on to the next one in the list
     await expect(page.getByTestId("crop-position")).toHaveText("Crop 2 of 2");
     await page.keyboard.press("ArrowLeft");
