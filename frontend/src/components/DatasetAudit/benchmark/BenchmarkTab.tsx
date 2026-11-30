@@ -93,7 +93,7 @@ function openColumn<T extends IBenchmarkTarget>(onOpen: (t: T) => void): Columns
 		key: "open",
 		width: 80,
 		render: (_, t) => (
-			<Button size="small" onClick={() => onOpen(t)}>
+			<Button type="primary" size="small" onClick={() => onOpen(t)}>
 				Open
 			</Button>
 		),
