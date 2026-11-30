@@ -72,7 +72,7 @@ const NO_CALL = "#d1d5db";
 /** The crop review: a crop large with its prediction, the strip of all crops, what the models saw
  * and your answer per error type. The audit's prediction steps and the benchmark use it alike.
  * Keys: ← → crops, Tab next without your answer, T raw or prediction,
- * V side by side, - + prediction opacity (also [ ]), A S D F G an error type yes or no, O the
+ * V side by side, - + prediction opacity (also [ ]), A S D F G H an error type yes or no, O the
  * other failure mode, 1 2 3 4 decision, Enter save and on, B benchmark in or out, M map. */
 export default function CropReviewer(props: CropReviewerProps) {
 	const { crops, layer, imageOf, judgements, decidingJudgement, mine, cropId, onSelectCrop, onAnswer, onDone, benchmark, onShowMap, header, active, disabled, blind, onSkip } = props;
@@ -163,7 +163,7 @@ export default function CropReviewer(props: CropReviewerProps) {
 	const benchmarkName = `${LAYER_LABELS[layer].toLowerCase()} benchmark`;
 	/** A verdict key only decides; Enter saves. */
 	const verdictKey = (verdict: AuditVerdict) => () => void edit((d) => withVerdict(d, verdict, layer));
-	// A S D F G: the layer's error types in list order
+	// A S D F G H: the layer's error types in list order
 	const modeKeys = Object.fromEntries(LAYER_MODES[layer].map((mode, i) => [MODE_KEYS[i], () => void edit((d) => toggledProblem(d, mode))]));
 	// Enter saves a crop you have not answered or changed since; on an answered one it goes on to
 	// the next crop without your answer, and once there is none, to the next step
@@ -342,7 +342,10 @@ export default function CropReviewer(props: CropReviewerProps) {
 						>
 							Save and next (Enter)
 						</Button>
-						<div className="text-[11px] text-gray-500">A S D F G failure mode yes or no · O other · 1 2 3 4 decision · Enter save and next</div>
+						<div className="text-[11px] text-gray-500">
+							{MODE_KEYS.slice(0, LAYER_MODES[layer].length).join(" ").toUpperCase()} failure mode yes or no · O other · 1 2 3 4 decision · Enter save and
+							next
+						</div>
 					</div>
 				)}
 			</aside>

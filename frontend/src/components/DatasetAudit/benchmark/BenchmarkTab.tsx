@@ -11,7 +11,8 @@ import { SectionLoadError } from "../../SectionStates";
 
 const VERDICT_COLOR: Record<AuditVerdict, string> = { ok: "green", minor: "gold", major: "red", ambiguous: "purple", not_assessable: "default" };
 
-const when = (iso: string | undefined) => (iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "–");
+const when = (iso: string | undefined) =>
+	iso ? new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "–";
 
 /** The Benchmark tab of the audit: per benchmark (prediction quality has one per layer) Label new
  * random tiles or datasets (operators; each joins with its label), Review existing labels, and

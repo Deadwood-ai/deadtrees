@@ -60,6 +60,10 @@ lying wood, deadwood artifacts; trees missed, forest on non-trees, gaps between 
 identified (`m9_fc_gaps_filled`), forest artifacts. Lying wood is never deadwood. Filled
 gaps alone make the forest layer minor at most.
 
+Reviewers answer two more (DT-1642) that the judges do not yet: dead branches not fully
+labeled (`m10_dw_branches_partial`) and parts of trees not labeled (`m11_fc_trees_partial`).
+Their answers show how often a prediction stops short of a crown before a prompt asks for it.
+
 Version v2 (DT-1560): in v1 a forest prediction that filled the tile showed only a faint
 gold tint with no edge, and the judges claimed most of the tile as trees missed. v2
 outlines each layer along the tile border too, draws the forest with a stronger fill and a
