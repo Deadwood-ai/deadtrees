@@ -76,7 +76,7 @@ def test_a_judge_may_call_a_layer_ambiguous():
 	reply = json.loads(_answer())
 	reply['forest']['verdict'] = 'ambiguous'
 	assert judge.parse('haiku', json.dumps(reply)).layers['forest'].verdict == 'ambiguous'
-	assert '"ambiguous"' in judge.PROMPT and judge.PROMPT_VERSION == 'pq-v7'
+	assert '"ambiguous"' in judge.PROMPT and judge.PROMPT_VERSION == 'pq-v8'
 
 
 def _tile(i, dw, fc):
@@ -624,6 +624,6 @@ def test_a_run_queued_for_the_older_version_fails_instead_of_being_judged_with_t
 
 	from processor.src.prediction_quality_v1 import handler
 
-	ctx = SimpleNamespace(run={'id': 5, 'dataset_id': 42}, version={'version': 'v2', 'config': {}})
-	with pytest.raises(ValueError, match='the run is of version v2; this code judges v3'):
+	ctx = SimpleNamespace(run={'id': 5, 'dataset_id': 42}, version={'version': 'v3', 'config': {}})
+	with pytest.raises(ValueError, match='the run is of version v3; this code judges v4'):
 		handler.handle(ctx)
