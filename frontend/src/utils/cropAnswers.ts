@@ -13,7 +13,7 @@ export interface ILayerDraft {
 }
 
 /** The keys that toggle the layer's error types, in LAYER_MODES order. */
-export const MODE_KEYS = ["a", "s", "d", "f", "g"] as const;
+export const MODE_KEYS = ["a", "s", "d", "f", "g", "h"] as const;
 
 /** The reviewer's starting point on a tile's layer: the check's call (the deciding model's
  * verdict) with the error types a model saw ticked yes (none on an ok call). Without a call:
