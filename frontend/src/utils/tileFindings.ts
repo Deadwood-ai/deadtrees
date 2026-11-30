@@ -1,8 +1,7 @@
 import type { AuditVerdict, IProblemScore, ITileJudgement, PredictionLayer } from "../types/auditChecks";
 import { judgeName } from "./auditChecks";
 
-/** The prediction check's error types (processor/src/prediction_quality_v1 vocabulary) in words.
- * The partly labeled ones (m10, m11) are the reviewers' alone: the judges do not answer them yet. */
+/** The prediction check's error types (processor/src/prediction_quality_v1 vocabulary) in words. */
 export const MODE_LABELS: Record<string, string> = {
 	m1_dead_missed: "Dead trees missed",
 	m2_dw_on_live_vegetation: "Deadwood on live trees",
