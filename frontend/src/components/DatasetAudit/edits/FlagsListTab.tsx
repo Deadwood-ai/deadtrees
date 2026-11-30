@@ -4,6 +4,7 @@ import type { ColumnsType } from "antd/es/table";
 import { useFlagsList, type FlagStatus, type IFlagRow } from "../../../hooks/useEditsAndFlags";
 import { SectionLoadError } from "../../SectionStates";
 import { datasetPlaceColumns } from "../list/auditListColumns";
+import { userName } from "./editColumns";
 
 const { Text } = Typography;
 
@@ -22,7 +23,7 @@ export default function FlagsListTab() {
 	const { data, isLoading, isError, refetch } = useFlagsList();
 	const rows = data?.rows ?? [];
 	const emails = data?.emails ?? {};
-	const reporter = (id: string) => emails[id]?.split("@")[0] ?? `${id.slice(0, 8)}…`;
+	const reporter = (id: string) => userName(emails, id);
 	const reporters = [...new Set(rows.map((r) => r.created_by))].sort((a, b) => reporter(a).localeCompare(reporter(b)));
 	const unsettled = rows.filter((r) => r.status !== "resolved").length;
 

@@ -2,10 +2,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "./useAuthProvider";
 import { useCanAudit } from "./useUserPrivileges";
 import { audit } from "./useAuditChecks";
-import { EDITS_LIST_KEY } from "./useEditsAndFlags";
+import { EDITS_LIST_KEY, emailsOf } from "./useEditsAndFlags";
 
 /** Labeling queue (audit.labeling_queue): the datasets auditors are to label, who
- * labels each and how far they are. Only an overview: a row changes nothing on the dataset. */
+ * labels each and how far they are. Only an overview: a row changes nothing on the dataset.
+ * The tab reads audit.labeling_queue_list: each row with its dataset's prediction edits. */
 
 export type LabelingStatus = "todo" | "in_progress" | "done";
 
@@ -23,10 +24,14 @@ export interface ILabelingRow {
 	dataset_id: number;
 	status: LabelingStatus;
 	assigned_to: string | null;
-	updated_by: string | null;
-	updated_at: string;
-	/** when labeling started: the first time the status left To do */
-	started_at: string | null;
+	/** the dataset's first and last prediction edit; null without edits */
+	first_edited_at: string | null;
+	last_edited_at: string | null;
+	/** who made the edits (user ids) */
+	editors: string[];
+	edits: number;
+	/** suggested edits waiting for a decision */
+	pending_edits: number;
 }
 
 /** An auditor or operator: who a dataset can be assigned to. */
@@ -44,19 +49,20 @@ function useAuditorEnabled() {
 	return !!user?.id && canAudit;
 }
 
-/** The datasets on the list by ID (auditors only). */
+/** The datasets on the list by ID, with the editors' emails (auditors only). */
 export function useLabelingQueue() {
 	const enabled = useAuditorEnabled();
 	return useQuery({
 		queryKey: LABELING_KEY,
 		queryFn: async () => {
 			const { data, error } = await audit()
-				.from("labeling_queue")
-				.select("dataset_id, status, assigned_to, updated_by, updated_at, started_at")
+				.from("labeling_queue_list")
+				.select("dataset_id, status, assigned_to, first_edited_at, last_edited_at, editors, edits, pending_edits")
 				.order("dataset_id")
 				.overrideTypes<ILabelingRow[], { merge: false }>();
 			if (error) throw error;
-			return data ?? [];
+			const rows = data ?? [];
+			return { rows, emails: await emailsOf(rows.flatMap((r) => r.editors)) };
 		},
 		enabled,
 		staleTime: 30_000,

@@ -14,6 +14,7 @@ import {
 	type LabelingStatus,
 } from "../../../hooks/useLabelingQueue";
 import { SectionLoadError } from "../../SectionStates";
+import { editorsColumn, editsColumn, userName } from "../edits/editColumns";
 
 const when = (iso: string) =>
 	new Date(iso).toLocaleString("en-GB", {
@@ -24,8 +25,6 @@ const when = (iso: string) =>
 		minute: "2-digit",
 	});
 
-const nameOf = (email: string | null | undefined) => (email ? email.split("@")[0] : null);
-
 /** Why the server refused to add a dataset, in words. */
 function addError(error: unknown, id: number) {
 	const code = (error as { code?: string }).code;
@@ -34,22 +33,20 @@ function addError(error: unknown, id: number) {
 	return `Not added: ${(error as { message?: string }).message ?? "please try again"}`;
 }
 
-/** The Labeling queue tab (Other): the datasets auditors are to label, with status,
- * assignee and the last change. Auditors add datasets by ID and take them off again; the list
+/** The Labeling queue tab (Other): the datasets auditors are to label, with status, assignee,
+ * and from the dataset's prediction edits when labeling started, the last edit, who edited and
+ * how many edits there are. Auditors add datasets by ID and take them off again; the list
  * is an overview and changes nothing on the datasets. */
 export default function LabelingQueueTab() {
-	const { data: rows = [], isLoading, isError, refetch } = useLabelingQueue();
+	const { data, isLoading, isError, refetch } = useLabelingQueue();
+	const rows = data?.rows ?? [];
 	const { data: labelers = [] } = useLabelers();
 	const add = useAddToLabelingQueue();
 	const update = useUpdateLabelingQueue();
 	const remove = useRemoveFromLabelingQueue();
 	const [input, setInput] = useState("");
 
-	const emailOf = new Map(labelers.map((l) => [l.id, l.email]));
-	const people = labelers.map((l) => ({
-		value: l.id,
-		label: nameOf(l.email) ?? l.id,
-	}));
+	const people = labelers.map((l) => ({ value: l.id, label: userName({ [l.id]: l.email }, l.id) }));
 	const counts = Object.fromEntries(LABELING_STATUSES.map((s) => [s.value, rows.filter((r) => r.status === s.value).length]));
 
 	const submit = async () => {
@@ -145,20 +142,18 @@ export default function LabelingQueueTab() {
 			title: "Started",
 			key: "started",
 			width: 190,
-			render: (_, r) => <span className="text-sm">{r.started_at ? when(r.started_at) : "–"}</span>,
-			sorter: (a, b) => (a.started_at ?? "").localeCompare(b.started_at ?? ""),
+			render: (_, r) => <span className="text-sm">{r.first_edited_at ? when(r.first_edited_at) : "–"}</span>,
+			sorter: (a, b) => (a.first_edited_at ?? "").localeCompare(b.first_edited_at ?? ""),
 		},
 		{
-			title: "Last updated",
-			key: "updated",
-			render: (_, r) => (
-				<span className="text-sm">
-					{when(r.updated_at)}
-					{r.updated_by && <span className="text-gray-600"> by {nameOf(emailOf.get(r.updated_by)) ?? "a former auditor"}</span>}
-				</span>
-			),
-			sorter: (a, b) => a.updated_at.localeCompare(b.updated_at),
+			title: "Last edit",
+			key: "last",
+			width: 190,
+			render: (_, r) => <span className="text-sm">{r.last_edited_at ? when(r.last_edited_at) : "–"}</span>,
+			sorter: (a, b) => (a.last_edited_at ?? "").localeCompare(b.last_edited_at ?? ""),
 		},
+		editorsColumn(rows, data?.emails ?? {}),
+		editsColumn<ILabelingRow>(),
 		{
 			key: "open",
 			width: 80,
