@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { MemoryRouter } from "react-router-dom";
 import type { ILabelingRow } from "../../../hooks/useLabelingQueue";
 
-const queue = vi.hoisted(() => ({ data: [] as ILabelingRow[], isLoading: false, isError: false, refetch: vi.fn() }));
+const queue = vi.hoisted(() => ({ data: { rows: [] as ILabelingRow[], emails: {} as Record<string, string | null> }, isLoading: false, isError: false, refetch: vi.fn() }));
 const add = vi.hoisted(() => vi.fn());
 const update = vi.hoisted(() => vi.fn());
 const remove = vi.hoisted(() => vi.fn());
@@ -25,9 +25,11 @@ const row = (dataset_id: number, patch: Partial<ILabelingRow> = {}): ILabelingRo
 	dataset_id,
 	status: "todo",
 	assigned_to: null,
-	updated_by: "u1",
-	updated_at: "2026-11-30T10:00:00Z",
-	started_at: null,
+	first_edited_at: null,
+	last_edited_at: null,
+	editors: [],
+	edits: 0,
+	pending_edits: 0,
 	...patch,
 });
 
@@ -54,7 +56,21 @@ beforeAll(() => {
 	});
 });
 beforeEach(() => {
-	queue.data = [row(5428, { status: "in_progress", assigned_to: "u1", started_at: "2026-11-29T09:00:00Z" }), row(5430)];
+	queue.data = {
+		rows: [
+			row(5428, {
+				status: "in_progress",
+				assigned_to: "u1",
+				first_edited_at: "2026-11-29T09:00:00Z",
+				last_edited_at: "2026-11-30T10:00:00Z",
+				editors: ["u2"],
+				edits: 12,
+				pending_edits: 3,
+			}),
+			row(5430),
+		],
+		emails: { u2: "abbas@example.com" },
+	};
 	add.mockReset().mockResolvedValue(undefined);
 	update.mockReset().mockResolvedValue(undefined);
 	remove.mockReset().mockResolvedValue(undefined);
@@ -62,13 +78,18 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("LabelingQueueTab", () => {
-	it("lists each dataset with its status counts, who changed it last and an Open link", () => {
+	it("lists each dataset with its status counts, its first and last edit, the editors and an Open link", () => {
 		show();
 		const rows = screen.getAllByRole("row").slice(1);
 		expect(rows).toHaveLength(2);
 		expect(within(rows[0]).getByText("5428")).toBeTruthy();
-		expect(within(rows[0]).getByText(/by belqis/)).toBeTruthy();
-		expect(within(rows[1]).getByText("–")).toBeTruthy();
+		expect(within(rows[0]).getByText("abbas")).toBeTruthy();
+		expect(within(rows[0]).getByText("12")).toBeTruthy();
+		expect(within(rows[0]).getByText("3 to decide")).toBeTruthy();
+		expect(within(rows[0]).getByText(/29 Nov 2026/)).toBeTruthy();
+		expect(within(rows[0]).getByText(/30 Nov 2026/)).toBeTruthy();
+		// no edits: first edit, last edit and editors all "–"
+		expect(within(rows[1]).getAllByText("–")).toHaveLength(3);
 		expect(screen.getByText("To do: 1")).toBeTruthy();
 		expect(screen.getByText("In progress: 1")).toBeTruthy();
 		expect(within(rows[0]).getByRole("link", { name: "Open" }).getAttribute("href")).toBe("/dataset/5428");

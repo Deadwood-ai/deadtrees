@@ -4,11 +4,11 @@ import type { ColumnsType } from "antd/es/table";
 import { useEditsList, type IEditsRow } from "../../../hooks/useEditsAndFlags";
 import { SectionLoadError } from "../../SectionStates";
 import { datasetPlaceColumns } from "../list/auditListColumns";
+import { editorsColumn, editsColumn } from "./editColumns";
 
 const { Text } = Typography;
 
 const when = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-const nameOf = (email: string | null | undefined, id: string) => (email ? email.split("@")[0] : `${id.slice(0, 8)}…`);
 
 /** The Edits tab (Other): every dataset with prediction edits, who made them, how many still wait
  * for a decision and whether the dataset is on the labeling queue. Open goes to the dataset's
@@ -18,46 +18,12 @@ export default function EditsListTab() {
 	const { data, isLoading, isError, refetch } = useEditsList();
 	const rows = data?.rows ?? [];
 	const emails = data?.emails ?? {};
-	const editorName = (id: string) => nameOf(emails[id], id);
-	const editors = [...new Set(rows.flatMap((r) => r.editors))].sort((a, b) => editorName(a).localeCompare(editorName(b)));
 	const pending = rows.filter((r) => r.pending_edits > 0).length;
 
 	const columns: ColumnsType<IEditsRow> = [
 		...datasetPlaceColumns<IEditsRow>(),
-		{
-			title: "Edited by",
-			key: "editors",
-			render: (_, r) => (
-				<span className="flex flex-wrap gap-1">
-					{r.editors.map((id) => (
-						<Tag key={id} className="m-0">
-							{editorName(id)}
-						</Tag>
-					))}
-				</span>
-			),
-			filters: editors.map((id) => ({ text: editorName(id), value: id })),
-			filterSearch: true,
-			onFilter: (value, r) => r.editors.includes(String(value)),
-		},
-		{
-			title: "Edits",
-			key: "edits",
-			width: 170,
-			render: (_, r) => (
-				<span className="flex flex-wrap items-center gap-1.5">
-					{r.edits}
-					{r.pending_edits > 0 && (
-						<Tag color="orange" className="m-0">
-							{r.pending_edits} to decide
-						</Tag>
-					)}
-				</span>
-			),
-			filters: [{ text: "With edits to decide", value: "pending" }],
-			onFilter: (_, r) => r.pending_edits > 0,
-			sorter: (a, b) => a.edits - b.edits,
-		},
+		editorsColumn(rows, emails),
+		editsColumn<IEditsRow>(),
 		{
 			title: "Last edit",
 			key: "last",

@@ -44,7 +44,7 @@ function useAuditorEnabled() {
 }
 
 /** Emails of these users, by id (get_user_emails answers auditors only); empty when it fails. */
-async function emailsOf(ids: string[]): Promise<Record<string, string | null>> {
+export async function emailsOf(ids: string[]): Promise<Record<string, string | null>> {
 	const unique = [...new Set(ids)];
 	if (!unique.length) return {};
 	const { data, error } = await supabase.rpc("get_user_emails", { p_user_ids: unique });

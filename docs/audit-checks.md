@@ -243,9 +243,11 @@ guards the page's map edits (the AOI).
 
 Apart from the audit, the list's Other group has:
 
-- **Labeling queue** (`audit.labeling_queue`): datasets auditors are to label by hand,
-  with status (to do, in progress, done), assignee, when labeling started and the last
-  change. Auditors add and remove datasets by ID; the queue changes nothing on them.
+- **Labeling queue** (`audit.labeling_queue`, read through `audit.labeling_queue_list`):
+  datasets auditors are to label by hand, with status (to do, in progress, done) and
+  assignee, and from the dataset's prediction edits the first and last edit, the editors
+  and the number of edits. Auditors add and remove datasets by ID; the queue changes
+  nothing on them.
 - **Edits** (`audit.edits_list`): every dataset with prediction edits, who made them,
   the suggested ones still to decide and whether the dataset is on the labeling queue.
 - **Flags** (`audit.flags_list`): every user report with its reporter and status.
