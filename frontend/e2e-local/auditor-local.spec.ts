@@ -158,15 +158,37 @@ const datasetResults = [
   datasetResult(incompleteDataset.id, { is_processing_done: false, current_status: "cog" }),
 ];
 
-/** audit.review_list: each dataset with its outcome, processing, user reports, edits and the
- * segmentation benchmark selection. */
+/** audit.review_list: each dataset with its outcome, processing and the segmentation benchmark
+ * selection. */
 const reviewList = () =>
   datasets.map(({ id, ...dataset }) => {
     const result = datasetResults.find((r) => r.dataset_id === id)!;
     const { review_required, evaluation_decision } = result;
-    const reports = { flags: flags.filter((f) => f.dataset_id === id).length, edits: id === completeDataset.id ? 2 : 0 };
-    return { ...dataset, dataset_id: id, result, review_required, evaluation_decision, failed_stage: null, reviewers: [], ...reports, reference: id === auditedDataset.id };
+    return { ...dataset, dataset_id: id, result, review_required, evaluation_decision, failed_stage: null, reviewers: [], reference: id === auditedDataset.id };
   });
+
+const place = (id: number) => {
+  const { dataset_id, aquisition_year, aquisition_month, aquisition_day, admin_level_1, admin_level_3 } = reviewList().find((r) => r.dataset_id === id)!;
+  return { dataset_id, aquisition_year, aquisition_month, aquisition_day, admin_level_1, admin_level_3 };
+};
+
+/** audit.edits_list: the complete dataset has two suggested edits by the reporter. */
+const editsList = () => [
+  { ...place(completeDataset.id), edits: 2, pending_edits: 2, editors: [reporter.id], last_edited_at: "2026-01-05T03:04:05Z", in_labeling_queue: false },
+];
+
+/** audit.flags_list: one row per user report. */
+const flagsList = () =>
+  flags.map(({ id, dataset_id, created_by, created_at, status, is_ortho_mosaic_issue, is_prediction_issue, description }) => ({
+    ...place(dataset_id),
+    flag_id: id,
+    created_by,
+    created_at,
+    status,
+    is_ortho_mosaic_issue,
+    is_prediction_issue,
+    description,
+  }));
 
 const audits = [
   {
@@ -380,6 +402,16 @@ const fulfillSupabaseRequest = async (
   if (resource === "review_list") {
     const timeout = { code: "57014", message: "canceling statement due to statement timeout" };
     await (options.auditDatasetRequestFails ? route.fulfill({ status: 500, json: timeout }) : fulfillReviewList(route, reviewList()));
+    return;
+  }
+
+  if (resource === "edits_list") {
+    await fulfillJson(route, editsList());
+    return;
+  }
+
+  if (resource === "flags_list") {
+    await fulfillJson(route, flagsList());
     return;
   }
 
@@ -635,13 +667,22 @@ test.describe("auditor local e2e", () => {
     await expect(table.locator(".ant-tag").filter({ hasText: /^OK$/ })).toBeVisible();
     await page.getByRole("button", { name: "Clear filters" }).click();
 
-    await page.getByText("Edits & flags").click();
-    await expect(count.locator(".ant-tag")).toHaveText("Edits or user reports");
-    await expect(count).toContainText("1 of 3 datasets");
-
     // the lists apart from the audit, under Other
     const other = page.getByTestId("audit-list-group-1");
     await expect(other.getByRole("heading", { name: "Other" })).toBeVisible();
+
+    // Edits and Flags: their own tables, without the audit results
+    await other.getByText("Edits", { exact: true }).click();
+    const edits = page.getByTestId("edits-list-table");
+    await expect(edits.getByText(reporter.email.split("@")[0])).toBeVisible();
+    await expect(edits.getByText("2 to decide")).toBeVisible();
+    await expect(edits.getByText("Evaluation")).toHaveCount(0);
+
+    await other.getByText("Flags", { exact: true }).click();
+    const flagRows = page.getByTestId("flags-list-table");
+    await expect(flagRows.getByText("Mosaic seam is visible in the north-east corner.")).toBeVisible();
+    await expect(flagRows.getByText("Acknowledged")).toBeVisible();
+    await expect(flagRows.getByText(reporter.email.split("@")[0])).toBeVisible();
     await other.getByText("Segmentation Benchmark").click();
     await expect(page.getByRole("button", { name: "Generate patches" })).toBeVisible();
 

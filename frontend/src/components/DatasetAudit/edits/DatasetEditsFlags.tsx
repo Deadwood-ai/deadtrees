@@ -5,6 +5,7 @@ import type { IDataset } from "../../../types/dataset";
 import { DatasetDetailsMapProvider, SATELLITE_MAP_STYLE } from "../../../hooks/useDatasetDetailsMapProvider";
 import { useDatasetFlags, useUpdateFlagStatus } from "../../../hooks/useDatasetFlags";
 import { useAnalytics } from "../../../hooks/useAnalytics";
+import { useAuditNavigation } from "../../../hooks/useAuditNavigation";
 import { useIsMobile } from "../../../hooks/useIsMobile";
 import { MAP_AUDIT_SIDEBAR_WIDTH_CLASS, MAP_FLOATING_TOP_CLASS } from "../../../theme/mapLayout";
 import EditingSidebar from "../../DatasetDetailsMap/EditingSidebar";
@@ -19,6 +20,8 @@ export default function DatasetEditsFlags({ dataset }: { dataset: IDataset }) {
 	const isMobile = useIsMobile();
 	const navigate = useNavigate();
 	const { track } = useAnalytics("audit");
+	// back to the list it was opened from (Edits or Flags)
+	const { listPath } = useAuditNavigation();
 	const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 	const [editingLayer, setEditingLayer] = useState<"deadwood" | "forest_cover" | null>(null);
 	const onEditingStateChange = useCallback((isEditing: boolean, layer: "deadwood" | "forest_cover" | null) => setEditingLayer(isEditing ? layer : null), []);
@@ -35,7 +38,7 @@ export default function DatasetEditsFlags({ dataset }: { dataset: IDataset }) {
 		</div>
 	) : (
 		<>
-			<AuditHeader title="Edits & flags" dataset={dataset} onCancel={() => navigate("/dataset-audit?tab=edits-flags")} />
+			<AuditHeader title="Edits & flags" dataset={dataset} onCancel={() => navigate(listPath)} />
 			<div className="flex-1 overflow-y-auto p-2">
 				<UserFlagsCard flags={flags} isFlagsLoading={isFlagsLoading} isUpdatingFlag={isUpdatingFlag} datasetId={dataset.id} onUpdateFlag={updateFlagStatus} />
 				<div className="px-1 text-xs text-gray-600">

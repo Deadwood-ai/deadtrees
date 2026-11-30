@@ -25,6 +25,9 @@ export const PROCESSING_STAGES = [
 export type ProcessingStage = (typeof PROCESSING_STAGES)[number];
 export type StageState = "succeeded" | "failed" | "running" | "not_run";
 
+/** Where and when a dataset was flown: what every list of datasets in the audit panel shows. */
+export type IDatasetPlace = Pick<IAuditListRow, "dataset_id" | "admin_level_1" | "admin_level_3" | "aquisition_year" | "aquisition_month" | "aquisition_day">;
+
 /** One row of audit.review_list as the table reads it. */
 export interface IAuditListRow extends Record<ProcessingStage["done"], boolean> {
 	dataset_id: number;
@@ -41,10 +44,6 @@ export interface IAuditListRow extends Record<ProcessingStage["done"], boolean> 
 	/** the stage that failed (a v2_status name, "unknown" when not recorded) */
 	failed_stage: string | null;
 	error_message: string | null;
-	/** user reports, open or acknowledged */
-	flags: number;
-	/** suggested polygon edits waiting for a decision */
-	edits: number;
 	/** selected as reference data: the segmentation benchmark (reference patches) */
 	reference: boolean;
 }
@@ -63,8 +62,6 @@ export const LIST_COLUMNS = [
 	"has_error",
 	"failed_stage",
 	"error_message",
-	"flags",
-	"edits",
 	"reference",
 ].join(",");
 
@@ -78,7 +75,7 @@ export function stageState(row: IAuditListRow, stage: ProcessingStage): StageSta
 /** A PostgREST condition: [column, operator, value], or several joined by or. */
 export type ListCondition = [column: string, operator: string, value: string] | { or: string };
 
-export type AuditListTab = "all" | "pending" | "benchmark" | "edits-flags" | "reference";
+export type AuditListTab = "all" | "pending" | "benchmark" | "labeling-queue" | "edits" | "flags" | "reference";
 
 /** Each tab is the whole list with one fixed chip; "all" has none. The Audit Review's tabs come
  * first; the other group holds lists that are not part of the audit. `where` is the tab's
@@ -88,14 +85,19 @@ export const TABS: { key: AuditListTab; group: "review" | "other"; label: string
 	{ key: "pending", group: "review", label: "Pending audit reviews", chip: "Review required", where: [["review_required", "neq", "{}"]] },
 	// the benchmark tab shows the benchmarks themselves, not datasets
 	{ key: "benchmark", group: "review", label: "Benchmark", chip: null, where: null },
-	{ key: "edits-flags", group: "other", label: "Edits & flags", chip: "Edits or user reports", where: [{ or: "flags.gt.0,edits.gt.0" }] },
+	// the labeling queue has its own list (audit.labeling_queue)
+	{ key: "labeling-queue", group: "other", label: "Labeling queue", chip: null, where: null },
+	// the edits and the user reports have their own lists (audit.edits_list, audit.flags_list)
+	{ key: "edits", group: "other", label: "Edits", chip: null, where: null },
+	{ key: "flags", group: "other", label: "Flags", chip: null, where: null },
 	{ key: "reference", group: "other", label: "Segmentation Benchmark", chip: "Segmentation benchmark", where: [["reference", "is", "true"]] },
 ];
 
 /** The tabs that list datasets: each has a count. */
 export const COUNTED_TABS = TABS.filter((t) => t.where !== null).map((t) => t.key);
 
-export const tabOf = (key: string | null): AuditListTab => TABS.find((t) => t.key === key)?.key ?? "all";
+/** The tab in the URL; links to the former Edits & flags tab open Edits. */
+export const tabOf = (key: string | null): AuditListTab => (key === "edits-flags" ? "edits" : (TABS.find((t) => t.key === key)?.key ?? "all"));
 
 export interface IAuditListFilters {
 	id: string;

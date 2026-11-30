@@ -241,6 +241,17 @@ statically. **Edits & flags** (user reports and suggested prediction edits) are 
 of the audit and not guarded by the review lease; the lease (`dataset_audit_locks`)
 guards the page's map edits (the AOI).
 
+Apart from the audit, the list's Other group has:
+
+- **Labeling queue** (`audit.labeling_queue`): datasets auditors are to label by hand,
+  with status (to do, in progress, done), assignee, when labeling started and the last
+  change. Auditors add and remove datasets by ID; the queue changes nothing on them.
+- **Edits** (`audit.edits_list`): every dataset with prediction edits, who made them,
+  the suggested ones still to decide and whether the dataset is on the labeling queue.
+- **Flags** (`audit.flags_list`): every user report with its reporter and status.
+
+Edits and Flags open the dataset's Edits & flags page (`/dataset-audit/<id>/edits-flags`).
+
 Local QA: `scripts/qa/seed-audit-checks.py` seeds datasets with the checks
 (`docs/qa/playbooks/auditor-check-review.md`).
 
