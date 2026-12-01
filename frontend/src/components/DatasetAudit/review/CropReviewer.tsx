@@ -1,11 +1,22 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Button, Segmented, Slider, Tag } from "antd";
+import { Button, Segmented, Slider, Tag, type InputRef } from "antd";
 import { CheckOutlined, LeftOutlined, RightOutlined } from "@ant-design/icons";
 import type { AuditVerdict, IAuditImage, ITileJudgement, ITileReview, PredictionLayer, TileReviewInput } from "../../../types/auditChecks";
 import type { CropImageKind } from "../../../utils/auditChecks";
 import { LAYER_LABELS, stepCrop } from "../../../utils/auditChecks";
 import { LAYER_MODES, cropFindings } from "../../../utils/tileFindings";
-import { draftReview, savedLayer, suggestedLayer, withProblem, withVerdict, type ILayerDraft, type ProblemAnswer } from "../../../utils/cropAnswers";
+import {
+	MODE_KEYS,
+	draftReview,
+	needsFailureMode,
+	savedLayer,
+	suggestedLayer,
+	toggledProblem,
+	withNote,
+	withProblem,
+	withVerdict,
+	type ILayerDraft,
+} from "../../../utils/cropAnswers";
 import { useAuditShortcuts } from "../checks/useAuditShortcuts";
 import CropAnswerPanel, { OVERLAY, PREDICTION_LABELS } from "./CropAnswerPanel";
 import CropImage from "./CropImage";
@@ -32,11 +43,11 @@ export interface CropReviewerProps {
 	decidingJudgement?: (cropId: number) => number | null;
 	/** the answer a tile has on the layer: in the audit the review its call rests on, in the
 	 * benchmark the tile's label */
-	mine: (cropId: number) => Pick<ITileReview, "verdict" | "problems"> | null;
+	mine: (cropId: number) => Pick<ITileReview, "verdict" | "problems" | "note"> | null;
 	cropId: number | null;
 	onSelectCrop: (cropId: number) => void;
 	/** stores the answer on one tile, ticked for the layer's benchmark or not; false when nothing was saved */
-	onAnswer: (cropId: number, answer: Pick<TileReviewInput, "verdict" | "problems">, inBenchmark: boolean) => Promise<boolean>;
+	onAnswer: (cropId: number, answer: Pick<TileReviewInput, "verdict" | "problems" | "note">, inBenchmark: boolean) => Promise<boolean>;
 	/** Enter once every crop has your answer: the next step */
 	onDone?: () => void;
 	/** B: the crop goes into the layer's benchmark or out of it again (operators) */
@@ -61,8 +72,8 @@ const NO_CALL = "#d1d5db";
 /** The crop review: a crop large with its prediction, the strip of all crops, what the models saw
  * and your answer per error type. The audit's prediction steps and the benchmark use it alike.
  * Keys: ← → crops, Tab next without your answer, T raw or prediction,
- * V side by side, - + prediction opacity (also [ ]), ↑ ↓ error type, Y N U yes no unsure, 1 2 3 4 decision and save,
- * Enter save and on, B benchmark in or out, M map. */
+ * V side by side, - + prediction opacity (also [ ]), A S D F G H an error type yes or no, O the
+ * other failure mode, 1 2 3 4 decision, Enter save and on, B benchmark in or out, M map. */
 export default function CropReviewer(props: CropReviewerProps) {
 	const { crops, layer, imageOf, judgements, decidingJudgement, mine, cropId, onSelectCrop, onAnswer, onDone, benchmark, onShowMap, header, active, disabled, blind, onSkip } = props;
 	const [sideBySide, setSideBySide] = useState(true);
@@ -71,15 +82,11 @@ export default function CropReviewer(props: CropReviewerProps) {
 	const [saving, setSaving] = useState(false);
 	// what you changed on a crop and not saved yet
 	const [edits, setEdits] = useState<Map<number, ILayerDraft>>(new Map());
-	const [focusIndex, setFocusIndex] = useState(0);
+	const noteField = useRef<InputRef>(null);
 
 	const index = crops.findIndex((c) => c.id === cropId);
 	const crop = index >= 0 ? crops[index] : null;
 	const answered = (id: number) => !!mine(id);
-
-	// the error types the arrow keys walk through
-	const problems: readonly string[] = LAYER_MODES[layer];
-	const focus = problems[Math.min(focusIndex, problems.length - 1)];
 
 	/** The starting point on a tile: the check's call with the models' findings. */
 	const suggested = (id: number): ILayerDraft => suggestedLayer(judgements, id, layer, crops.find((c) => c.id === id)?.verdict ?? null);
@@ -89,7 +96,7 @@ export default function CropReviewer(props: CropReviewerProps) {
 		return edits.get(id) ?? (saved ? savedLayer(saved, layer) : suggested(id));
 	};
 	const draft = crop ? draftOf(crop.id) : null;
-	const layerDraft: ILayerDraft = draft ?? { verdict: "ok", problems: {} };
+	const layerDraft: ILayerDraft = draft ?? { verdict: "ok", problems: {}, note: "" };
 	const edit = (change: (d: ILayerDraft) => ILayerDraft): ILayerDraft | null => {
 		if (!crop || disabled) return null;
 		const next = change(layerDraft);
@@ -100,7 +107,6 @@ export default function CropReviewer(props: CropReviewerProps) {
 	const goTo = (id: number | null) => {
 		if (id === null) return;
 		onSelectCrop(id);
-		setFocusIndex(0);
 	};
 	const step = (by: 1 | -1) => goTo(stepCrop(crops, cropId, by));
 	/** The next crop without your answer after this one, or null when you answered all. */
@@ -121,9 +127,9 @@ export default function CropReviewer(props: CropReviewerProps) {
 		return crops[crops.findIndex((c) => c.id === cropId) + 1]?.id ?? null;
 	};
 
-	/** Stores a tile's answer; false when nothing was saved. */
+	/** Stores a tile's answer; false when nothing was saved (minor or major without a failure mode). */
 	const store = async (answer: ILayerDraft | null = draft, inBenchmark = false) => {
-		if (!crop || !answer || disabled || saving) return false;
+		if (!crop || !answer || disabled || saving || needsFailureMode(answer)) return false;
 		setSaving(true);
 		const saved = await onAnswer(crop.id, draftReview(answer, layer), inBenchmark).finally(() => setSaving(false));
 		if (saved)
@@ -155,12 +161,10 @@ export default function CropReviewer(props: CropReviewerProps) {
 	// one crop alone (a random benchmark tile) has nothing to step through
 	const several = crops.length > 1;
 	const benchmarkName = `${LAYER_LABELS[layer].toLowerCase()} benchmark`;
-	/** A verdict saves the crop. */
-	const verdictKey = (verdict: AuditVerdict) => () => void save(edit((d) => withVerdict(d, verdict, layer)));
-	const problemKey = (answer: ProblemAnswer) => () => {
-		edit((d) => withProblem(d, focus, answer));
-		setFocusIndex((i) => Math.min(i + 1, problems.length - 1));
-	};
+	/** A verdict key only decides; Enter saves. */
+	const verdictKey = (verdict: AuditVerdict) => () => void edit((d) => withVerdict(d, verdict, layer));
+	// A S D F G H: the layer's error types in list order
+	const modeKeys = Object.fromEntries(LAYER_MODES[layer].map((mode, i) => [MODE_KEYS[i], () => void edit((d) => toggledProblem(d, mode))]));
 	// Enter saves a crop you have not answered or changed since; on an answered one it goes on to
 	// the next crop without your answer, and once there is none, to the next step
 	const enter = () => {
@@ -187,11 +191,9 @@ export default function CropReviewer(props: CropReviewerProps) {
 			"=": stronger,
 			"[": weaker,
 			"]": stronger,
-			ArrowDown: () => setFocusIndex((i) => Math.min(i + 1, problems.length - 1)),
-			ArrowUp: () => setFocusIndex((i) => Math.max(i - 1, 0)),
-			y: problemKey("yes"),
-			n: problemKey("no"),
-			u: problemKey("unsure"),
+			...modeKeys,
+			// the field takes the next keys; Escape leaves it
+			o: () => noteField.current?.focus(),
 			"1": verdictKey("ok"),
 			"2": verdictKey("minor"),
 			"3": verdictKey("major"),
@@ -308,9 +310,10 @@ export default function CropReviewer(props: CropReviewerProps) {
 						layer={layer}
 						findings={cropFindings(judgements, crop.id, layer, decidingJudgement?.(crop.id) ?? null)}
 						draft={layerDraft}
-						focus={focus}
-						onFocus={(mode) => setFocusIndex(problems.indexOf(mode))}
 						onProblem={(mode, answer) => edit((d) => withProblem(d, mode, answer))}
+						onNote={(note) => edit((d) => withNote(d, note))}
+						noteRef={noteField}
+						onSubmit={enter}
 						onVerdict={(verdict) => edit((d) => withVerdict(d, verdict, layer))}
 						disabled={disabled || saving}
 						blind={blind}
@@ -329,10 +332,20 @@ export default function CropReviewer(props: CropReviewerProps) {
 								Skip (K)
 							</Button>
 						)}
-						<Button type="primary" block loading={saving} disabled={disabled} onClick={() => void save()} data-testid="crop-save">
+						<Button
+							type="primary"
+							block
+							loading={saving}
+							disabled={disabled || (!!draft && needsFailureMode(draft))}
+							onClick={() => void save()}
+							data-testid="crop-save"
+						>
 							Save and next (Enter)
 						</Button>
-						<div className="text-[11px] text-gray-500">↑ ↓ problem · Y / N / U yes, no, unsure · 1 2 3 4 decision and save</div>
+						<div className="text-[11px] text-gray-500">
+							{MODE_KEYS.slice(0, LAYER_MODES[layer].length).join(" ").toUpperCase()} failure mode yes or no · O other · 1 2 3 4 decision · Enter save and
+							next
+						</div>
 					</div>
 				)}
 			</aside>

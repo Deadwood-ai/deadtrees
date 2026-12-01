@@ -2,7 +2,7 @@ import type { IDataset } from "../types/dataset";
 import { fixTextEncoding } from "../utils/textUtils";
 import { SITE_NAME, SITE_ORIGIN, type PageMeta } from "./pageMeta";
 
-type DatasetFields = Pick<
+export type DatasetFields = Pick<
   IDataset,
   | "id"
   | "license"

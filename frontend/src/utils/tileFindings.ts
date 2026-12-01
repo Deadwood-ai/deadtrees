@@ -8,16 +8,18 @@ export const MODE_LABELS: Record<string, string> = {
 	m3_dw_on_non_vegetation: "Deadwood on bare ground",
 	m4_dw_on_lying_wood: "Lying wood marked as deadwood",
 	m7_dw_artifact: "Broken or cut-off prediction",
+	m10_dw_branches_partial: "Dead branches not fully labeled",
 	m5_fc_trees_missed: "Trees missed",
 	m6_fc_on_non_trees: "Tree cover on non-trees",
 	m7_fc_artifact: "Broken or cut-off prediction",
 	m9_fc_gaps_filled: "Gaps between crowns not identified",
+	m11_fc_trees_partial: "Parts of trees not labeled",
 };
 
 /** The error types a reviewer answers per prediction layer. */
 export const LAYER_MODES: Record<PredictionLayer, readonly string[]> = {
-	deadwood: ["m1_dead_missed", "m2_dw_on_live_vegetation", "m3_dw_on_non_vegetation", "m4_dw_on_lying_wood", "m7_dw_artifact"],
-	forest_cover: ["m5_fc_trees_missed", "m6_fc_on_non_trees", "m9_fc_gaps_filled", "m7_fc_artifact"],
+	deadwood: ["m1_dead_missed", "m2_dw_on_live_vegetation", "m3_dw_on_non_vegetation", "m4_dw_on_lying_wood", "m7_dw_artifact", "m10_dw_branches_partial"],
+	forest_cover: ["m5_fc_trees_missed", "m6_fc_on_non_trees", "m9_fc_gaps_filled", "m7_fc_artifact", "m11_fc_trees_partial"],
 };
 
 /** A model saw an error type when it gives it a likelihood of 50 or more. */

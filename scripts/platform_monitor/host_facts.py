@@ -47,9 +47,13 @@ OOM_MAX_WINDOW = timedelta(hours=6)
 # Normal while a deploy drains (docs/playbooks/operator-chat.md).
 DEPLOY_NORMAL_RE = re.compile(r'already holds processor-runtime\.lock|keeping the drain', re.IGNORECASE)
 DEPLOY_ERROR_RE = re.compile(r'refus|error|fatal|traceback', re.IGNORECASE)
+# Silence counts from the claim at the earliest: in the second between a claim
+# and the task's first log line, the newest line can be the queue insert from
+# days ago (DT-1637).
 LIVENESS_SQL = """
 select q.claimed_by, q.id, q.dataset_id,
-	round((extract(epoch from now() - (select max(created_at) from v2_logs l where l.dataset_id = q.dataset_id)) / 3600)::numeric, 1),
+	round((extract(epoch from now() - greatest(q.claimed_at,
+		(select max(created_at) from v2_logs l where l.dataset_id = q.dataset_id))) / 3600)::numeric, 1),
 	(select s.current_status from v2_statuses s where s.dataset_id = q.dataset_id)
 from v2_queue q where q.is_processing order by q.claimed_by, q.claimed_at
 """

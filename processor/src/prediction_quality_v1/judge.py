@@ -13,6 +13,10 @@ non-tree areas marked as forest (m6); gaps alone make the forest layer minor at 
 (Janusch, 18 Nov 2026).
 
 Prompt v7 adds the verdict ambiguous, as reviewers answer it.
+
+Prompt v8 (DT-1643) adds the partly labeled modes reviewers answer since DT-1642: dead branches
+not fully labeled (m10) and parts of trees not labeled (m11). Dead trees missed (m1) and trees
+missed (m5) now mean no blue or gold at all, so a partly covered tree has one mode.
 """
 
 from __future__ import annotations
@@ -24,22 +28,24 @@ from typing import Callable, Sequence
 
 from PIL import Image
 
-PROMPT_VERSION = 'pq-v7'
+PROMPT_VERSION = 'pq-v8'
 LAYERS = ('deadwood', 'forest')
 VERDICTS = ('ok', 'minor', 'major', 'ambiguous')
 MODES = {
 	'deadwood': {
-		'm1_dead_missed': 'Dead trees missed: clearly visible standing dead or dying trees (grey, white, burnt or brown), or large dead parts of crowns, have no blue.',
+		'm1_dead_missed': 'Dead trees missed: clearly visible standing dead or dying trees (grey, white, burnt or brown), or large dead parts of crowns, have no blue at all.',
 		'm2_dw_on_live_vegetation': 'Live vegetation marked dead: blue covers living trees, shrubs, grass or crops with green or coloured foliage.',
 		'm3_dw_on_non_vegetation': 'Non-vegetation marked dead: blue covers ground, rock, roads, roofs, water, snow or deep shadow.',
 		'm4_dw_on_lying_wood': 'Lying wood marked dead: blue covers lying trunks, logs or debris on the ground.',
 		'm7_dw_artifact': 'Processing artifact in the deadwood layer: straight tile seams, rectangular holes or blocks, or the blue cut off or missing.',
+		'm10_dw_branches_partial': 'Dead branches not fully labeled: a dead tree or dead crown part has blue, but only on part of it; some of its dead branches or crown lie outside the blue.',
 	},
 	'forest': {
-		'm5_fc_trees_missed': 'Trees missed: clearly visible tree canopy has no gold.',
+		'm5_fc_trees_missed': 'Trees missed: clearly visible trees have no gold at all.',
 		'm6_fc_on_non_trees': 'Non-trees marked as forest: gold covers areas without trees, such as shrubs, fields, grass, bare ground, roads or roofs, outside the stand.',
 		'm9_fc_gaps_filled': 'Gaps not identified: gold also covers the open gaps between crowns inside a stand, where ground, grass or shadow shows between the trees.',
 		'm7_fc_artifact': 'Processing artifact in the forest layer: straight tile seams, rectangular holes or blocks, or the gold cut off or missing.',
+		'm11_fc_trees_partial': 'Parts of trees not labeled: a tree has gold, but only on part of its crown; the rest of the crown lies outside the gold.',
 	},
 }
 
@@ -72,7 +78,8 @@ raw image region by region, list the errors you see, then give the verdict for t
   an unusual kind of dieback. Use it only then, not when you are merely unsure.
 Count overlapping errors once. Gaps between crowns that the forest covers (m9) are recorded but
 make the forest layer at most "minor": they never make it "major" on their own, so judge "major"
-only from the other forest errors.
+only from the other forest errors. A tree with no blue (or gold) at all is m1 (or m5); a tree the
+layer covers only in part is m10 (or m11).
 For each error type below, give its likelihood, 0 to 100, that the error is clearly present in the
 layer, and area_pct, the share of the whole crop it affects (0 if absent):
 {_MODE_LINES}

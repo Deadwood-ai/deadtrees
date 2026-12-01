@@ -1,9 +1,9 @@
-import type { ComponentProps } from "react";
-import { Radio, Tag } from "antd";
+import type { ComponentProps, Ref } from "react";
+import { Input, Radio, Tag, type InputRef } from "antd";
 import type { AuditVerdict, PredictionLayer } from "../../../types/auditChecks";
 import { VERDICT_WORD, type CropImageKind } from "../../../utils/auditChecks";
 import { LAYER_MODES, MODE_LABELS, type ICropFinding } from "../../../utils/tileFindings";
-import type { ILayerDraft, ProblemAnswer } from "../../../utils/cropAnswers";
+import { MODE_KEYS, needsFailureMode, type ILayerDraft, type ProblemAnswer } from "../../../utils/cropAnswers";
 import BenchmarkPanel from "../benchmark/BenchmarkPanel";
 
 export const PREDICTION_LABELS: Record<PredictionLayer, string> = { deadwood: "Deadwood prediction", forest_cover: "Tree cover prediction" };
@@ -29,10 +29,12 @@ interface CropAnswerPanelProps {
 	layer: PredictionLayer;
 	findings: ICropFinding[];
 	draft: ILayerDraft;
-	/** the error type the keys answer (↑ ↓ move it), when it is on this layer */
-	focus: string | null;
-	onFocus: (mode: string) => void;
 	onProblem: (mode: string, answer: ProblemAnswer) => void;
+	onNote: (note: string) => void;
+	/** the other failure mode field, which O focuses */
+	noteRef: Ref<InputRef>;
+	/** Enter in the other failure mode field: save and on */
+	onSubmit: () => void;
 	onVerdict: (verdict: AuditVerdict) => void;
 	disabled: boolean;
 	/** the models stay hidden until you answer (the benchmark labels blind) */
@@ -42,8 +44,9 @@ interface CropAnswerPanelProps {
 }
 
 /** One prediction layer of a crop: what each model saw, then the benchmark panel with the answer
- * per failure mode (the models' ones come ticked yes) and the crop's decision on the layer. */
-export default function CropAnswerPanel({ layer, findings, draft, focus, onFocus, onProblem, onVerdict, disabled, blind = false, benchmark }: CropAnswerPanelProps) {
+ * per failure mode (the models' ones come ticked yes), one in your own words, and the crop's
+ * decision on the layer. Minor and major need a failure mode. */
+export default function CropAnswerPanel({ layer, findings, draft, onProblem, onNote, noteRef, onSubmit, onVerdict, disabled, blind = false, benchmark }: CropAnswerPanelProps) {
 	// the share of the crop a model gave each error type, to weigh minor against major
 	const area = (mode: string) => {
 		const shares = findings.flatMap((f) => f.issues.filter((i) => i.key === mode && i.areaPct !== null).map((i) => i.areaPct as number));
@@ -56,16 +59,14 @@ export default function CropAnswerPanel({ layer, findings, draft, focus, onFocus
 			<BenchmarkPanel {...benchmark} testId="crop-benchmark-toggle">
 				<div className="flex flex-col gap-1">
 					<div className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Failure modes</div>
-					{LAYER_MODES[layer].map((mode) => {
+					{LAYER_MODES[layer].map((mode, i) => {
 						const share = area(mode);
 						return (
-							<div
-								key={mode}
-								className={`flex items-center justify-between gap-2 rounded px-1.5 py-1 ${focus === mode ? "bg-sky-50 ring-1 ring-sky-300" : ""}`}
-								onClick={() => onFocus(mode)}
-							>
+							<div key={mode} className="flex items-center justify-between gap-2 px-1.5 py-1">
 								<span className="flex min-w-0 flex-col text-xs">
-									{MODE_LABELS[mode]}
+									<span>
+										{MODE_LABELS[mode]} <kbd className="text-[11px] text-gray-500">({MODE_KEYS[i].toUpperCase()})</kbd>
+									</span>
 									{share !== null && <span className="text-[11px] text-gray-500">models: {share < 1 ? "<1" : Math.round(share)}% of the crop</span>}
 								</span>
 								<Radio.Group
@@ -83,6 +84,28 @@ export default function CropAnswerPanel({ layer, findings, draft, focus, onFocus
 							</div>
 						);
 					})}
+					<label className="flex flex-col gap-1 px-1.5 py-1 text-xs">
+						<span>
+							Other failure mode <kbd className="text-[11px] text-gray-500">(O)</kbd>
+						</span>
+						<Input
+							ref={noteRef}
+							size="small"
+							value={draft.note}
+							maxLength={2000}
+							placeholder="What is wrong, if none of the above"
+							disabled={disabled || draft.verdict === "ambiguous"}
+							onChange={(e) => onNote(e.target.value)}
+							onPressEnter={onSubmit}
+							onKeyDown={(e) => e.key === "Escape" && e.currentTarget.blur()}
+							data-testid="crop-other-failure-mode"
+						/>
+					</label>
+					{needsFailureMode(draft) && (
+						<div className="px-1.5 text-[11px] text-red-600" data-testid="crop-failure-mode-needed">
+							{draft.verdict === "major" ? "Major" : "Minor"} needs a failure mode: pick one or describe it.
+						</div>
+					)}
 				</div>
 				<div className="flex flex-col gap-1">
 					<div className="flex flex-col gap-1">

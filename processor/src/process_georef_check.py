@@ -5,6 +5,7 @@ from shared.db import login, login_verified, use_client
 from shared.logger import logger
 from shared.logging import LogCategory, LogContext
 from shared.models import Cog, Dataset, QueueTask, StatusEnum
+from shared.retry import retry_on_transient_error
 from shared.settings import settings
 from shared.status import update_status
 
@@ -83,7 +84,9 @@ def flight_date(dataset: Dataset) -> date | None:
 	)
 
 
+@retry_on_transient_error
 def _fetch_inputs(token: str, dataset_id: int):
+	"""Reads only, so a brief network or DNS failure is retried."""
 	with use_client(token) as client:
 		dataset = Dataset(**client.table(settings.datasets_table).select('*').eq('id', dataset_id).execute().data[0])
 		cogs = client.table(settings.cogs_table).select('*').eq('dataset_id', dataset_id).execute().data
@@ -120,6 +123,11 @@ def check_row(dataset_id: int, check) -> dict:
 	}
 
 
+@retry_on_transient_error
 def _store(token: str, task: QueueTask, check) -> None:
+	"""Store the check, retrying a brief network or DNS failure (11908, 2535, 11101: DT-1636).
+
+	A repeat is safe: store_georef_check upserts the dataset's one row on dataset_id.
+	"""
 	with use_client(token) as client:
 		client.rpc('store_georef_check', {'p_check': check_row(task.dataset_id, check)}).execute()

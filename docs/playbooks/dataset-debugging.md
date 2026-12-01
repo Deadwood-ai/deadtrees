@@ -10,7 +10,8 @@ specific mutation.
 - Check existing Linear/Zulip context before creating new issues.
 - Query aggregate status first, then inspect the specific dataset.
 - Use production database access read-only unless the user explicitly approves a write.
-- Do not requeue production work without explicit approval.
+- Requeueing failed or stuck processing is pre-approved within the Requeue Rules
+  below; every other production write needs explicit approval.
 
 ## Dataset Overview
 
@@ -152,7 +153,13 @@ limit 100;
 
 ## Requeue Rules
 
-Only requeue after approval.
+Agents may requeue without asking first when a dataset's processing failed or
+got stuck from a transient or infrastructure cause (DNS, network, timeouts, a
+worker that went offline or restarted), or from a bug that a fix now merged on
+`main` addresses, or when the user asked for the rerun. Record the dataset IDs,
+task types and cause in the thread or Linear issue. Datasets that finished
+successfully, the legacy stages below and direct production SQL still need
+explicit approval.
 
 - Always include `geotiff` when rerunning downstream tasks that need the
   standardized local ortho.
@@ -171,7 +178,7 @@ Only requeue after approval.
   A worker on a release older than DT-1471 beats only between tasks, so its
   claim is always refused; check that host directly instead.
   The task keeps its stages and priority, and the next free worker takes it. It
-  is a production write, so it needs approval like any requeue.
+  follows the same rules as a requeue.
 - Record exactly which dataset IDs and task types were changed.
 
 ## Report Shape

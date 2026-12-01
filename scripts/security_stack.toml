@@ -62,7 +62,8 @@ kev = 'Starlette|FastAPI|Uvicorn'
 name = 'GDAL'
 runs = 'API and processor images'
 version = '3.10.3'
-kev = 'GDAL|OSGeo'
+# Only GDAL itself: OSGeo also makes GeoServer and QGIS, which we don't run (DT-1639).
+kev = '\bGDAL\b'
 
 [[stack]]
 name = 'Python and PyTorch'
@@ -119,3 +120,10 @@ ids = ['GHSA-fc5q-39xc-vjpf']
 reason = 'ReDoS needs an attacker-controlled glob pattern. picomatch runs only in frontend build and dev tooling (vite, vitest, Tailwind 3), with patterns from our own config. No fixed release exists yet (4.0.7 is the latest).'
 issue = 'DT-1572'
 review_by = '2026-12-31'
+
+[[accepted]]
+package = 'cross-spawn'
+ids = ['GHSA-ghv9-86vm-4v8m']
+reason = 'Command injection only on Windows with attacker-controlled arguments. cross-spawn 7.0.6 comes in only through ESLint (frontend dev and CI on Linux), with arguments ESLint sets itself. The fixed 7.1.x releases are from 28-29 Nov; bump once they are two weeks old.'
+issue = 'DT-1646'
+review_by = '2026-12-15'

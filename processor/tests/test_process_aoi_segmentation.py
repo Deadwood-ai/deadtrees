@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 import torch
-from shapely.geometry import Polygon
+from shapely.geometry import MultiPolygon, Polygon
 
 from shared.db import use_client
 from shared.settings import settings
@@ -10,7 +10,7 @@ from shared.models import TaskTypeEnum, QueueTask, AOI, aoi_insert_payload
 
 from processor.src.process_aoi_segmentation import process_aoi_segmentation
 from processor.src.aoi_segmentation_v1.predict_aoi import AOI_MODEL_VERSION, AUTO_AOI_NOTES, predicted_aoi_row
-from processor.src.aoi_segmentation_v1.inference.aoi_inference import cleanup_aoi_polygon
+from processor.src.aoi_segmentation_v1.inference.aoi_inference import _smooth_geometry, cleanup_aoi_polygon
 
 MODEL_PATH = str(Path(__file__).parent.parent.parent / 'assets' / 'models' / 'b1_50epoch_best_macro_f1.safetensors')
 
@@ -134,6 +134,20 @@ def test_cleanup_aoi_polygon_empty():
 	assert cleanup_aoi_polygon([]) == []
 
 
+@pytest.mark.unit
+def test_smoothing_a_multi_part_aoi_whose_part_splits():
+	"""Smoothing makes this part self-intersect and its repair splits it in two; a multi-part
+	AOI with such a part failed with 'Sequences of multi-polygons are not valid arguments'
+	(dataset 12447)."""
+	splits = Polygon([(2, 0), (0, 5), (1, 5), (2, 2), (4, 3), (5, 3), (0, 6), (6, 3)])
+	other = Polygon([(20, 0), (30, 0), (30, 10), (20, 10)])
+
+	smoothed = _smooth_geometry(MultiPolygon([splits, other]), simplify_tolerance=0, chaikin_iterations=1)
+
+	assert smoothed.is_valid
+	assert isinstance(smoothed, MultiPolygon) and len(smoothed.geoms) == 3
+
+
 @pytest.mark.comprehensive
 def test_process_aoi_segmentation_success(aoi_task, auth_token):
 	"""Full pipeline: AOI model writes a v2_aois row and sets is_aoi_done."""
@@ -147,13 +161,12 @@ def test_process_aoi_segmentation_success(aoi_task, auth_token):
 
 	assert status_response.data[0]['is_aoi_done'] is True
 
-	# The model may legitimately predict no AOI; only assert on the row when present.
-	auto_aois = [aoi for aoi in aoi_response.data if aoi['notes'] == AUTO_AOI_NOTES]
-	for aoi in auto_aois:
-		assert aoi['is_whole_image'] is False
-		assert aoi['source'] == 'ml_prediction'
-		assert aoi['model_version'] == AOI_MODEL_VERSION
-		assert aoi['geometry']['type'] == 'MultiPolygon'
+	# Every run stores its result; no usable area is an empty MultiPolygon.
+	(aoi,) = [aoi for aoi in aoi_response.data if aoi['notes'] == AUTO_AOI_NOTES]
+	assert aoi['is_whole_image'] is False
+	assert aoi['source'] == 'ml_prediction'
+	assert aoi['model_version'] == AOI_MODEL_VERSION
+	assert aoi['geometry']['type'] == 'MultiPolygon'
 
 
 @pytest.mark.comprehensive
@@ -186,3 +199,122 @@ def test_process_aoi_skips_when_human_aoi_exists(aoi_task, auth_token, test_proc
 	# Auditor AOI preserved and no auto AOI was created.
 	assert any(aoi['notes'] == 'auditor drawn' for aoi in aoi_response.data)
 	assert not any(aoi['notes'] == AUTO_AOI_NOTES for aoi in aoi_response.data)
+
+
+class _FlakyAoiTable:
+	"""Fake v2_aois table: each execute() raises the next queued error, then answers."""
+
+	def __init__(self, store, errors):
+		self.store, self.errors, self.op, self.filters, self.payload = store, errors, None, {}, None
+
+	def select(self, _columns):
+		self.op = 'select'
+		return self
+
+	def delete(self):
+		self.op = 'delete'
+		return self
+
+	def insert(self, row):
+		self.op, self.payload = 'insert', row
+		return self
+
+	def eq(self, column, value):
+		self.filters[column] = value
+		return self
+
+	def execute(self):
+		class _Response:
+			def __init__(self, data):
+				self.data = data
+
+		if self.errors:
+			raise self.errors.pop(0)
+		matches = [r for r in self.store if all(r.get(k) == v for k, v in self.filters.items())]
+		if self.op == 'select':
+			return _Response(matches)
+		if self.op == 'delete':
+			self.store[:] = [r for r in self.store if r not in matches]
+			return _Response(matches)
+		row = {**self.payload, 'id': len(self.store) + 100}
+		self.store.append(row)
+		return _Response([row])
+
+
+@pytest.fixture
+def flaky_aois(monkeypatch):
+	"""v2_aois with a queue of errors; no sleeps between retries."""
+	from contextlib import contextmanager
+	from processor.src.aoi_segmentation_v1 import predict_aoi as module
+
+	state = {'rows': [], 'errors': [], 'delays': []}
+
+	@contextmanager
+	def fake_client(_token):
+		class _Client:
+			def table(self, _name):
+				return _FlakyAoiTable(state['rows'], state['errors'])
+
+		yield _Client()
+
+	monkeypatch.setattr(module, 'use_client', fake_client)
+	monkeypatch.setattr('shared.retry.time.sleep', state['delays'].append)
+	return state
+
+
+def _dns_error():
+	import httpx
+
+	return httpx.ConnectError('[Errno -3] Temporary failure in name resolution')
+
+
+@pytest.mark.unit
+def test_human_aoi_check_retries_a_dns_failure(flaky_aois):
+	# 10450 and 13776 (DT-1632): the check after inference failed on a brief DNS outage.
+	from processor.src.aoi_segmentation_v1.predict_aoi import _existing_human_aoi
+
+	flaky_aois['rows'].append({'id': 1, 'dataset_id': 7, 'notes': 'drawn by an auditor'})
+	flaky_aois['errors'].append(_dns_error())
+
+	assert _existing_human_aoi(7, 'token') is True
+	assert flaky_aois['delays'] == [1.0]
+
+
+@pytest.mark.unit
+def test_auto_aoi_write_retried_after_a_lost_response_leaves_one_auto_aoi(flaky_aois):
+	from processor.src.aoi_segmentation_v1.predict_aoi import _replace_auto_aoi
+
+	human = {'id': 1, 'dataset_id': 7, 'notes': 'drawn by an auditor'}
+	flaky_aois['rows'] += [human, {'id': 2, 'dataset_id': 7, 'notes': AUTO_AOI_NOTES}]
+	row = {'dataset_id': 7, 'notes': AUTO_AOI_NOTES}
+
+	# First attempt: the insert commits, then its response is lost.
+	original_execute = _FlakyAoiTable.execute
+
+	def lose_first_insert_response(self):
+		result = original_execute(self)
+		if self.op == 'insert' and not flaky_aois.get('lost'):
+			flaky_aois['lost'] = True
+			raise _dns_error()
+		return result
+
+	import unittest.mock
+
+	with unittest.mock.patch.object(_FlakyAoiTable, 'execute', lose_first_insert_response):
+		aoi_id = _replace_auto_aoi(7, row, 'token')
+
+	autos = [r for r in flaky_aois['rows'] if r['notes'] == AUTO_AOI_NOTES]
+	assert [r['id'] for r in autos] == [aoi_id]
+	assert human in flaky_aois['rows']
+	assert flaky_aois['delays'] == [1.0]
+
+
+@pytest.mark.unit
+def test_auto_aoi_write_does_not_retry_a_rejected_write(flaky_aois):
+	from processor.src.aoi_segmentation_v1.predict_aoi import _replace_auto_aoi
+
+	flaky_aois['errors'].append(Exception('permission denied for table v2_aois'))
+
+	with pytest.raises(Exception, match='permission denied'):
+		_replace_auto_aoi(7, {'dataset_id': 7, 'notes': AUTO_AOI_NOTES}, 'token')
+	assert flaky_aois['delays'] == []

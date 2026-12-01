@@ -23,7 +23,7 @@ interface BenchmarkCropReviewProps {
 export default function BenchmarkCropReview({ layer, targets, current, onSelect, onSave, onSkip }: BenchmarkCropReviewProps) {
 	const byTile = useMemo(() => new Map(targets.map((t) => [t.tile_id, t])), [targets]);
 	const judgements = useMemo(() => targets.filter(isLabeled).flatMap((t) => t.models), [targets]);
-	const onAnswer = (tileId: number, answer: Pick<TileReviewInput, "verdict" | "problems">) => {
+	const onAnswer = (tileId: number, answer: Pick<TileReviewInput, "verdict" | "problems" | "note">) => {
 		const target = byTile.get(tileId);
 		if (!target) return Promise.resolve(false);
 		return onSave(target, { ...answer, dataset_id: target.dataset_id, tile_id: tileId, layer, prediction_label_id: target.prediction_label_id });

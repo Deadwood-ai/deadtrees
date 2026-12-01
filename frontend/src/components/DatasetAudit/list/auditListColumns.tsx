@@ -1,6 +1,6 @@
-import { Badge, Button, Tag, Tooltip } from "antd";
+import { Button, Tag, Tooltip } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { isSortable, type AuditListTab, type IAuditListRow, type IListSort } from "../../../utils/auditReviewList";
+import { isSortable, type IAuditListRow, type IDatasetPlace, type IListSort } from "../../../utils/auditReviewList";
 import { processingColumns } from "./processingColumns";
 import {
 	DECISION_LABELS,
@@ -16,9 +16,9 @@ import type { PredictionLayer } from "../../../types/auditChecks";
 const DECISION_COLORS = { keep: "green", exclude: "red" } as const;
 const NONE = <span className="text-gray-400">—</span>;
 
-const location = (row: IAuditListRow) => [row.admin_level_3, row.admin_level_1].filter(Boolean).join(", ") || "Unknown";
+const location = (row: IDatasetPlace) => [row.admin_level_3, row.admin_level_1].filter(Boolean).join(", ") || "Unknown";
 
-function acquisitionDate(row: IAuditListRow): string {
+function acquisitionDate(row: IDatasetPlace): string {
 	const { aquisition_year: y, aquisition_month: m, aquisition_day: d } = row;
 	if (!y) return "Unknown";
 	return [y, m, d].filter(Boolean).map((part, i) => (i ? String(part).padStart(2, "0") : String(part))).join("-");
@@ -36,24 +36,9 @@ function LayerCell({ row, layer }: { row: IAuditListRow; layer: PredictionLayer 
 	);
 }
 
-/** The table's columns: the same in every tab; Edits & flags adds the count of user reports and
- * edits, the segmentation benchmark the patch editor, the switch the processing stages. The
- * server sorts (utils/auditReviewList listOrder); `sort` marks the sorted column. */
-export function auditListColumns({
-	tab,
-	sort,
-	showStages,
-	onOpen,
-	onReferencePatches,
-}: {
-	tab: AuditListTab;
-	sort: IListSort;
-	showStages: boolean;
-	onOpen: (id: number) => void;
-	/** the reference tab: open the reference patch editor */
-	onReferencePatches?: (id: number) => void;
-}): ColumnsType<IAuditListRow> {
-	const columns: ColumnsType<IAuditListRow> = [
+/** The ID, Location and Acquired columns. */
+export function datasetPlaceColumns<T extends IDatasetPlace>(): ColumnsType<T> {
+	return [
 		{ title: "ID", dataIndex: "dataset_id", key: "id", width: 80 },
 		{
 			title: "Location",
@@ -67,6 +52,26 @@ export function auditListColumns({
 			width: 100,
 			render: (_, row) => <span className="font-mono text-xs">{acquisitionDate(row)}</span>,
 		},
+	];
+}
+
+/** The table's columns: the same in every tab; the segmentation benchmark adds the patch
+ * editor, the switch the processing stages. The server sorts (utils/auditReviewList
+ * listOrder); `sort` marks the sorted column. */
+export function auditListColumns({
+	sort,
+	showStages,
+	onOpen,
+	onReferencePatches,
+}: {
+	sort: IListSort;
+	showStages: boolean;
+	onOpen: (id: number) => void;
+	/** the reference tab: open the reference patch editor */
+	onReferencePatches?: (id: number) => void;
+}): ColumnsType<IAuditListRow> {
+	const columns: ColumnsType<IAuditListRow> = [
+		...datasetPlaceColumns<IAuditListRow>(),
 		{
 			title: "Evaluation",
 			key: "evaluation",
@@ -131,19 +136,6 @@ export function auditListColumns({
 			},
 		},
 	];
-	if (tab === "edits-flags") {
-		columns.push({
-			title: "Reports",
-			key: "reports",
-			width: 80,
-			render: (_, row) =>
-				row.flags + row.edits ? (
-					<Tooltip title={`${row.flags} user report(s), ${row.edits} suggested edit(s)`}>
-						<Badge count={row.flags + row.edits} size="small" />
-					</Tooltip>
-				) : null,
-		});
-	}
 	if (showStages) columns.push(processingColumns());
 	if (onReferencePatches) {
 		columns.push({

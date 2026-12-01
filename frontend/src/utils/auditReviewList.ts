@@ -25,6 +25,9 @@ export const PROCESSING_STAGES = [
 export type ProcessingStage = (typeof PROCESSING_STAGES)[number];
 export type StageState = "succeeded" | "failed" | "running" | "not_run";
 
+/** Where and when a dataset was flown: what every list of datasets in the audit panel shows. */
+export type IDatasetPlace = Pick<IAuditListRow, "dataset_id" | "admin_level_1" | "admin_level_3" | "aquisition_year" | "aquisition_month" | "aquisition_day">;
+
 /** One row of audit.review_list as the table reads it. */
 export interface IAuditListRow extends Record<ProcessingStage["done"], boolean> {
 	dataset_id: number;
@@ -41,10 +44,6 @@ export interface IAuditListRow extends Record<ProcessingStage["done"], boolean> 
 	/** the stage that failed (a v2_status name, "unknown" when not recorded) */
 	failed_stage: string | null;
 	error_message: string | null;
-	/** user reports, open or acknowledged */
-	flags: number;
-	/** suggested polygon edits waiting for a decision */
-	edits: number;
 	/** selected as reference data: the segmentation benchmark (reference patches) */
 	reference: boolean;
 }
@@ -63,8 +62,6 @@ export const LIST_COLUMNS = [
 	"has_error",
 	"failed_stage",
 	"error_message",
-	"flags",
-	"edits",
 	"reference",
 ].join(",");
 
@@ -78,7 +75,7 @@ export function stageState(row: IAuditListRow, stage: ProcessingStage): StageSta
 /** A PostgREST condition: [column, operator, value], or several joined by or. */
 export type ListCondition = [column: string, operator: string, value: string] | { or: string };
 
-export type AuditListTab = "all" | "pending" | "benchmark" | "edits-flags" | "reference";
+export type AuditListTab = "all" | "pending" | "benchmark" | "labeling-queue" | "edits" | "flags" | "reference";
 
 /** Each tab is the whole list with one fixed chip; "all" has none. The Audit Review's tabs come
  * first; the other group holds lists that are not part of the audit. `where` is the tab's
@@ -88,14 +85,19 @@ export const TABS: { key: AuditListTab; group: "review" | "other"; label: string
 	{ key: "pending", group: "review", label: "Pending audit reviews", chip: "Review required", where: [["review_required", "neq", "{}"]] },
 	// the benchmark tab shows the benchmarks themselves, not datasets
 	{ key: "benchmark", group: "review", label: "Benchmark", chip: null, where: null },
-	{ key: "edits-flags", group: "other", label: "Edits & flags", chip: "Edits or user reports", where: [{ or: "flags.gt.0,edits.gt.0" }] },
+	// the labeling queue has its own list (audit.labeling_queue)
+	{ key: "labeling-queue", group: "other", label: "Labeling queue", chip: null, where: null },
+	// the edits and the user reports have their own lists (audit.edits_list, audit.flags_list)
+	{ key: "edits", group: "other", label: "Edits", chip: null, where: null },
+	{ key: "flags", group: "other", label: "Flags", chip: null, where: null },
 	{ key: "reference", group: "other", label: "Segmentation Benchmark", chip: "Segmentation benchmark", where: [["reference", "is", "true"]] },
 ];
 
 /** The tabs that list datasets: each has a count. */
 export const COUNTED_TABS = TABS.filter((t) => t.where !== null).map((t) => t.key);
 
-export const tabOf = (key: string | null): AuditListTab => TABS.find((t) => t.key === key)?.key ?? "all";
+/** The tab in the URL; links to the former Edits & flags tab open Edits. */
+export const tabOf = (key: string | null): AuditListTab => (key === "edits-flags" ? "edits" : (TABS.find((t) => t.key === key)?.key ?? "all"));
 
 export interface IAuditListFilters {
 	id: string;
@@ -104,12 +106,12 @@ export interface IAuditListFilters {
 	stage: string | null;
 	decision: EvaluationDecision | "none" | null;
 	georef: GeorefStatus | "none" | null;
-	dateReplaced: "yes" | "no" | null;
+	dateReplaced: YesNo | null;
 	/** the least share of major crops (0 to 100) on either prediction layer */
 	majorShare: number | null;
 	/** a review is required: for any reason, or for this one */
 	review: ReviewItem | "any" | null;
-	inBenchmark: boolean;
+	inBenchmark: YesNo | null;
 	/** a reviewer's user id */
 	reviewedBy: string | null;
 }
@@ -123,7 +125,7 @@ export const NO_FILTERS: IAuditListFilters = {
 	dateReplaced: null,
 	majorShare: null,
 	review: null,
-	inBenchmark: false,
+	inBenchmark: null,
 	reviewedBy: null,
 };
 
@@ -141,6 +143,10 @@ const PARAMS: Record<keyof IAuditListFilters, string> = {
 	reviewedBy: "reviewer",
 };
 
+type YesNo = "yes" | "no";
+
+const yesNo = (value: string | null): YesNo | null => (value === "yes" || value === "no" ? value : null);
+
 export function filtersFromParams(params: URLSearchParams): IAuditListFilters {
 	const get = (key: keyof IAuditListFilters) => params.get(PARAMS[key]);
 	const major = Number(get("majorShare"));
@@ -151,10 +157,10 @@ export function filtersFromParams(params: URLSearchParams): IAuditListFilters {
 		stage: get("stage"),
 		decision: get("decision") as IAuditListFilters["decision"],
 		georef: get("georef") as IAuditListFilters["georef"],
-		dateReplaced: get("dateReplaced") === "yes" || get("dateReplaced") === "no" ? (get("dateReplaced") as "yes" | "no") : null,
+		dateReplaced: yesNo(get("dateReplaced")),
 		majorShare: get("majorShare") !== null && Number.isFinite(major) ? major : null,
 		review: review === "any" || REVIEW_ITEMS.includes(review as ReviewItem) ? (review as IAuditListFilters["review"]) : null,
-		inBenchmark: get("inBenchmark") === "1",
+		inBenchmark: yesNo(get("inBenchmark")),
 		reviewedBy: get("reviewedBy"),
 	};
 }
@@ -163,8 +169,8 @@ export function filtersFromParams(params: URLSearchParams): IAuditListFilters {
 export function listParams(tab: AuditListTab, filters: IAuditListFilters): URLSearchParams {
 	const params = new URLSearchParams({ tab });
 	for (const [key, value] of Object.entries(filters) as [keyof IAuditListFilters, IAuditListFilters[keyof IAuditListFilters]][]) {
-		if (value === null || value === "" || value === false) continue;
-		params.set(PARAMS[key], value === true ? "1" : String(value));
+		if (value === null || value === "") continue;
+		params.set(PARAMS[key], String(value));
 	}
 	return params;
 }
@@ -206,7 +212,8 @@ export function listConditions(tab: AuditListTab, f: IAuditListFilters): ListCon
 		!!f.dateReplaced && ["date_replace", "is", f.dateReplaced === "yes" ? "true" : "false"],
 		f.majorShare !== null && ["major_share", "gte", String(f.majorShare)],
 		f.review === "any" ? ["review_required", "neq", "{}"] : !!f.review && ["review_required", "cs", `{${f.review}}`],
-		f.inBenchmark && ["in_benchmark", "is", "true"],
+		// not in the benchmark includes a dataset without an outcome yet (null)
+		!!f.inBenchmark && ["in_benchmark", f.inBenchmark === "yes" ? "is" : "not.is", "true"],
 		!!f.reviewedBy && ["reviewers", "cs", `{${f.reviewedBy}}`],
 	];
 	return conditions.filter((c): c is ListCondition => !!c);
