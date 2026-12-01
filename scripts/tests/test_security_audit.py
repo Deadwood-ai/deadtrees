@@ -327,6 +327,17 @@ class StackConfigTest(unittest.TestCase):
 			self.assertTrue(entry.get('ids') or entry.get('version'))
 			dt.date.fromisoformat(entry['review_by'])
 
+	def test_repo_config_matches_gdal_but_not_other_osgeo_products(self):
+		config = tomllib.loads((REPO_ROOT / 'scripts/security_stack.toml').read_text())
+		data = kev(
+			kev_entry('CVE-GDAL', '2026-10-20', vendor='OSGeo', product='GDAL'),
+			kev_entry('CVE-GEOSERVER', '2026-10-20', vendor='OSGeo', product='GeoServer'),
+		)
+
+		hits = classify([], data, config=config, stack_watch=True).stack_hits
+
+		self.assertEqual([(hit['cveID'], hit['stack']) for hit in hits], [('CVE-GDAL', 'GDAL')])
+
 
 if __name__ == '__main__':
 	unittest.main()

@@ -62,7 +62,8 @@ kev = 'Starlette|FastAPI|Uvicorn'
 name = 'GDAL'
 runs = 'API and processor images'
 version = '3.10.3'
-kev = 'GDAL|OSGeo'
+# Only GDAL itself: OSGeo also makes GeoServer and QGIS, which we don't run (DT-1639).
+kev = '\bGDAL\b'
 
 [[stack]]
 name = 'Python and PyTorch'
