@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useRef } from "react";
 import { message, Tag, Tooltip } from "antd";
 import { EditOutlined, CheckCircleOutlined } from "@ant-design/icons";
 import { useQueryClient } from "@tanstack/react-query";
@@ -14,8 +14,7 @@ import { useDatasetLabelTypes } from "../../../hooks/useDatasetLabelTypes";
 import { useApproveCorrection, useRevertCorrection } from "../../../hooks/useSaveCorrections";
 import { useCorrectionStats, useCorrectionContributors, usePendingCorrectionLocations } from "../../../hooks/usePendingCorrections";
 import { REVIEW_LIST_KEY } from "../../../hooks/useAuditReviewList";
-import { useAuth } from "../../../hooks/useAuthProvider";
-import { useDatasetEditing } from "../../../hooks/useDatasetEditing";
+import type { useDatasetEditing } from "../../../hooks/useDatasetEditing";
 import { mapColors } from "../../../theme/mapColors";
 import { MAP_FLOATING_TOP_CLASS } from "../../../theme/mapLayout";
 import { trackAppEvent } from "../../../utils/analytics";
@@ -23,27 +22,23 @@ import { hasForestCoverPredictionOutput } from "../../../utils/predictionAvailab
 
 interface EditsMapProps {
 	dataset: IDataset;
-	onEditingStateChange: (isEditing: boolean, layerType: "deadwood" | "forest_cover" | null) => void;
+	/** The page owns editing, so its sidebar can switch the edited layer. */
+	editing: ReturnType<typeof useDatasetEditing>;
 }
 
 /** The map of the Edits & flags page: the predictions with the edits users suggested, each to
  * approve or revert, the review progress, and editing a prediction yourself. Not part of the audit. */
-export default function EditsMap({ dataset, onEditingStateChange }: EditsMapProps) {
+export default function EditsMap({ dataset, editing }: EditsMapProps) {
 	const mapRef = useRef<DatasetAuditMapHandle>(null);
-	const { user } = useAuth();
 	const { layerControl, setMapStyle, setShowForestCover, setShowDeadwood, setShowDroneImagery, setShowAOI, setLayerOpacity } = useDatasetDetailsMap();
 
 	const { deadwood, forestCover } = useDatasetLabelTypes({ datasetId: dataset.id, enabled: true });
 	const hasDeadwood = !!deadwood.data?.id;
 	const hasForestCover = !!forestCover.data?.id && hasForestCoverPredictionOutput(dataset);
 
-	const editing = useDatasetEditing({ datasetId: dataset.id, user });
 	const { isEditing, editingLayerType, editor, ai, refreshKey } = editing;
 	const startDeadwoodEdit = hasDeadwood ? () => editing.handleStartEditing("deadwood") : undefined;
 	const startForestCoverEdit = hasForestCover ? () => editing.handleStartEditing("forest_cover") : undefined;
-	useEffect(() => {
-		onEditingStateChange(isEditing, editingLayerType);
-	}, [isEditing, editingLayerType, onEditingStateChange]);
 
 	const queryClient = useQueryClient();
 	const { mutateAsync: approveCorrection } = useApproveCorrection();
@@ -196,7 +191,6 @@ export default function EditsMap({ dataset, onEditingStateChange }: EditsMapProp
 					onToggleAI={() => (ai.isActive ? ai.disable() : ai.enable())}
 					areaTools={{
 						layer: editing.editingLayerType ?? "deadwood",
-						onSwitchLayer: (layer) => void editing.switchLayer(layer),
 						action: editing.areaTools.action,
 						preview: editing.areaTools.preview,
 						onStart: (action) => editing.areaTools.start(action, editing.findPrompt),

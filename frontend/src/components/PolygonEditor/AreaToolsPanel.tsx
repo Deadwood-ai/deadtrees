@@ -1,4 +1,4 @@
-import { Button, Input, Segmented, Space, Typography } from "antd";
+import { Button, Input, Space, Typography } from "antd";
 import { MinusSquareOutlined, PlusSquareOutlined, SearchOutlined, SwapOutlined } from "@ant-design/icons";
 import type { AreaAction } from "../../hooks/useAreaTools";
 
@@ -6,7 +6,6 @@ type LayerType = "deadwood" | "forest_cover";
 
 export interface AreaToolsPanelProps {
   layer: LayerType;
-  onSwitchLayer: (layer: LayerType) => void;
   action: AreaAction | null;
   preview: { count: number; total: number } | null;
   onStart: (action: AreaAction) => void;
@@ -19,10 +18,10 @@ export interface AreaToolsPanelProps {
   disabled: boolean;
 }
 
-/** Layer switch, area tools (add, remove, find) and copy between layers for the label editor. */
+/** Area tools (add, remove, find) and copy between layers for the label editor. The layer switch
+ * lives in the editing sidebar. */
 export default function AreaToolsPanel({
   layer,
-  onSwitchLayer,
   action,
   preview,
   onStart,
@@ -51,17 +50,6 @@ export default function AreaToolsPanel({
 
   return (
     <Space direction="vertical" size="small" className="w-full">
-      <Segmented
-        block
-        size="small"
-        value={layer}
-        disabled={disabled}
-        onChange={(value) => onSwitchLayer(value as LayerType)}
-        options={[
-          { label: "Dead (1)", value: "deadwood" },
-          { label: "Trees (2)", value: "forest_cover" },
-        ]}
-      />
       {areaButton("add", "Add area (Q)", <PlusSquareOutlined />, "Drag to outline an area and merge it into this layer")}
       {areaButton("remove", "Remove area (E)", <MinusSquareOutlined />, "Drag to outline an area and cut it out of this layer")}
       <Input

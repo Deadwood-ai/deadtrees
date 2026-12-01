@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button, Drawer } from "antd";
 import type { IDataset } from "../../../types/dataset";
 import { DatasetDetailsMapProvider, SATELLITE_MAP_STYLE } from "../../../hooks/useDatasetDetailsMapProvider";
 import { useDatasetFlags, useUpdateFlagStatus } from "../../../hooks/useDatasetFlags";
 import { useAnalytics } from "../../../hooks/useAnalytics";
+import { useAuth } from "../../../hooks/useAuthProvider";
+import { useDatasetEditing } from "../../../hooks/useDatasetEditing";
 import { useAuditNavigation } from "../../../hooks/useAuditNavigation";
 import { useIsMobile } from "../../../hooks/useIsMobile";
 import { MAP_AUDIT_SIDEBAR_WIDTH_CLASS, MAP_FLOATING_TOP_CLASS } from "../../../theme/mapLayout";
@@ -23,8 +25,9 @@ export default function DatasetEditsFlags({ dataset }: { dataset: IDataset }) {
 	// back to the list it was opened from (Edits or Flags)
 	const { listPath } = useAuditNavigation();
 	const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
-	const [editingLayer, setEditingLayer] = useState<"deadwood" | "forest_cover" | null>(null);
-	const onEditingStateChange = useCallback((isEditing: boolean, layer: "deadwood" | "forest_cover" | null) => setEditingLayer(isEditing ? layer : null), []);
+	const { user } = useAuth();
+	const editing = useDatasetEditing({ datasetId: dataset.id, user });
+	const editingLayer = editing.isEditing ? editing.editingLayerType : null;
 	const { data: flags = [], isLoading: isFlagsLoading } = useDatasetFlags(dataset.id);
 	const { mutateAsync: updateFlagStatus, isPending: isUpdatingFlag } = useUpdateFlagStatus();
 
@@ -33,8 +36,12 @@ export default function DatasetEditsFlags({ dataset }: { dataset: IDataset }) {
 	}, [dataset.id, track]);
 
 	const sidebarContent = editingLayer ? (
-		<div className="flex-1 overflow-y-auto p-2">
-			<EditingSidebar layerType={editingLayer} />
+		<div className="overflow-y-auto p-3">
+			<EditingSidebar
+				layerType={editingLayer}
+				onSwitchLayer={(layer) => void editing.switchLayer(layer)}
+				switchDisabled={editing.ai.isActive || editing.ai.isProcessing || editing.isSaving}
+			/>
 		</div>
 	) : (
 		<>
@@ -52,7 +59,7 @@ export default function DatasetEditsFlags({ dataset }: { dataset: IDataset }) {
 		<div className="relative flex h-screen w-full overflow-hidden bg-slate-50" data-testid="edits-flags-page">
 			{!isMobile && (
 				<div
-					className={`absolute bottom-6 left-4 ${MAP_FLOATING_TOP_CLASS} pointer-events-auto z-10 flex ${MAP_AUDIT_SIDEBAR_WIDTH_CLASS} flex-shrink-0 flex-col overflow-hidden rounded-2xl border border-gray-200/60 bg-white/95 shadow-xl backdrop-blur-sm`}
+					className={`absolute left-4 ${MAP_FLOATING_TOP_CLASS} pointer-events-auto z-10 flex ${editingLayer ? "max-h-[calc(100%-8rem)] w-72" : `bottom-6 ${MAP_AUDIT_SIDEBAR_WIDTH_CLASS}`} flex-shrink-0 flex-col overflow-hidden rounded-2xl border border-gray-200/60 bg-white/95 shadow-xl backdrop-blur-sm`}
 				>
 					{sidebarContent}
 				</div>
@@ -60,7 +67,7 @@ export default function DatasetEditsFlags({ dataset }: { dataset: IDataset }) {
 
 			<DatasetDetailsMapProvider initial={{ mapStyle: SATELLITE_MAP_STYLE }}>
 				<div className="absolute inset-0 z-0">
-					<EditsMap dataset={dataset} onEditingStateChange={onEditingStateChange} />
+					<EditsMap dataset={dataset} editing={editing} />
 				</div>
 			</DatasetDetailsMapProvider>
 

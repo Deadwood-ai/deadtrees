@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Map from "ol/Map";
 import VectorLayer from "ol/layer/Vector";
 import VectorSource from "ol/source/Vector";
-import { DragBox, DragZoom, Draw, Modify, Select } from "ol/interaction";
+import { DragBox, Draw, Modify, Select } from "ol/interaction";
 import { click, shiftKeyOnly } from "ol/events/condition";
 import Feature from "ol/Feature";
 import Geometry from "ol/geom/Geometry";
@@ -17,6 +17,7 @@ import { message } from "antd";
 import { palette } from "../theme/palette";
 import { EditorPolygonDraw } from "../components/PolygonEditor/polygonFinishGuard";
 import { featuresInBox } from "../utils/boxSelect";
+import { enterEditingMapMode } from "../utils/editingMapMode";
 
 export interface UsePolygonEditorParams {
   mapRef: React.RefObject<Map | null>;
@@ -56,8 +57,7 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
   const modifyRef = useRef<Modify | null>(null);
   const drawRef = useRef<Draw | null>(null);
   const dragBoxRef = useRef<DragBox | null>(null);
-  // The map's own Shift+drag zoom, paused while editing so Shift+drag selects instead.
-  const pausedDragZoomsRef = useRef<DragZoom[]>([]);
+  const restoreMapModeRef = useRef<(() => void) | null>(null);
   const hoveredFeatureRef = useRef<Feature<Geometry> | null>(null);
   const pointerMoveListenerRef = useRef<((evt: MapBrowserEvent) => void) | null>(null);
   const clickListenerRef = useRef<((evt: MapBrowserEvent) => void) | null>(null);
@@ -347,7 +347,7 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
     selectedCollection.on(["add", "remove"], updateSelection);
 
     // Shift+drag draws a box that adds every polygon it touches. It stays off while a drawing,
-    // AI box or area lasso is active, and replaces the map's Shift+drag zoom while editing.
+    // AI box or area lasso is active; the editing map mode turns off the Shift+drag zoom.
     const map = mapRef.current;
     const dragBox = new DragBox({
       condition: (event) =>
@@ -364,11 +364,7 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
     });
     map.addInteraction(dragBox);
     dragBoxRef.current = dragBox;
-    pausedDragZoomsRef.current = map
-      .getInteractions()
-      .getArray()
-      .filter((i): i is DragZoom => i instanceof DragZoom && i.getActive());
-    pausedDragZoomsRef.current.forEach((i) => i.setActive(false));
+    restoreMapModeRef.current = enterEditingMapMode(map);
 
     // If a feature becomes selected, clear any hover state
     selectedCollection.on(["add"], () => {
@@ -485,8 +481,8 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
       mapRef.current.removeInteraction(dragBoxRef.current);
       dragBoxRef.current = null;
     }
-    pausedDragZoomsRef.current.forEach((i) => i.setActive(true));
-    pausedDragZoomsRef.current = [];
+    restoreMapModeRef.current?.();
+    restoreMapModeRef.current = null;
 
     // Clear history (fresh start for next editing session)
     historyRef.current = [];
