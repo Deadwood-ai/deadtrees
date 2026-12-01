@@ -19,6 +19,9 @@ import {
 } from "../../../utils/auditReviewList";
 import StatusPage from "../../StatusPage";
 import BenchmarkTab from "../benchmark/BenchmarkTab";
+import LabelingQueueTab from "../labeling/LabelingQueueTab";
+import EditsListTab from "../edits/EditsListTab";
+import FlagsListTab from "../edits/FlagsListTab";
 import AuditListFilters from "./AuditListFilters";
 import LegacyAuditList from "./LegacyAuditList";
 import { auditListColumns } from "./auditListColumns";
@@ -52,7 +55,9 @@ const DESCRIPTIONS: Record<ListChoice, string> = {
 	all: "Every dataset, at any processing stage, with what each check reports.",
 	pending: "Datasets where a check needs a person: open one and answer the steps marked “Review required”.",
 	benchmark: "The labels the checks are scored on: label new random tiles or datasets, each joins its benchmark with your label.",
-	"edits-flags": "Datasets with suggested corrections to predictions or issue reports from users that still need a decision. They are not part of the audit.",
+	"labeling-queue": "Datasets to label by hand: who labels each and how far they are. Add a dataset by its ID; the list is an overview and changes nothing on the datasets.",
+	edits: "Every dataset with edits to its predictions: who edited it, the suggested edits still to decide, and whether it is on the labeling queue. Not part of the audit.",
+	flags: "Every issue users reported on a dataset, with who reported it and its status. Not part of the audit.",
 	reference: "Datasets selected for the segmentation benchmark. Open one to manage its reference patches.",
 	legacy: "Read-only. The audit form saved these before the Audit Review; their decisions count as earlier evaluation decisions.",
 };
@@ -69,7 +74,7 @@ const GROUPS: { title: string; choices: { value: ListChoice; label: string; chip
 ];
 
 /** The Audit Review list: the Audit Review's tabs (All audits, Pending audit reviews, Benchmark)
- * and, apart from them, the other lists (Edits & flags, Segmentation Benchmark, the legacy manual
+ * and, apart from them, the other lists (Labeling queue, Edits, Flags, Segmentation Benchmark, the legacy manual
  * audits). Each tab is the same table with a fixed chip and the filters. Tab and filters live in
  * the URL. */
 export default function AuditReviewList({ notice }: { notice?: ReactNode }) {
@@ -112,17 +117,12 @@ export default function AuditReviewList({ notice }: { notice?: ReactNode }) {
 		if (legacy) setSearchParams(listParams(value, filters), { replace: true });
 	};
 	const columns = auditListColumns({
-		tab,
 		sort,
 		showStages,
-		// the edits and user reports have their own page; they are not part of the audit
-		onOpen:
-			tab === "edits-flags"
-				? (id) => navigate(`/dataset-audit/${id}/edits-flags`)
-				: (id) => {
-						track("audit_started", { dataset_id: id });
-						navigate(`/dataset-audit/${id}`);
-					},
+		onOpen: (id) => {
+			track("audit_started", { dataset_id: id });
+			navigate(`/dataset-audit/${id}`);
+		},
 		onReferencePatches: tab === "reference" ? (id) => navigate(`/dataset-audit/${id}/reference-patches`) : undefined,
 	});
 
@@ -189,6 +189,12 @@ export default function AuditReviewList({ notice }: { notice?: ReactNode }) {
 						<div className="rounded-2xl border border-gray-200/60 bg-white p-6 shadow-sm">
 							{tab === "benchmark" ? (
 								<BenchmarkTab />
+							) : tab === "labeling-queue" ? (
+								<LabelingQueueTab />
+							) : tab === "edits" ? (
+								<EditsListTab />
+							) : tab === "flags" ? (
+								<FlagsListTab />
 							) : (
 								<>
 									<div className="mb-3 flex flex-wrap items-center gap-2">

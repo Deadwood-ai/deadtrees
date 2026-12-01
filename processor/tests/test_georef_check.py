@@ -470,3 +470,40 @@ def test_matching_runs_at_highest_precision_and_restores_the_workers_setting(mon
 		assert seen == ['highest'] and torch.get_float32_matmul_precision() == 'high'
 	finally:
 		torch.set_float32_matmul_precision('highest')
+
+
+@pytest.mark.unit
+def test_storing_the_check_retries_a_dns_failure(monkeypatch):
+	# 11908, 2535, 11101 (DT-1636): the store RPC after matching failed on a brief DNS outage.
+	from contextlib import contextmanager
+
+	import httpx
+
+	from processor.src import process_georef_check as module
+
+	calls, delays = [], []
+	errors = [httpx.ConnectError('[Errno -3] Temporary failure in name resolution')]
+
+	class _Client:
+		def rpc(self, name, params):
+			calls.append(name)
+
+			class _Request:
+				def execute(self):
+					if errors:
+						raise errors.pop(0)
+
+			return _Request()
+
+	@contextmanager
+	def fake_client(_token):
+		yield _Client()
+
+	monkeypatch.setattr(module, 'use_client', fake_client)
+	monkeypatch.setattr(module, 'check_row', lambda dataset_id, check: {'dataset_id': dataset_id})
+	monkeypatch.setattr('shared.retry.time.sleep', delays.append)
+
+	module._store('token', SimpleNamespace(dataset_id=7), check=None)
+
+	assert calls == ['store_georef_check'] * 2
+	assert delays == [1.0]

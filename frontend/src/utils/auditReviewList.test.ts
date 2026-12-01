@@ -20,11 +20,11 @@ describe("tabs", () => {
 	it("are the whole list with one fixed condition each", () => {
 		expect(listConditions("all", NO_FILTERS)).toEqual([]);
 		expect(listConditions("pending", NO_FILTERS)).toEqual([["review_required", "neq", "{}"]]);
-		expect(listConditions("edits-flags", NO_FILTERS)).toEqual([{ or: "flags.gt.0,edits.gt.0" }]);
 		expect(listConditions("reference", NO_FILTERS)).toEqual([["reference", "is", "true"]]);
-		// the benchmark tab lists no datasets: no query, no count
-		expect(listConditions("benchmark", NO_FILTERS)).toBeNull();
-		expect(COUNTED_TABS).toEqual(["all", "pending", "edits-flags", "reference"]);
+		// the benchmark and the lists with their own views have no query here, no count
+		for (const tab of ["benchmark", "labeling-queue", "edits", "flags"] as const) expect(listConditions(tab, NO_FILTERS)).toBeNull();
+		expect(COUNTED_TABS).toEqual(["all", "pending", "reference"]);
+		expect(tabOf("edits-flags")).toBe("edits");
 		expect(TABS.slice(0, 3).map((t) => [t.label, t.chip])).toEqual([
 			["All audits", null],
 			["Pending audit reviews", "Review required"],

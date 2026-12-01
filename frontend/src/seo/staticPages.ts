@@ -80,9 +80,15 @@ export const renderShell = (indexHtml: string): string => {
     .replace(BODY_BLOCK, () => renderBody("/", meta));
 };
 
-/** The built shell rewritten for one public page. */
-export const renderStaticPage = (shellHtml: string, path: string): string => {
-  const meta = getPageMeta(path);
+/**
+ * The built shell rewritten for one public page. Dataset pages pass the
+ * metadata they read from the database at build time.
+ */
+export const renderStaticPage = (
+  shellHtml: string,
+  path: string,
+  meta: PageMeta = getPageMeta(path),
+): string => {
   return shellHtml
     .replace(/<html lang="[^"]*">/, `<html lang="${meta.lang}">`)
     .replace(HEAD_BLOCK, () =>
@@ -91,8 +97,9 @@ export const renderStaticPage = (shellHtml: string, path: string): string => {
     .replace(BODY_BLOCK, () => renderBody(path, meta));
 };
 
-export const renderSitemap = (): string => {
-  const urls = getSitemapPaths()
+/** The fixed pages plus any dataset pages the build found. */
+export const renderSitemap = (datasetPaths: string[] = []): string => {
+  const urls = [...getSitemapPaths(), ...datasetPaths]
     .map((path) => `  <url><loc>${SITE_ORIGIN}${normalizePath(path)}</loc></url>`)
     .join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
@@ -117,7 +124,7 @@ export const renderLlmsTxt = (): string => {
     "",
     `> ${getPageMeta("/").description}`,
     "",
-    `Each public dataset has its own page at ${SITE_ORIGIN}/dataset/{id}; the archive at ${SITE_ORIGIN}/dataset lists and filters them. Those pages load their details with JavaScript.`,
+    `Each public dataset has its own page at ${SITE_ORIGIN}/dataset/{id}; the sitemap lists them and the archive at ${SITE_ORIGIN}/dataset filters them.`,
     "",
     "## Pages",
     "",

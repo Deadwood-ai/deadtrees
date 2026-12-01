@@ -48,7 +48,7 @@ outside the AOI is darkened).
 
 ## Answers
 
-Prompt `pq-v7` (version v2, render `overlay-v2`): per layer the judge lists the errors it
+Prompt `pq-v8` (version v4, render `overlay-v2`; `pq-v7` judged v2 and v3): per layer the judge lists the errors it
 sees and gives a verdict, a major likelihood, per failure mode a likelihood and the
 affected area, and a one-sentence summary for data users. A judge that cannot assess the
 tile at all (`assessable: false`) is stored as `not_assessable` on both layers; `ambiguous`
@@ -60,10 +60,21 @@ lying wood, deadwood artifacts; trees missed, forest on non-trees, gaps between 
 identified (`m9_fc_gaps_filled`), forest artifacts. Lying wood is never deadwood. Filled
 gaps alone make the forest layer minor at most.
 
+Since v4 (DT-1643) the judges also answer the two partly labeled modes reviewers have had since
+DT-1642: dead branches not fully labeled (`m10_dw_branches_partial`) and parts of trees not
+labeled (`m11_fc_trees_partial`). Dead trees missed and trees missed mean no blue or gold at
+all, so a tree the layer covers only in part has one mode.
+
 Version v2 (DT-1560): in v1 a forest prediction that filled the tile showed only a faint
 gold tint with no edge, and the judges claimed most of the tile as trees missed. v2
 outlines each layer along the tile border too, draws the forest with a stronger fill and a
 3-pixel outline, and states each layer's measured share of the tile in the prompt.
+
+Version v3 (DT-1634) judges with Haiku alone. Haiku already decided every call; Luna was
+stored and shown beside it. Luna on the Codex login answers one tile at a time (DT-1536),
+about 18 s a call, which made a run take minutes per dataset.
+
+Version v4 (DT-1643) is v3 with prompt `pq-v8`: the two partly labeled modes above.
 
 ## What a run stores
 
@@ -94,7 +105,7 @@ and usage-limit errors reach the worker, which pauses instead of failing the run
 The database works out one call per tile and layer of the run that counts
 (`audit.tile_calls`): a person's tile review on the same prediction if there is one,
 otherwise the deciding judge's verdict under the version's active rules (rules-v1
-`{"decider": "haiku"}`; Luna is stored and shown, not counted). A `not_assessable` answer
+`{"decider": "haiku"}`; in v2 Luna is stored and shown, not counted). A `not_assessable` answer
 gives no call, and an ambiguous tile counts for no side. `audit.dataset_outcomes` counts
 the calls per layer (total, major, minor, ok). A layer never needs review on its own
 dataset. New rules apply to every dataset at once, without model calls.

@@ -71,7 +71,7 @@ export function useAuditListPage(tab: AuditListTab, filters: IAuditListFilters, 
 			if (error) throw error;
 			return { rows: data ?? [], total };
 		},
-		enabled: enabled && tab !== "benchmark",
+		enabled: enabled && COUNTED_TABS.includes(tab),
 		placeholderData: keepPreviousData,
 		staleTime: STALE_MS,
 	});
