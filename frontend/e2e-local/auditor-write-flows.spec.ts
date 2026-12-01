@@ -434,6 +434,52 @@ test.describe("auditor local write flows", () => {
     }
   });
 
+  test("Shift+drag selects every polygon the box touches and does not zoom", async ({ page }) => {
+    await seedDeadwoodPrediction();
+    await installAuditorSession(page);
+    await openPredictionEditor(page);
+    await expect(page.getByText("Editing deadwood cover", { exact: true })).toBeVisible();
+    await expect(page.locator(".ant-message-notice")).toHaveCount(0, { timeout: 10_000 });
+
+    // The editing sidebar covers the left third of the map and the toolbar its right edge.
+    const bounds = (await page.getByTestId("dataset-audit-map").boundingBox())!;
+    const at = (fx: number, fy: number) => ({ x: bounds.x + bounds.width * fx, y: bounds.y + bounds.height * fy });
+    const drawButton = page.getByRole("button", { name: /Draw \(A\)/ });
+    for (const fx of [0.45, 0.53, 0.61]) {
+      await drawButton.click();
+      for (const point of [at(fx, 0.65), at(fx + 0.04, 0.65), at(fx + 0.02, 0.72), at(fx, 0.65)]) {
+        await page.mouse.click(point.x, point.y);
+        await page.waitForTimeout(700);
+      }
+      await expect(drawButton).toBeVisible();
+    }
+    const clearSelection = async () => {
+      await page.mouse.click(at(0.5, 0.9).x, at(0.5, 0.9).y);
+      await expect(page.getByRole("button", { name: /Delete \(D\)$/ })).toBeDisabled();
+    };
+    const boxSelect = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+      await page.keyboard.down("Shift");
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(to.x, to.y, { steps: 10 });
+      await page.mouse.up();
+      await page.keyboard.up("Shift");
+    };
+
+    await clearSelection();
+    // The box covers the first polygon and part of the second.
+    await boxSelect(at(0.43, 0.6), at(0.55, 0.69));
+    await expect(page.getByRole("button", { name: /Delete \(D\) \(2\)/ })).toBeEnabled();
+    // Shift+drag used to zoom into the box, which pushed the third polygon out of view.
+    await clearSelection();
+    await boxSelect(at(0.43, 0.6), at(0.67, 0.76));
+    await expect(page.getByRole("button", { name: /Delete \(D\) \(3\)/ })).toBeEnabled();
+
+    await page.getByRole("button", { name: /Delete \(D\) \(3\)/ }).click();
+    await expect(page.getByRole("button", { name: /Delete \(D\)$/ })).toBeDisabled();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  });
+
   test("a freehand stroke keeps the polygon open unless it ends on the first vertex", async ({ page }) => {
     await installAuditorSession(page);
     await openPredictionEditor(page);

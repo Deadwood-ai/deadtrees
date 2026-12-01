@@ -158,7 +158,7 @@ export default function EditorToolbar({
             disabled={!hasSelection || selectionCount === 0}
             danger
             block
-            title="Delete selected (D)"
+            title="Delete selected (D). Shift+click or Shift+drag a box to select several."
           >
             Delete (D) {hasSelection && selectionCount > 0 ? `(${selectionCount})` : ""}
           </Button>

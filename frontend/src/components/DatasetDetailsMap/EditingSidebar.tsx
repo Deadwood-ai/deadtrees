@@ -121,7 +121,7 @@ export default function EditingSidebar({ layerType }: EditingSidebarProps) {
         </Typography.Text>
         <ul className="m-0 list-inside list-disc space-y-1 pl-0 text-xs text-amber-700">
           <li>Click on polygons to select them</li>
-          <li>Hold Shift to select multiple polygons</li>
+          <li>Shift+click or Shift+drag a box to select several polygons</li>
           <li>Use AI assist (S) to auto-detect boundaries</li>
           <li>Remember to save your changes</li>
         </ul>
