@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import Feature from "ol/Feature";
 import type Geometry from "ol/geom/Geometry";
 import Polygon from "ol/geom/Polygon";
-import { addArea, clipToArea, removeArea } from "./areaEdits";
+import { addArea, clipToArea, closeLasso, removeArea } from "./areaEdits";
 
 const square = (x: number, y: number, size: number) =>
   new Polygon([[[x, y], [x + size, y], [x + size, y + size], [x, y + size], [x, y]]]);
@@ -54,5 +54,33 @@ describe("clipToArea", () => {
     const clipped = clipToArea([feature(square(0, 0, 10)), feature(square(50, 50, 5))], square(5, 5, 10));
     expect(clipped).toHaveLength(1);
     expect(area(clipped[0])).toBe(25);
+  });
+});
+
+describe("closeLasso", () => {
+  const stroke = (points: number[][]) => new Polygon([[...points, points[0]]]);
+  const ring = (p: Polygon) => p.getCoordinates()[0];
+
+  it("keeps a stroke that ends near its start", () => {
+    const lasso = stroke([[0, 0], [10, 0], [10, 10], [0, 10], [0, 0.5]]);
+    expect(closeLasso(lasso, 1)).toBe(lasso);
+  });
+
+  it("drops the tail when the stroke ends on its own path", () => {
+    // Starts at the top, runs down the left side to (0, 0), goes round and ends back on the left side.
+    const lasso = stroke([[0, 20], [0, 10], [0, 0], [10, 0], [10, 10], [0.3, 10]]);
+    const closed = closeLasso(lasso, 1);
+    // The closing line from the end back to the start added a wedge of 1.5 to the square.
+    expect(lasso.getArea()).toBeCloseTo(101.5, 5);
+    expect(closed.getArea()).toBeCloseTo(100, 5);
+    expect(ring(closed)[0]).toEqual([0, 10]);
+  });
+
+  it("cuts the loop where the stroke crosses itself near its end", () => {
+    // Starts at (2, -2), and the end overshoots across the first segment.
+    const lasso = stroke([[2, -2], [2, 10], [10, 10], [10, 4], [-2, 4]]);
+    const closed = closeLasso(lasso, 0.5);
+    expect(closed.getArea()).toBeCloseTo(48, 5);
+    expect(ring(closed)[0]).toEqual([2, 4]);
   });
 });

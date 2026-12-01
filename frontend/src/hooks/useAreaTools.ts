@@ -9,7 +9,7 @@ import VectorSource from "ol/source/Vector.js";
 import { Fill, Stroke, Style } from "ol/style.js";
 import type MapBrowserEvent from "ol/MapBrowserEvent.js";
 import { message } from "antd";
-import { addArea, removeArea, type AreaEdit } from "../utils/areaEdits";
+import { addArea, closeLasso, removeArea, type AreaEdit } from "../utils/areaEdits";
 import type { AreaSearch } from "./useAISegmentation";
 import { palette } from "../theme/palette";
 
@@ -139,7 +139,9 @@ export function useAreaTools({ mapRef, getTargetSource, onBeforeChange, findInAr
         if (drawRef.current === draw) drawRef.current = null;
         setAction(null);
       });
-      if (geometry instanceof Polygon) void finish(kind, geometry, prompt.trim() || "tree");
+      // A stroke counts as closed when it ends within 10 screen pixels of its own path.
+      const tolerance = 10 * (map.getView().getResolution() ?? 0);
+      if (geometry instanceof Polygon) void finish(kind, closeLasso(geometry, tolerance), prompt.trim() || "tree");
     });
     map.addInteraction(draw);
     drawRef.current = draw;
