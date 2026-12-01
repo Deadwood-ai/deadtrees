@@ -737,6 +737,25 @@ def test_the_polygons_of_a_prediction_are_cut_to_each_box(db):
 	assert len(forest[0]) == 2 and pq_polygons(db, labels['deadwood'], []) == []
 
 
+def test_an_invalid_prediction_polygon_is_cut_as_its_repaired_shape(db):
+	"""A small self-intersecting polygon whose spike crosses the box edge came out as nearly the
+	whole box (DT-1647): it is repaired before the cut, so it covers its own share."""
+	_, labels = pq_inputs(db)
+	as_admin(db)
+	# a square of 0.2 x 0.2 tiles with a self-crossing spike out of the box's east edge
+	spike = 'POLYGON(({0} 48.0004, {1} 48.0004, {1} 48.0006, {2} 48.0005, {1} 48.00055, {0} 48.0006, {0} 48.0004))'
+	for table, x in (('deadwood', 7.803), ('forest_cover', 7.804)):
+		wkt = spike.format(x + 0.0004, x + 0.0006, x + 0.0012)
+		db.execute(f'INSERT INTO public.v2_{table}_geometries(label_id,geometry) VALUES (%s,ST_GeomFromText(%s,4326))', (labels[table], wkt))
+		assert db.execute('SELECT ST_IsValid(ST_GeomFromText(%s,4326))', (wkt,)).fetchone() == (False,)
+	as_worker(db)
+	for layer, x in (('deadwood', 7.803), ('forest_cover', 7.804)):
+		(share,) = pq_cover(db, labels[layer], [[x, 48.0, x + TILE_DEG, 48.001]])
+		assert 0.04 < share < 0.06
+		(pieces,) = pq_polygons(db, labels[layer], [[x, 48.0, x + TILE_DEG, 48.001]])
+		assert len(pieces) >= 1
+
+
 def test_only_the_audit_worker_and_analysts_read_prediction_quality_inputs(db):
 	dataset, labels = pq_inputs(db)
 	box = [[7.8, 48.0, 7.801, 48.001]]
