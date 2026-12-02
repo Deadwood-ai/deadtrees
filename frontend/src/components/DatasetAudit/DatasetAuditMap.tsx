@@ -34,6 +34,8 @@ interface DatasetAuditMapProps {
 	enableAOIEditing?: boolean;
 	onAOIChange?: (geometry: GeoJSON.MultiPolygon | GeoJSON.Polygon | null) => void;
 	onToolbarStateChange?: (state: AOIToolbarState) => void;
+	/** clicks measure distances: no tooltips or popovers */
+	isMeasuring?: boolean;
 
 	// Correction review
 	canReviewCorrections?: boolean;
@@ -90,6 +92,7 @@ const DatasetAuditMap = forwardRef<DatasetAuditMapHandle, DatasetAuditMapProps>(
 	enableAOIEditing = false,
 	onAOIChange,
 	onToolbarStateChange,
+	isMeasuring = false,
 	canReviewCorrections = false,
 	onApproveCorrection,
 	onRevertCorrection,
@@ -206,8 +209,9 @@ const DatasetAuditMap = forwardRef<DatasetAuditMapHandle, DatasetAuditMapProps>(
 		onToolbarStateChange,
 	});
 
-	// Overlays - disabled when polygon editing OR AOI drawing/editing
+	// Overlays and interactions - disabled when polygon editing, AOI drawing/editing or measuring
 	const isAOIActive = aoiEditor.isDrawing || aoiEditor.isEditing;
+	const overlaysEnabled = !isEditing && !isAOIActive && !isMeasuring;
 	const {
 		tooltipContent,
 		popoverInfo,
@@ -219,15 +223,14 @@ const DatasetAuditMap = forwardRef<DatasetAuditMapHandle, DatasetAuditMapProps>(
 		map: mapRef.current,
 		tooltipRef,
 		popoverRef,
-		enabled: !isEditing && !isAOIActive,
+		enabled: overlaysEnabled,
 	});
 
-	// Interactions - disabled when polygon editing OR AOI drawing/editing
 	useMapInteractions({
 		map: mapRef.current,
 		deadwoodLayer,
 		forestCoverLayer,
-		enabled: !isEditing && !isAOIActive,
+		enabled: overlaysEnabled,
 		onHover: (info) => {
 			if (info) {
 				setHoveredLabelId(info.featureId);
@@ -318,14 +321,14 @@ const DatasetAuditMap = forwardRef<DatasetAuditMapHandle, DatasetAuditMapProps>(
 					ref={tooltipRef}
 					content={tooltipContent}
 					isLoggedIn={true}
-					isVisible={!isEditing && !isAOIActive && !popoverInfo && !!tooltipContent}
+					isVisible={overlaysEnabled && !popoverInfo && !!tooltipContent}
 				/>
 
 				{/* Popover overlay */}
 				<FeaturePopover
 					ref={popoverRef}
 					info={popoverInfo as ClickedPolygonInfo | null}
-					isVisible={!isEditing && !isAOIActive && !!popoverInfo}
+					isVisible={overlaysEnabled && !!popoverInfo}
 					isLoggedIn={true}
 					canReviewCorrections={canReviewCorrections}
 					onClose={hidePopover}
