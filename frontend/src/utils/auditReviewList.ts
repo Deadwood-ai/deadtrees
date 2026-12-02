@@ -165,20 +165,30 @@ export function filtersFromParams(params: URLSearchParams): IAuditListFilters {
 	};
 }
 
-/** The tab and the filters that are set, as URL parameters. */
-export function listParams(tab: AuditListTab, filters: IAuditListFilters): URLSearchParams {
+/** The tab, the filters that are set and the sort unless newest first, as URL parameters. */
+export function listParams(tab: AuditListTab, filters: IAuditListFilters, sort: IListSort = NEWEST_FIRST): URLSearchParams {
 	const params = new URLSearchParams({ tab });
 	for (const [key, value] of Object.entries(filters) as [keyof IAuditListFilters, IAuditListFilters[keyof IAuditListFilters]][]) {
 		if (value === null || value === "") continue;
 		params.set(PARAMS[key], String(value));
 	}
+	if (sort.key !== NEWEST_FIRST.key || sort.ascending !== NEWEST_FIRST.ascending) {
+		params.set("sort", sort.key);
+		params.set("order", sort.ascending ? "asc" : "desc");
+	}
 	return params;
 }
 
-/** The tab and filters of a list path, e.g. "/dataset-audit?tab=pending&country=Spain". */
-export function listOfPath(listPath: string): { tab: AuditListTab; filters: IAuditListFilters } {
+/** The sort of the URL; newest first when it names no sortable column. */
+export function sortFromParams(params: URLSearchParams): IListSort {
+	const key = params.get("sort");
+	return key && isSortable(key) ? { key, ascending: params.get("order") === "asc" } : NEWEST_FIRST;
+}
+
+/** The tab, filters and sort of a list path, e.g. "/dataset-audit?tab=pending&country=Spain&sort=georef&order=asc". */
+export function listOfPath(listPath: string): { tab: AuditListTab; filters: IAuditListFilters; sort: IListSort } {
 	const params = new URLSearchParams(listPath.split("?")[1] ?? "");
-	return { tab: tabOf(params.get("tab")), filters: filtersFromParams(params) };
+	return { tab: tabOf(params.get("tab")), filters: filtersFromParams(params), sort: sortFromParams(params) };
 }
 
 export const activeFilterCount = (filters: IAuditListFilters) =>
@@ -225,7 +235,7 @@ export interface IListSort {
 	ascending: boolean;
 }
 
-/** Newest dataset first: the list's order, and Save & Next's. */
+/** Newest dataset first: the list's order unless a column is sorted. */
 export const NEWEST_FIRST: IListSort = { key: "id", ascending: false };
 
 /** The view's columns each sortable table column orders by. */
@@ -249,4 +259,28 @@ const BY_ID = { column: "dataset_id", ascending: false };
 export function listOrder({ key, ascending }: IListSort): { column: string; ascending: boolean; nullsFirst?: boolean }[] {
 	if (!(key in SORT_COLUMNS) || key === "id") return [{ ...BY_ID, ascending: key === "id" && ascending }];
 	return [...SORT_COLUMNS[key].map((column) => ({ column, ascending, nullsFirst: ascending })), BY_ID];
+}
+
+export type ListSortValues = Record<string, string | number | null>;
+
+/** A value in a PostgREST logical filter, quoted so its commas, dots and parentheses stay in it. */
+const quoted = (value: string | number) => `"${String(value).replace(/["\\]/g, "\\$&")}"`;
+
+/** The rows after a row in a sort's order, from that row's values of the sort's columns: Save &
+ * Next's next dataset is the first of them, also when the row itself has left the list. A
+ * missing value is the smallest, as in listOrder. */
+export function rowsAfter(sort: IListSort, row: ListSortValues): { or: string } {
+	const ties: string[] = [];
+	const branches: string[] = [];
+	for (const { column, ascending, nullsFirst } of listOrder(sort)) {
+		const value = row[column] ?? null;
+		let after: string | null;
+		if (value === null) after = ascending ? `${column}.not.is.null` : null;
+		else if (ascending) after = `${column}.gt.${quoted(value)}`;
+		// going down the missing values come last; the id has no null order, it is never missing
+		else after = nullsFirst === undefined ? `${column}.lt.${quoted(value)}` : `or(${column}.lt.${quoted(value)},${column}.is.null)`;
+		if (after) branches.push(ties.length ? `and(${[...ties, after].join(",")})` : after);
+		ties.push(value === null ? `${column}.is.null` : `${column}.eq.${quoted(value)}`);
+	}
+	return { or: branches.join(",") };
 }

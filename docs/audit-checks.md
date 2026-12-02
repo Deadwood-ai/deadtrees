@@ -231,7 +231,7 @@ Its `outcome` column is the dataset's `dataset_outcomes` row, worked out only fo
 the page; the columns the filters use (`review_required`, `major_share`, the processing
 stages, user reports, edits, reviewers) cost only when a filter uses them.
 `audit.review_list_options()` gives the filters' choices. Save & Next asks the same list,
-with the tab and filters it was opened from, for the next older dataset. The detail page
+with the tab, filters and sort it was opened from, for the row after the current dataset. The detail page
 (`/dataset-audit/<id>`, `frontend/src/components/DatasetAudit/`) reads the current runs,
 their images and judgements, `tile_calls` and `current_dataset_human_reviews`, and saves
 reviews into the two human review tables. Images come from

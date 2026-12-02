@@ -5,16 +5,17 @@ import { AUDIT_RESULTS_KEY, audit } from "./useAuditChecks";
 import {
 	COUNTED_TABS,
 	LIST_COLUMNS,
-	NEWEST_FIRST,
 	NO_FILTERS,
 	listConditions,
 	listOfPath,
 	listOrder,
 	listParams,
+	rowsAfter,
 	type AuditListTab,
 	type IAuditListFilters,
 	type IAuditListRow,
 	type IListSort,
+	type ListSortValues,
 } from "../utils/auditReviewList";
 
 /** Every query on audit.review_list; an answer refreshes them with the results, a user report
@@ -114,22 +115,31 @@ export function useAuditListOptions() {
 }
 
 /** Where Save & Next goes: the next row after this dataset in the list it was opened from, with
- * its tab and filters, newest first; null after the last one. The current dataset need not be in
- * the list any more: saving may have taken it out (no review left). */
+ * its tab, filters and sort; null after the last one. The current dataset need not be in the list
+ * any more: saving may have taken it out (no review left). */
 export function useNextInList(listPath: string, currentId: number) {
 	const enabled = useAuditorQuery();
-	const { tab, filters } = listOfPath(listPath);
+	const { tab, filters, sort } = listOfPath(listPath);
 	return useQuery({
-		queryKey: [...REVIEW_LIST_KEY, "next", listParams(tab, filters).toString(), currentId],
+		queryKey: [...REVIEW_LIST_KEY, "next", listParams(tab, filters, sort).toString(), currentId],
 		queryFn: async () => {
-			const query = listQuery("dataset_id", tab, filters);
+			let query = listQuery("dataset_id", tab, filters);
 			if (!query) return null;
-			const { column, ascending } = listOrder(NEWEST_FIRST)[0];
-			const { data, error } = await query
-				.lt(column, currentId)
-				.order(column, { ascending })
-				.limit(1)
-				.overrideTypes<{ dataset_id: number }[], { merge: false }>();
+			const order = listOrder(sort);
+			// the current dataset's place in the sort, read outside the tab and filters
+			let current: ListSortValues = { dataset_id: currentId };
+			if (order.length > 1) {
+				const { data, error } = await audit()
+					.from("review_list")
+					.select(order.map((o) => o.column).join(","))
+					.eq("dataset_id", currentId)
+					.overrideTypes<ListSortValues[], { merge: false }>();
+				if (error) throw error;
+				current = data[0] ?? current;
+			}
+			query = query.or(rowsAfter(sort, current).or);
+			for (const o of order) query = query.order(o.column, { ascending: o.ascending, nullsFirst: o.nullsFirst });
+			const { data, error } = await query.limit(1).overrideTypes<{ dataset_id: number }[], { merge: false }>();
 			if (error) throw error;
 			return data[0]?.dataset_id ?? null;
 		},
