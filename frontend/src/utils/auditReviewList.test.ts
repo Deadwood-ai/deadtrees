@@ -11,6 +11,8 @@ import {
 	listOfPath,
 	listOrder,
 	listParams,
+	rowsAfter,
+	sortFromParams,
 	stageState,
 	tabOf,
 	type IAuditListRow,
@@ -82,8 +84,8 @@ describe("filters", () => {
 		const params = listParams("pending", filters);
 		expect(params.toString()).toBe("tab=pending&decision=exclude&major=10&review=georef&benchmark=no&reviewer=u-1");
 		expect(filtersFromParams(params)).toEqual(filters);
-		expect(listOfPath(`/dataset-audit?${params}`)).toEqual({ tab: "pending", filters });
-		expect(listOfPath("/dataset-audit")).toEqual({ tab: "all", filters: NO_FILTERS });
+		expect(listOfPath(`/dataset-audit?${params}`)).toEqual({ tab: "pending", filters, sort: NEWEST_FIRST });
+		expect(listOfPath("/dataset-audit")).toEqual({ tab: "all", filters: NO_FILTERS, sort: NEWEST_FIRST });
 		expect(activeFilterCount(filters)).toBe(5);
 		expect(activeFilterCount(NO_FILTERS)).toBe(0);
 		// an unknown reason in an old link is no filter, not an empty list
@@ -101,6 +103,39 @@ describe("sort", () => {
 			{ column: "dataset_id", ascending: false },
 		]);
 		expect(listOrder({ key: "date", ascending: false }).map((o) => o.column)).toEqual(["aquisition_year", "aquisition_month", "aquisition_day", "dataset_id"]);
+	});
+
+	it("round-trips through the URL unless newest first", () => {
+		const sort = { key: "georef", ascending: true };
+		const params = listParams("pending", NO_FILTERS, sort);
+		expect(params.toString()).toBe("tab=pending&sort=georef&order=asc");
+		expect(listOfPath(`/dataset-audit?${params}`)).toEqual({ tab: "pending", filters: NO_FILTERS, sort });
+		expect(listParams("all", NO_FILTERS, NEWEST_FIRST).toString()).toBe("tab=all");
+		expect(sortFromParams(new URLSearchParams("sort=deadwood&order=desc"))).toEqual({ key: "deadwood", ascending: false });
+		// a column that is not sortable is newest first
+		expect(sortFromParams(new URLSearchParams("sort=reviewer&order=asc"))).toEqual(NEWEST_FIRST);
+	});
+
+	it("gives Save & Next the rows after the current one in its order", () => {
+		expect(rowsAfter(NEWEST_FIRST, { dataset_id: 42 })).toEqual({ or: 'dataset_id.lt."42"' });
+		expect(rowsAfter({ key: "georef", ascending: true }, { dataset_id: 42, georef_offset_m: 3.5 })).toEqual({
+			or: 'georef_offset_m.gt."3.5",and(georef_offset_m.eq."3.5",dataset_id.lt."42")',
+		});
+		// going down, the missing values come last
+		expect(rowsAfter({ key: "georef", ascending: false }, { dataset_id: 42, georef_offset_m: 3.5 })).toEqual({
+			or: 'or(georef_offset_m.lt."3.5",georef_offset_m.is.null),and(georef_offset_m.eq."3.5",dataset_id.lt."42")',
+		});
+		// a missing value: going up every present value comes after it, going down none does
+		expect(rowsAfter({ key: "georef", ascending: true }, { dataset_id: 42, georef_offset_m: null })).toEqual({
+			or: "georef_offset_m.not.is.null,and(georef_offset_m.is.null,dataset_id.lt.\"42\")",
+		});
+		expect(rowsAfter({ key: "georef", ascending: false }, { dataset_id: 42, georef_offset_m: null })).toEqual({
+			or: 'and(georef_offset_m.is.null,dataset_id.lt."42")',
+		});
+		// a text value keeps its commas and quotes
+		expect(rowsAfter({ key: "location", ascending: true }, { dataset_id: 7, admin_level_3: 'A, "B"', admin_level_1: "C" }).or).toBe(
+			'admin_level_3.gt."A, \\"B\\"",and(admin_level_3.eq."A, \\"B\\"",admin_level_1.gt."C"),and(admin_level_3.eq."A, \\"B\\"",admin_level_1.eq."C",dataset_id.lt."7")',
+		);
 	});
 });
 

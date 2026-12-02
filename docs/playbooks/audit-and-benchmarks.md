@@ -71,7 +71,7 @@ references match too poorly for a georeferencing offset, or the date estimate's 
 flipped after a reviewer's answer. The prediction layers never ask, and an excluded dataset asks nothing more; you
 can still answer them. The filters narrow either tab, e.g. to one review reason or to the
 excluded datasets, and Save & Next goes on to the next row of the table as you filtered
-it, ending back at the list after the last one.
+and sorted it, ending back at the list after the last one.
 
 Each dataset has 7 steps: dataset evaluation, area of interest, georeferencing,
 acquisition date, phenology, tree cover prediction, deadwood prediction. Save stores one
