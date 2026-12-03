@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Segmented } from "antd";
+import { Input, Segmented } from "antd";
 import { useBenchmarkAsset } from "./BenchmarkAccess";
 import { filterBenchmarkSites } from "./benchmarkData";
 import type { IBenchmarkSiteSummary } from "./types";
@@ -16,9 +16,10 @@ export default function BenchmarkSitePicker({
 }: BenchmarkSitePickerProps) {
   const benchmarkAsset = useBenchmarkAsset();
   const [region, setRegion] = useState("global");
+  const [query, setQuery] = useState("");
   const visible = useMemo(
-    () => filterBenchmarkSites(sites, region),
-    [sites, region],
+    () => filterBenchmarkSites(sites, region, query),
+    [sites, region, query],
   );
   return (
     <aside className="db-site-picker" aria-label="Reference site selection">
@@ -26,6 +27,14 @@ export default function BenchmarkSitePicker({
         <h2>Reference sites</h2>
         <span>N = {visible.length}</span>
       </div>
+      <Input.Search
+        className="mb-2"
+        allowClear
+        aria-label="Filter by site or drone dataset ID"
+        placeholder="Site or dataset ID"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
       <Segmented
         block
         size="small"
@@ -40,6 +49,7 @@ export default function BenchmarkSitePicker({
         ]}
       />
       <div className="db-site-list">
+        {!visible.length && <p role="status">No matching sites.</p>}
         {visible.map((site) => (
           <button
             key={site.id}
@@ -50,9 +60,7 @@ export default function BenchmarkSitePicker({
             <img src={benchmarkAsset(site.thumbnail)} alt="" loading="lazy" />
             <span>
               <strong>{site.name}</strong>
-              <small>
-                {site.type} · {site.year}
-              </small>
+              <small>{site.id}</small>
             </span>
             <span className="db-site-arrow" aria-hidden="true">
               →

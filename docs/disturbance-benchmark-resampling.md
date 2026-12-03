@@ -1,32 +1,47 @@
-# DTE/TCD resampling comparison (DT-1571)
+# Benchmark viewer data for the 112-site release
 
-Bilinear / Nearest Neighbour sits below tile-size controls, with hover, focus
-and click help. Bilinear remains the default at 10%. Only DTE/TCD change; each
-selected evaluation supplies its mask, confusion counts and description together.
-Missing alternatives never fall back to bilinear. Older exports hide the control.
-Changing method closes the gallery to avoid invalid indices when coverage differs.
+The site list follows the 112 named ZIP archives Claudia prepared in
+`10-Paper_forest_disturbances/zenodo`. Archive stems are the stable viewer
+site IDs. The three Brazil sites retain their Dieback archive IDs even though
+the acquisition sheet now lists their disturbance as Other.
 
-The export contract adds `resamplingVariants.bilinear` and `.nearest` to DTE/TCD
-evaluations. Each is a complete evaluation, including availability, prediction,
-counts and provenance. Base fields retain bilinear results for older viewers.
-The converter uses supplied thresholded rasters and verifies original-grid counts
-against the workbook. Display masks still use nearest-neighbour warping; the UI
-does not interpolate binary masks. The publisher rewrites variant paths recursively.
+## Reference downloads
 
-Local tests: 27 frontend tests and 19 converter tests pass, covering selection,
-unchanged other products, missing alternatives, distinct raster masks/counts and
-audit rejection of inconsistent scores. Lint passes. Chrome confirms placement
-and switching in a labelled control-only preview. Windows typecheck reports only
-the existing AccountJourney/accountJourney case collision and Profile import.
+Both download links use the same signed file service as the benchmark imagery.
+The export contains `downloads/reference-polygons.gpkg` and
+`downloads/sites/<site_id>.zip`. Set `referenceDownloads: true` in the
+catalogue when both the combined file and all selected-site archives have
+been staged. The standard WebP publisher copies these files with the build.
 
-## Remaining before release
+The GeoPackage preserves the attributes and features of the four source
+layers, reprojected to EPSG:4326. Each feature has the archive's `site_id`
+and a numeric drone `dataset_id`. The layers are tree-cover loss (`tcl`),
+standing dead trees (`sdt`), their union (`all`), and the survey extent
+(`ext`). Source area fields are site totals. The ZIP files preserve the
+original local UTM coordinates.
 
-Pylos SSH and NAS were unreachable on 18 November. Confirm the supplied v8 keys
-(`dtnear10_fc_dw_comb_by`, `tcnear10_by` are expected from the naming pattern),
-refresh DTE/TCD from the DIST-ANN-corrected parent into a new run, verify all
-variant counts and masks, then regenerate and audit raw/WebP archives and NAS
-copies. The existing release package remains unchanged. This is not yet a
-data-ready release or a completed handoff.
+## Resampling
 
-Clemens originally described binary versus fractional-cover visualization, a
-different feature; this implements Teja's explicit resampling-toggle request.
+The shared selection above tile zoom applies to DTE and TCD and persists across
+site changes. Bilinear is the default. DTE uses a 15% threshold for both
+tree-cover loss and standing deadwood increase, and TCD uses 10%. The methods
+are documented in Claudia's [current manuscript](https://www.overleaf.com/project/681b69e6806d4c3efbb88e33).
+
+Bilinear interpolation precedes thresholding. In nearest-neighbour mode,
+thresholding at native resolution precedes grid transfer. Each variant carries
+its own mask, availability, confusion counts and description. The viewer keeps
+the existing b+y evaluation window and all-disturbance reference. Paper figures
+can use different site-specific reference or time-window rules.
+
+The catalogue provides eight products. Legacy catalogues may also contain
+`lam` (LA WVSC), which the viewer excludes from the counter, cards and methods.
+Legacy sites without resampling variants display their supplied evaluation.
+
+## Maintainer handoff
+
+The prepared NAS run is
+`11-Webviewer_visuals/runs/pylos-2026-12-03-112` below the disturbances project.
+Publish this run through the existing
+[internal release workflow](releases/disturbance-benchmark-internal.md).
+The downloads become available under the current benchmark's existing access
+controls when the updated run is served.

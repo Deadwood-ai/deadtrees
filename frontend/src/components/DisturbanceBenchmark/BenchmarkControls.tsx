@@ -33,10 +33,11 @@ export function BenchmarkResamplingControl({
         title="Product resampling"
         content={
           <p className="db-product-popover">
-            Applies to DTE and TCD at the same 10% threshold. Bilinear
-            interpolates neighbouring pixel values; nearest neighbour uses the
-            closest source pixel. Maps and scores switch together. Other
-            products are unchanged.
+            Both settings use 15% for DTE tree-cover loss and standing deadwood
+            increase, and 10% for TCD. Bilinear interpolates cover values before
+            thresholding. Nearest neighbour thresholds each source pixel first,
+            then transfers its class to the evaluation grid. The maps and scores
+            switch together.
           </p>
         }
       >

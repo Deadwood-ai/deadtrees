@@ -85,6 +85,19 @@ describe("benchmark temporal selection", () => {
 });
 
 describe("benchmark geographical filters", () => {
+  it("matches site names and dataset IDs within the selected geography", () => {
+    const belgium = {
+      ...site("Belgium", 51),
+      id: "Dieback_Belgium_2023",
+      datasetUrl: "https://deadtrees.earth/dataset/3830",
+    };
+    const sites = [belgium, site("Indonesia", -7)];
+    expect(filterBenchmarkSites(sites, "global", "dieback belgium")).toEqual([
+      belgium,
+    ]);
+    expect(filterBenchmarkSites(sites, "europe", "#3830")).toEqual([belgium]);
+    expect(filterBenchmarkSites(sites, "tropical", "3830")).toEqual([]);
+  });
   it("keeps all sites globally and distinguishes tropical latitude from Europe", () => {
     const sites = [
       site("Belgium", 51),

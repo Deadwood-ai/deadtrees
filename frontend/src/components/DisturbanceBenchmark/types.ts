@@ -125,6 +125,7 @@ export interface IBenchmarkSite extends IBenchmarkSiteSummary {
   };
 }
 export interface IBenchmarkCatalog {
+  referenceDownloads?: boolean;
   sites: IBenchmarkSiteSummary[];
   products: IBenchmarkProduct[];
   notes?: string[];

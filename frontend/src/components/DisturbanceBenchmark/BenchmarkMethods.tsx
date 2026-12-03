@@ -2,14 +2,19 @@ import { Collapse } from "antd";
 import type { IBenchmarkProduct, IBenchmarkSite } from "./types";
 import { orderedBenchmarkProducts, planetGccMethod } from "./benchmarkData";
 import { PRODUCT_REFERENCES } from "./productReferences";
+import { useBenchmarkAsset } from "./BenchmarkAccess";
+
 interface BenchmarkMethodsProps {
+  downloadsReady: boolean;
   site: IBenchmarkSite;
   products: IBenchmarkProduct[];
 }
 export default function BenchmarkMethods({
   site,
   products,
+  downloadsReady,
 }: BenchmarkMethodsProps) {
+  const asset = useBenchmarkAsset();
   return (
     <Collapse
       className="db-methods"
@@ -148,23 +153,23 @@ export default function BenchmarkMethods({
                 recorded below. Satellite overlays use the supplied binary
                 classifications for the preceding year OR flight year (b+y);
                 following-year products are excluded. Product settings are
-                recorded in the product definitions. Scores use the
-                original evaluation grids, before display resampling or clipping.
-                Missing coverage remains unavailable. Precision and recall are
-                undefined when their denominators are zero; F1 is
-                2TP / (2TP + FP + FN), including zero when there are missed
-                reference positives and no detections. Display reference polygons
-                can differ from the product-specific raster references used for
-                evaluation. Consult the export audit for count verification.
+                recorded in the product definitions. Scores use the original
+                evaluation grids, before display resampling or clipping. Missing
+                coverage remains unavailable. Precision and recall are undefined
+                when their denominators are zero; F1 is 2TP / (2TP + FP + FN),
+                including zero when there are missed reference positives and no
+                detections. Display reference polygons can differ from the
+                product-specific raster references used for evaluation. Consult
+                the export audit for count verification.
               </p>
               <h3>Temporal evidence</h3>
               <p>
                 Planet GCC is an RGB greenness proxy, G / (R + G + B).{" "}
-                {planetGccMethod(site.planetSeriesBasis)} GCC is not NDVI. Planet
-                records are monthly and quarterly composites; their periods can
-                overlap. Sentinel index aggregation footprints may differ from
-                the displayed drone extent. Dated imagery provides context,
-                rather than an exact disturbance date.
+                {planetGccMethod(site.planetSeriesBasis)} GCC is not NDVI.
+                Planet records are monthly and quarterly composites; their
+                periods can overlap. Sentinel index aggregation footprints may
+                differ from the displayed drone extent. Dated imagery provides
+                context, rather than an exact disturbance date.
               </p>
               <h3>Data provenance</h3>
               <p>
@@ -184,6 +189,44 @@ export default function BenchmarkMethods({
                 <a href={site.datasetUrl} target="_blank" rel="noreferrer">
                   View the drone dataset and attribution ↗
                 </a>
+              )}
+            </div>
+          ),
+        },
+        {
+          key: "downloads",
+          label: "Benchmark data download",
+          children: (
+            <div>
+              <p>
+                The GeoPackage contains the reference polygons for all 112 sites
+                in WGS 84 (EPSG:4326). Filter by <code>site_id</code> or numeric{" "}
+                <code>dataset_id</code>. The four layers contain tree-cover loss
+                (tcl), standing dead trees (sdt), their union (all), and the
+                survey extent (ext). Area fields are site totals repeated on
+                each feature.
+              </p>
+              {downloadsReady ? (
+                <ul>
+                  <li>
+                    <a
+                      download
+                      href={asset("downloads/reference-polygons.gpkg")}
+                    >
+                      Download all sites (GeoPackage)
+                    </a>
+                  </li>
+                  <li>
+                    <a download href={asset(`downloads/sites/${site.id}.zip`)}>
+                      Download {site.id} (zipped Shapefiles, local UTM)
+                    </a>
+                  </li>
+                </ul>
+              ) : (
+                <p>
+                  The download links will appear when the reference files are
+                  available.
+                </p>
               )}
             </div>
           ),

@@ -20,6 +20,8 @@ import type {
 interface BenchmarkSpatialGridProps {
   site: IBenchmarkSite;
   products: IBenchmarkProduct[];
+  resampling: BenchmarkResampling;
+  onResamplingChange: (value: BenchmarkResampling) => void;
 }
 interface SpatialFrame {
   title: string;
@@ -63,10 +65,11 @@ function SpatialImage({
 export default function BenchmarkSpatialGrid({
   site,
   products,
+  resampling,
+  onResamplingChange,
 }: BenchmarkSpatialGridProps) {
   const galleryImage = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
-  const [resampling, setResampling] = useState<BenchmarkResampling>("bilinear");
   const hasResamplingVariants = site.products.some(
     (product) =>
       (product.id === "dte" || product.id === "tc") &&
@@ -143,6 +146,16 @@ export default function BenchmarkSpatialGrid({
           </div>
         </div>
         <div className="db-spatial-controls">
+          {hasResamplingVariants && (
+            <BenchmarkResamplingControl
+              value={resampling}
+              onChange={(value) => {
+                setActive(null);
+                setSelectedLayers({});
+                onResamplingChange(value);
+              }}
+            />
+          )}
           <BenchmarkZoomControl
             value={zoom}
             min={1}
@@ -150,16 +163,6 @@ export default function BenchmarkSpatialGrid({
             label="Image tile size"
             onChange={setZoom}
           />
-          {hasResamplingVariants && (
-            <BenchmarkResamplingControl
-              value={resampling}
-              onChange={(value) => {
-                setActive(null);
-                setSelectedLayers({});
-                setResampling(value);
-              }}
-            />
-          )}
         </div>
       </div>
       {site.dataWarnings?.map((warning) => (

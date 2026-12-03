@@ -31,9 +31,7 @@ describe("product resampling control", () => {
       screen.getByRole("button", { name: "About product resampling" }),
     );
     expect(
-      await screen.findByText(
-        /Applies to DTE and TCD at the same 10% threshold/,
-      ),
+      await screen.findByText(/Both settings use 15% for DTE/),
     ).toBeTruthy();
   });
 });
