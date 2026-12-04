@@ -7,11 +7,12 @@ the acquisition sheet now lists their disturbance as Other.
 
 ## Reference downloads
 
-Both download links use the same signed file service as the benchmark imagery.
+The download link uses the same signed file service as the benchmark imagery.
 The export contains `downloads/reference-polygons.gpkg` and
-`downloads/sites/<site_id>.zip`. Set `referenceDownloads: true` in the
-catalogue when both the combined file and all selected-site archives have
-been staged. The standard WebP publisher copies these files with the build.
+`downloads/sites/<site_id>.zip`. The viewer links only the GeoPackage; the
+per-site archives stay in the export but are not linked. Set
+`referenceDownloads: true` in the catalogue when the combined file has been
+staged. The standard WebP publisher copies these files with the build.
 
 The GeoPackage preserves the attributes and features of the four source
 layers, reprojected to EPSG:4326. Each feature has the archive's `site_id`
