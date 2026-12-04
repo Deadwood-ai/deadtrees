@@ -10,6 +10,7 @@ the password ends access at once.
 import hashlib
 import hmac
 import json
+import threading
 from typing import Optional
 
 from shared.settings import settings
@@ -17,6 +18,13 @@ from shared.settings import settings
 from .privileges import user_is_core_team
 
 REVIEWER_PREFIX = 'reviewer:'
+# scrypt is memory-hard (32 MiB per check): at most this many run at once per API
+# process, so many clients together can't exhaust its memory or CPU.
+_hashing = threading.BoundedSemaphore(2)
+
+
+class ReviewerCheckBusy(Exception):
+	"""All password checks are in use; the caller should try again shortly."""
 
 
 def _stored_record() -> Optional[dict]:
@@ -32,6 +40,8 @@ def reviewer_for_password(password: str) -> Optional[str]:
 	record = _stored_record()
 	if not record:
 		return None
+	if not _hashing.acquire(timeout=5):
+		raise ReviewerCheckBusy
 	try:
 		expected = bytes.fromhex(record['hash'])
 		actual = hashlib.scrypt(
@@ -45,6 +55,8 @@ def reviewer_for_password(password: str) -> Optional[str]:
 		)
 	except (KeyError, TypeError, ValueError):
 		return None
+	finally:
+		_hashing.release()
 	return REVIEWER_PREFIX + str(record['id']) if hmac.compare_digest(actual, expected) else None
 
 

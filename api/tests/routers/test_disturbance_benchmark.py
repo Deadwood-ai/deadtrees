@@ -194,3 +194,23 @@ def test_password_attempts_are_rate_limited(reviewer_file):
 		assert _reviewer_access('guess').status_code == 401
 	limited = _reviewer_access(REVIEWER_PASSWORD)
 	assert limited.status_code == 429 and 'Retry-After' in limited.headers
+
+
+def test_ipv6_clients_share_one_attempt_bucket_per_64():
+	key = disturbance_benchmark.attempt_key
+	assert key('2001:db8:1:2:aaaa::1') == key('2001:db8:1:2:ffff::9') == '2001:db8:1:2::/64'
+	assert key('2001:db8:1:3::1') != key('2001:db8:1:2::1')
+	assert key('203.0.113.7') == '203.0.113.7'
+	assert key(None) == 'unknown'
+
+
+def test_busy_password_checks_answer_503(reviewer_file, monkeypatch):
+	from api.src.access import benchmark_reviewers
+
+	class NoFreeSlot:
+		def acquire(self, timeout=None):
+			return False
+
+	monkeypatch.setattr(benchmark_reviewers, '_hashing', NoFreeSlot())
+	busy = _reviewer_access(REVIEWER_PASSWORD)
+	assert busy.status_code == 503 and busy.headers['Retry-After'] == '5'

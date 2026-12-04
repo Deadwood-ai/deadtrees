@@ -7,6 +7,7 @@ short-lived signed link that is issued to, and rechecked for, core-team users an
 with the shared reviewer password, reviewers (see ``access.benchmark_reviewers``).
 """
 
+from ipaddress import ip_address, ip_network
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -15,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from shared.settings import settings
 
-from ..access.benchmark_reviewers import can_read_benchmark, reviewer_for_password
+from ..access.benchmark_reviewers import ReviewerCheckBusy, can_read_benchmark, reviewer_for_password
 from ..access.core_team_files import core_team_file_response, sign_core_team_ticket
 from ..access.tickets import sign_ticket
 from ..utils.request_ip import get_client_ip
@@ -28,6 +29,19 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl='token')
 TICKET_RESOURCE = 'disturbance-benchmark'
 # A reviewer asks about once an hour; this only slows down guessing.
 _reviewer_limiter = SlidingWindowLimiter(limit=10, window_seconds=600, detail='Too many attempts. Try again later.')
+
+
+def attempt_key(client_ip: str | None) -> str:
+	"""Rate-limit bucket for password attempts: the IPv4 address, or the IPv6 /64.
+
+	One IPv6 host usually controls a whole /64, so exact addresses would give it
+	endless fresh buckets.
+	"""
+	try:
+		address = ip_address(client_ip or '')
+	except ValueError:
+		return client_ip or 'unknown'
+	return str(ip_network(f'{address}/64', strict=False)) if address.version == 6 else str(address)
 
 
 class BenchmarkAccess(BaseModel):
@@ -50,8 +64,11 @@ def issue_benchmark_access(token: Annotated[str, Depends(oauth2_scheme)]):
 @router.post('/disturbance-benchmark/reviewer-access', response_model=BenchmarkAccess)
 def issue_reviewer_access(payload: ReviewerPassword, request: Request):
 	"""The same signed link prefix for anyone with the shared reviewer password."""
-	_reviewer_limiter.check(get_client_ip(request) or 'unknown')
-	subject = reviewer_for_password(payload.password)
+	_reviewer_limiter.check(attempt_key(get_client_ip(request)))
+	try:
+		subject = reviewer_for_password(payload.password)
+	except ReviewerCheckBusy:
+		raise HTTPException(status_code=503, detail='Busy. Try again in a moment.', headers={'Retry-After': '5'})
 	if not subject:
 		raise HTTPException(status_code=401, detail='Wrong password')
 	ticket, expires_at = sign_ticket(subject, TICKET_RESOURCE)
