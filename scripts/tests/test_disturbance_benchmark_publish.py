@@ -178,3 +178,19 @@ def test_publish_uploads_when_the_previous_build_is_not_local(tmp_path, remote, 
 	summary = _summary(capsys.readouterr().out)
 	assert (summary['upload'], summary['link']) == (7, 0)
 	assert _inode(remote / 'run-2' / 'Site_A' / 'drone.webp') != _inode(remote / 'run-1' / 'Site_A' / 'drone.webp')
+
+
+@needs_sftp
+def test_republishing_a_run_never_changes_files_it_shares_with_another(tmp_path, remote):
+	publish.publish(_run(tmp_path))
+	second = tmp_path / 'runs' / 'run-2'
+	(tmp_path / 'runs' / 'run-1').rename(second)
+	publish.publish(second)
+	shared = remote / 'run-1' / 'Site_A' / 'drone.webp'
+	original = shared.read_bytes()
+	assert _inode(shared) == _inode(remote / 'run-2' / 'Site_A' / 'drone.webp')
+
+	(tmp_path / 'builds' / 'run-2' / 'Site_A' / 'drone.webp').write_bytes(b'rebuilt')  # a new size
+	publish.publish(second)
+	assert (remote / 'run-2' / 'Site_A' / 'drone.webp').read_bytes() == b'rebuilt'
+	assert shared.read_bytes() == original

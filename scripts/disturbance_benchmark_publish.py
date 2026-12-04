@@ -241,6 +241,7 @@ def remote_sizes(run_id: str, folders: set[str]) -> dict[str, int]:
 @dataclass(frozen=True)
 class UploadPlan:
 	upload: list[str]  # missing or incomplete on the server
+	replace: list[str]  # the incomplete ones: removed before the upload
 	link: list[str]  # identical to the previous run: hard-linked on the server
 	present: list[str]  # already uploaded (an earlier, interrupted publish)
 
@@ -277,7 +278,7 @@ def plan_upload(out: Path, run_id: str, previous: str | None) -> UploadPlan:
 			linked = remote_sizes(previous, {str(Path(relative).parent) for relative in same})
 			link = [relative for relative in same if linked.get(relative) == size[relative]]
 	upload = sorted(set(missing) - set(link)) + incomplete
-	return UploadPlan(upload=sorted(upload), link=link, present=present)
+	return UploadPlan(upload=sorted(upload), replace=incomplete, link=link, present=present)
 
 
 def remote_current() -> str | None:
@@ -320,6 +321,9 @@ def publish(run: Path, dry_run: bool = False) -> None:
 			[f'-mkdir {quote(target)}']
 			+ [f'-mkdir {quote(f"{target}/{folder}")}' for folder in folders]
 			+ [f'ln {quote(f"{root}/{previous}/{relative}")} {quote(f"{target}/{relative}")}' for relative in plan.link]
+			# put truncates an existing file in place; that file may be hard-linked into
+			# another run, so remove this run's name first and upload a new file.
+			+ [f'rm {quote(f"{target}/{relative}")}' for relative in plan.replace]
 			+ [f'put {quote(out / relative)} {quote(f"{target}/{relative}")}' for relative in plan.upload]
 		)
 		left = plan_upload(out, run.name, None)
