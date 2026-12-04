@@ -193,15 +193,14 @@ function AppWithTracking() {
             }
           />
           <Route path="releases" element={<Releases />} />
-          {/* Internal, core-team-only release: kept out of the public catalogue. */}
+          {/* Internal release for the core team and password-holding reviewers;
+              kept out of the public catalogue. BenchmarkAccess is the gate. */}
           <Route
             path="releases/disturbance-benchmark"
             element={
-              <RequireAuth>
-                <BenchmarkAccess>
-                  <DisturbanceBenchmarkRelease />
-                </BenchmarkAccess>
-              </RequireAuth>
+              <BenchmarkAccess>
+                <DisturbanceBenchmarkRelease />
+              </BenchmarkAccess>
             }
           />
           <Route path="releases/:slug" element={<ReleaseDetail />} />

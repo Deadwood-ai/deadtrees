@@ -5,8 +5,9 @@
 `/releases/disturbance-benchmark` (optional `?site=<site-id>`) shows the forest
 disturbance benchmark: 114 drone reference sites, saved satellite-product
 predictions, Sentinel and Planet time series, and Planet, Google and Esri context
-imagery. It is for the **core team only** and is not listed in the public releases
-catalogue, sitemap or announcements.
+imagery. It is for the **core team and invited reviewers** (with the reviewer
+password) and is not listed in the public releases catalogue, sitemap or
+announcements; the page is `noindex`.
 
 The context imagery belongs to Planet, Google and Esri and may not be
 redistributed. A public launch needs a separate imagery-rights review.
@@ -14,8 +15,9 @@ redistributed. A public launch needs a separate imagery-rights review.
 ## Access
 
 - The page opens for signed-in users with the `can_audit` privilege, using the same
-  check as the other core-team features (`canUseCoreTeamAppFeature`). Everyone else
-  is sent to `/releases`.
+  check as the other core-team features (`canUseCoreTeamAppFeature`). Everyone else,
+  signed in or not, is asked for the shared **reviewer password**; without a correct
+  one they see nothing of the benchmark.
 - `POST /api/v1/disturbance-benchmark/access` returns a one-hour signed link prefix
   (`/disturbance-benchmark/files/<ticket>`) to `can_audit` users only (401 without
   a session, 403 outside the core team). The page refreshes it before it expires.
@@ -24,7 +26,36 @@ redistributed. A public launch needs a separate imagery-rights review.
   `/_protected_cacheable/`). Every failure is the same 404. Browsers may keep a file
   for the life of its link (`Cache-Control: private, max-age=3600`), so a user
   removed from the core team can still see already-loaded images for up to an hour.
-- Grant or revoke access by changing `privileged_users.can_audit`.
+- Grant or revoke core-team access by changing `privileged_users.can_audit`.
+
+### Reviewer password
+
+Reviewers outside the core team (for example a paper's reviewers) use one shared
+password instead of an account.
+
+- `POST /api/v1/disturbance-benchmark/reviewer-access` with `{"password": ...}` needs
+  no login. A correct password returns the same one-hour signed link prefix; a wrong
+  one is 401. Each client IP gets 10 attempts per 10 minutes (429 after that).
+- The publisher creates the password and stores only its scrypt hash, at
+  `/data/releases/disturbance-benchmark-access/reviewer.json`
+  (`DISTURBANCE_BENCHMARK_REVIEWER_FILE`), outside the served run folder. No file
+  means no reviewer access.
+- A reviewer link names that hash's id. Every file request checks that the id is
+  still the stored one, so `set` (a new password) or `revoke` ends all reviewer
+  links at once; files a browser already cached stay visible for up to an hour.
+- The page keeps the password in the tab's `sessionStorage` to renew the link, and
+  forgets it when the tab closes or the password is refused.
+
+```bash
+PY=~/.local/share/deadtrees/benchmark-venv/bin/python
+$PY scripts/disturbance_benchmark_publish.py reviewer-password set     # prints a new password once
+$PY scripts/disturbance_benchmark_publish.py reviewer-password revoke  # reviewers lose access
+$PY scripts/disturbance_benchmark_publish.py status                    # shows "reviewer password: set"
+```
+
+Setting or revoking the password is a production write, like publishing. Share the
+password with reviewers directly (not in public channels) and revoke it when the
+review ends. The context imagery terms above still apply to everyone who gets it.
 
 ## Data on the storage server
 

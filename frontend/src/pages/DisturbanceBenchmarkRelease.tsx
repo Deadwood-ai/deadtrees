@@ -101,7 +101,7 @@ export default function DisturbanceBenchmarkRelease() {
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-2">
               <Tag icon={<LockOutlined />} className="m-0">
-                Core team only
+                Core team and invited reviewers
               </Tag>
               <span className="text-sm text-gray-500">
                 Initiated through{" "}

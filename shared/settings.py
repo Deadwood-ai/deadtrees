@@ -114,6 +114,9 @@ class Settings(BaseSettings):
 	RAW_IMAGES_DIR: str = 'raw_images'
 	# Current internal disturbance benchmark export, served only to the core team.
 	DISTURBANCE_BENCHMARK_DIR: str = 'releases/disturbance-benchmark/current'
+	# Hash of the shared reviewer password for the benchmark, written by
+	# scripts/disturbance_benchmark_publish.py. Kept outside the served folder; no file, no reviewer access.
+	DISTURBANCE_BENCHMARK_REVIEWER_FILE: str = 'releases/disturbance-benchmark-access/reviewer.json'
 	# Signing key for private file paths. When empty, a key is derived from the
 	# service-role key so deployments need no new secret.
 	ASSET_TICKET_SECRET: str = ''

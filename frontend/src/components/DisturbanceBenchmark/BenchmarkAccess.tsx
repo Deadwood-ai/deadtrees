@@ -1,8 +1,12 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button } from "antd";
-import { Navigate } from "react-router-dom";
-import { fetchBenchmarkFiles } from "../../api/disturbanceBenchmark";
+import { Alert, Button, Form, Input } from "antd";
+import { Link, useLocation } from "react-router-dom";
+import {
+  fetchBenchmarkFiles,
+  fetchReviewerBenchmarkFiles,
+  ReviewerPasswordRefused,
+} from "../../api/disturbanceBenchmark";
 import { refreshBeforeExpiry } from "../../utils/signedFilesGrant";
 import { useAuth } from "../../hooks/useAuthProvider";
 import { useCanAudit } from "../../hooks/useUserPrivileges";
@@ -34,17 +38,121 @@ function RetryPage({ onRetry }: { onRetry: () => void }) {
   );
 }
 
+const REVIEWER_PASSWORD_KEY = "deadtrees.benchmarkReviewerPassword";
+
+/** The reviewer password lives only in this tab's session, to renew the hourly link. */
+function storedReviewerPassword(): string {
+  try {
+    return sessionStorage.getItem(REVIEWER_PASSWORD_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function storeReviewerPassword(password: string) {
+  try {
+    if (password) sessionStorage.setItem(REVIEWER_PASSWORD_KEY, password);
+    else sessionStorage.removeItem(REVIEWER_PASSWORD_KEY);
+  } catch {
+    // Without storage the password is asked again after a reload.
+  }
+}
+
+function ReviewerPasswordForm({
+  error,
+  checking,
+  onSubmit,
+}: {
+  error?: string;
+  checking: boolean;
+  onSubmit: (password: string) => void;
+}) {
+  const location = useLocation();
+  const returnTo = encodeURIComponent(`${location.pathname}${location.search}`);
+  return (
+    <div className="mx-auto flex min-h-[60vh] max-w-sm flex-col justify-center px-4 py-12">
+      <h1 className="mb-2 text-2xl font-semibold">Disturbance benchmark</h1>
+      <p className="mb-6 text-gray-600">
+        This benchmark is shared with the core team and invited reviewers. Enter
+        the reviewer password you were given.
+      </p>
+      <Form
+        layout="vertical"
+        requiredMark={false}
+        onFinish={({ password }: { password: string }) =>
+          onSubmit(password.trim())
+        }
+      >
+        <Form.Item
+          label="Reviewer password"
+          name="password"
+          rules={[{ required: true, message: "Enter the password" }]}
+        >
+          <Input.Password autoFocus autoComplete="off" />
+        </Form.Item>
+        {error && (
+          <Alert className="mb-4" type="error" showIcon message={error} />
+        )}
+        <Button type="primary" htmlType="submit" block loading={checking}>
+          Open the benchmark
+        </Button>
+      </Form>
+      <p className="mt-6 text-sm text-gray-500">
+        Core team? <Link to={`/sign-in?returnTo=${returnTo}`}>Sign in</Link>{" "}
+        instead.
+      </p>
+    </div>
+  );
+}
+
+/** Reviewer access with the shared password, for everyone outside the core team. */
+function ReviewerAccess({ children }: { children: React.ReactNode }) {
+  const [password, setPassword] = useState(storedReviewerPassword);
+  const grant = useQuery({
+    queryKey: ["disturbance-benchmark-reviewer-files", password],
+    queryFn: () => fetchReviewerBenchmarkFiles(password),
+    enabled: password !== "",
+    retry: false,
+    staleTime: Infinity,
+    refetchInterval: refreshBeforeExpiry,
+  });
+  const refused = grant.error instanceof ReviewerPasswordRefused;
+
+  if (password && grant.isPending)
+    return <PageSkeleton label="Checking the password" />;
+  // A replaced or revoked password also ends links that are already open.
+  if (grant.data && !refused) {
+    storeReviewerPassword(password);
+    return (
+      <BenchmarkFilesContext.Provider value={grant.data.filesUrl}>
+        {children}
+      </BenchmarkFilesContext.Provider>
+    );
+  }
+  if (refused) storeReviewerPassword("");
+  return (
+    <ReviewerPasswordForm
+      error={grant.error?.message}
+      checking={grant.isFetching}
+      onSubmit={(next) =>
+        next === password ? void grant.refetch() : setPassword(next)
+      }
+    />
+  );
+}
+
 /**
- * Core-team gate for the internal benchmark, inside RequireAuth. Everyone else is
- * sent to the public releases, so the page stays unlisted. The API checks the
- * same privilege again for every file; this only decides what the visitor sees.
+ * Gate for the internal benchmark. Signed-in core-team users get their signed links as
+ * before; everyone else, signed in or not, is asked for the shared reviewer password.
+ * The API checks the privilege or the password again for every file; this only decides
+ * what the visitor sees. The page stays unlisted (noindex, not in the catalogue).
  */
 export default function BenchmarkAccess({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const { user } = useAuth();
+  const { user, status } = useAuth();
   const privileges = useCanAudit();
   const grant = useQuery({
     queryKey: ["disturbance-benchmark-files", user?.id],
@@ -55,11 +163,15 @@ export default function BenchmarkAccess({
     refetchInterval: refreshBeforeExpiry,
   });
 
-  if (privileges.isLoading || (privileges.canAudit && grant.isPending))
+  if (
+    status === "checking" ||
+    privileges.isLoading ||
+    (privileges.canAudit && grant.isPending)
+  )
     return <PageSkeleton label="Checking access" />;
   if (privileges.isError)
     return <RetryPage onRetry={() => void privileges.refetch()} />;
-  if (!privileges.canAudit) return <Navigate to="/releases" replace />;
+  if (!privileges.canAudit) return <ReviewerAccess>{children}</ReviewerAccess>;
   // A failed refresh keeps the previous link, which stays valid for a few minutes.
   if (!grant.data) return <RetryPage onRetry={() => void grant.refetch()} />;
   return (
