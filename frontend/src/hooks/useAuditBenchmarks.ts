@@ -28,7 +28,7 @@ import type {
   PredictionLayer,
   TileReviewInput,
 } from "../types/auditChecks";
-import { BENCHMARKS, stratified, tileImages, type BenchmarkKey, type IBenchmarkTarget, type IDatasetTarget, type ITileTarget } from "../utils/benchmarkLabels";
+import { BENCHMARKS, datasetImages, stratified, tileImages, type BenchmarkKey, type IBenchmarkTarget, type IDatasetTarget, type ITileTarget } from "../utils/benchmarkLabels";
 
 // a list filter travels in the URL; 100 ids stay well under its limit
 const CHUNK = 100;
@@ -52,32 +52,47 @@ async function excludedDatasets(datasetIds: number[]): Promise<Set<number>> {
   return new Set(rows.map((r) => r.dataset_id));
 }
 
-/** Datasets with their newest dataset evaluation review as label, and the current dataset
- * evaluation run's images and model answers. */
+/** Datasets with their newest dataset evaluation review as label, the current dataset evaluation
+ * run's model answers, and its images, else those of the newest finished run that stored any (a
+ * benchmark tick's prepare run stores images without answers and is never current, DT-1627). */
 async function loadDatasetTargets(datasetIds: number[]): Promise<IDatasetTarget[]> {
   if (!datasetIds.length) return [];
-  const [labels, runs] = await Promise.all([
+  const [labels, runs, finished] = await Promise.all([
     byIds<IDatasetReview>(datasetIds, (chunk, from, to) =>
       audit().from("current_dataset_human_reviews").select(CURRENT_REVIEW_COLUMNS).eq("check_key", "dataset_evaluation").in("dataset_id", chunk).order("dataset_id").range(from, to),
     ),
     byIds<ICurrentRun>(datasetIds, (chunk, from, to) =>
       audit().from("current_runs").select(CURRENT_RUN_COLUMNS).eq("check_key", "dataset_evaluation").in("dataset_id", chunk).order("dataset_id").range(from, to),
     ),
+    // newest first, prepare runs included
+    byIds<{ id: number; dataset_id: number }>(datasetIds, (chunk, from, to) =>
+      audit()
+        .from("runs")
+        .select("id, dataset_id")
+        .eq("check_key", "dataset_evaluation")
+        .eq("status", "done")
+        .in("dataset_id", chunk)
+        .order("finished_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(from, to),
+    ),
   ]);
   const runIds = runs.map((r) => r.run_id);
+  const imageRunIds = unique([...runIds, ...finished.map((r) => r.id)]);
   const [images, models, named] = await Promise.all([
-    byIds<IAuditImage>(runIds, (chunk, from, to) => audit().from("images").select(IMAGE_COLUMNS).in("run_id", chunk).order("id").range(from, to)),
+    byIds<IAuditImage>(imageRunIds, (chunk, from, to) => audit().from("images").select(IMAGE_COLUMNS).in("run_id", chunk).order("id").range(from, to)),
     byIds<IDatasetJudgement>(runIds, (chunk, from, to) => audit().from("dataset_vlm_judgements").select(DATASET_JUDGEMENT_COLUMNS).in("run_id", chunk).order("id").range(from, to)),
     withEmails(labels),
   ]);
   return datasetIds.map((id) => {
     const run = runs.find((r) => r.dataset_id === id)?.run_id;
+    const done = finished.filter((r) => r.dataset_id === id).map((r) => r.id);
     return {
       id,
       dataset_id: id,
       tile_id: null,
       label: named.find((l) => l.dataset_id === id) ?? null,
-      images: images.filter((i) => i.run_id === run),
+      images: datasetImages(images, run, done),
       models: models.filter((m) => m.run_id === run),
     };
   });

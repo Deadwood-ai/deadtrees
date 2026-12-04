@@ -75,3 +75,17 @@ export function tileImages(images: IAuditImage[], layer: PredictionLayer, labelP
 	if (!overlay) return images.filter((i) => i.kind === "raw").slice(-1);
 	return images.filter((i) => i.run_id === overlay.run_id && (i.kind === "raw" || i.id === overlay.id));
 }
+
+/** The images a labeler sees of a dataset: the current dataset evaluation run's, else those of
+ * the newest finished run that stored any. A benchmark tick queues a prepare run (DT-1627): it
+ * stores the overview, thumbnail and tiles but no model answers, so it never becomes the current
+ * run, and a dataset ticked without a full run has only its images. `runs` are the dataset's
+ * finished dataset evaluation runs, newest first. */
+export function datasetImages(images: IAuditImage[], currentRun: number | undefined, runs: number[]): IAuditImage[] {
+	const of = (run: number) => images.filter((i) => i.run_id === run);
+	for (const run of currentRun === undefined ? runs : [currentRun, ...runs]) {
+		const shown = of(run);
+		if (shown.length) return shown;
+	}
+	return [];
+}
