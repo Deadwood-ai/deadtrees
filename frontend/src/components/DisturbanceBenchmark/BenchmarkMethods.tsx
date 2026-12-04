@@ -216,11 +216,6 @@ export default function BenchmarkMethods({
                       Download all sites (GeoPackage)
                     </a>
                   </li>
-                  <li>
-                    <a download href={asset(`downloads/sites/${site.id}.zip`)}>
-                      Download {site.id} (zipped Shapefiles, local UTM)
-                    </a>
-                  </li>
                 </ul>
               ) : (
                 <p>
