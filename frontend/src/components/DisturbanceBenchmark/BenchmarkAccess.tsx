@@ -38,26 +38,6 @@ function RetryPage({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-const REVIEWER_PASSWORD_KEY = "deadtrees.benchmarkReviewerPassword";
-
-/** The reviewer password lives only in this tab's session, to renew the hourly link. */
-function storedReviewerPassword(): string {
-  try {
-    return sessionStorage.getItem(REVIEWER_PASSWORD_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-function storeReviewerPassword(password: string) {
-  try {
-    if (password) sessionStorage.setItem(REVIEWER_PASSWORD_KEY, password);
-    else sessionStorage.removeItem(REVIEWER_PASSWORD_KEY);
-  } catch {
-    // Without storage the password is asked again after a reload.
-  }
-}
-
 function ReviewerPasswordForm({
   error,
   checking,
@@ -105,9 +85,12 @@ function ReviewerPasswordForm({
   );
 }
 
-/** Reviewer access with the shared password, for everyone outside the core team. */
+/**
+ * Reviewer access with the shared password, for everyone outside the core team. The
+ * password stays in memory only, to renew the hourly link; a reload asks for it again.
+ */
 function ReviewerAccess({ children }: { children: React.ReactNode }) {
-  const [password, setPassword] = useState(storedReviewerPassword);
+  const [password, setPassword] = useState("");
   const grant = useQuery({
     queryKey: ["disturbance-benchmark-reviewer-files", password],
     queryFn: () => fetchReviewerBenchmarkFiles(password),
@@ -121,15 +104,12 @@ function ReviewerAccess({ children }: { children: React.ReactNode }) {
   if (password && grant.isPending)
     return <PageSkeleton label="Checking the password" />;
   // A replaced or revoked password also ends links that are already open.
-  if (grant.data && !refused) {
-    storeReviewerPassword(password);
+  if (grant.data && !refused)
     return (
       <BenchmarkFilesContext.Provider value={grant.data.filesUrl}>
         {children}
       </BenchmarkFilesContext.Provider>
     );
-  }
-  if (refused) storeReviewerPassword("");
   return (
     <ReviewerPasswordForm
       error={grant.error?.message}

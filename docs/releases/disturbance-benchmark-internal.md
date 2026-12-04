@@ -43,17 +43,20 @@ password instead of an account.
 - A reviewer link names that hash's id. Every file request checks that the id is
   still the stored one, so `set` (a new password) or `revoke` ends all reviewer
   links at once; files a browser already cached stay visible for up to an hour.
-- The page keeps the password in the tab's `sessionStorage` to renew the link, and
-  forgets it when the tab closes or the password is refused.
+- The page keeps the password in memory only, to renew the hourly link; a reload
+  asks for it again. Nothing is stored in the browser.
 
 ```bash
 PY=~/.local/share/deadtrees/benchmark-venv/bin/python
-$PY scripts/disturbance_benchmark_publish.py reviewer-password set     # prints a new password once
+$PY scripts/disturbance_benchmark_publish.py reviewer-password set     # new password in ~/.config/deadtrees/benchmark-reviewer-password
 $PY scripts/disturbance_benchmark_publish.py reviewer-password revoke  # reviewers lose access
 $PY scripts/disturbance_benchmark_publish.py status                    # shows "reviewer password: set"
 ```
 
-Setting or revoking the password is a production write, like publishing. Share the
+`set` writes the new password only to `~/.config/deadtrees/benchmark-reviewer-password`
+(mode 600) on the processing server, never to the terminal, so it stays out of
+scrollback, logs and agent transcripts; read it from there yourself. Setting or
+revoking the password is a production write, like publishing. Share the
 password with reviewers directly (not in public channels) and revoke it when the
 review ends. The context imagery terms above still apply to everyone who gets it.
 

@@ -198,14 +198,18 @@ def test_republishing_a_run_never_changes_files_it_shares_with_another(tmp_path,
 
 
 @needs_sftp
-def test_reviewer_password_is_stored_as_a_hash_outside_the_served_runs(tmp_path, remote, capsys):
+def test_reviewer_password_is_stored_as_a_hash_outside_the_served_runs(tmp_path, remote, monkeypatch):
 	import hashlib
 	import re
+	import stat
 
+	monkeypatch.setattr(publish, 'PASSWORD_FILE', tmp_path / 'operator' / 'password')
 	stored = tmp_path / 'disturbance-benchmark-access' / 'reviewer.json'
 	assert not publish.reviewer_password_is_set()
 
-	password = publish.set_reviewer_password()
+	password_file = publish.set_reviewer_password()
+	assert stat.S_IMODE(password_file.stat().st_mode) == 0o600
+	password = password_file.read_text().strip()
 	assert re.fullmatch(r'([a-z2-9]{4}-){3}[a-z2-9]{4}', password)
 	record = json.loads(stored.read_text())
 	assert password not in stored.read_text()
@@ -221,7 +225,8 @@ def test_reviewer_password_is_stored_as_a_hash_outside_the_served_runs(tmp_path,
 	assert digest.hex() == record['hash'] and record['scheme'] == 'scrypt'
 	assert publish.reviewer_password_is_set()
 
-	assert publish.set_reviewer_password() != password  # a new one replaces it in one rename
+	publish.set_reviewer_password()  # a new one replaces it in one rename
+	assert password_file.read_text().strip() != password
 	assert json.loads(stored.read_text())['id'] != record['id']
 	assert [path.name for path in stored.parent.iterdir()] == ['reviewer.json']
 

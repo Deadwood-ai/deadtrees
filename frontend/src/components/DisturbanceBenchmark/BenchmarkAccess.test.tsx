@@ -51,7 +51,6 @@ afterEach(() => {
   files.fetchReviewerBenchmarkFiles.mockReset();
   Object.assign(privileges, { canAudit: true, isError: false });
   Object.assign(auth, { user: { id: "core-user" }, status: "authenticated" });
-  sessionStorage.clear();
 });
 
 const REVIEWER_LINK =
@@ -112,7 +111,7 @@ describe("Disturbance benchmark core-team gate", () => {
     await screen.findByLabelText("Reviewer password");
   });
 
-  it("opens the viewer with the right password and keeps it for this tab only", async () => {
+  it("opens the viewer with the right password and keeps it out of storage", async () => {
     privileges.canAudit = false;
     files.fetchReviewerBenchmarkFiles.mockResolvedValue({
       filesUrl: REVIEWER_LINK,
@@ -124,23 +123,18 @@ describe("Disturbance benchmark core-team gate", () => {
     expect(files.fetchReviewerBenchmarkFiles).toHaveBeenCalledWith(
       "abcd-efgh-jkmn-pqrs",
     );
-    expect(sessionStorage.getItem("deadtrees.benchmarkReviewerPassword")).toBe(
-      "abcd-efgh-jkmn-pqrs",
-    );
+    expect(sessionStorage.length + localStorage.length).toBe(0);
   });
 
-  it("says when the password is refused and forgets it", async () => {
+  it("says when the password is refused", async () => {
     privileges.canAudit = false;
-    sessionStorage.setItem("deadtrees.benchmarkReviewerPassword", "old-one");
     files.fetchReviewerBenchmarkFiles.mockRejectedValue(
       new files.ReviewerPasswordRefused("That password isn’t valid."),
     );
     renderGate();
+    enterPassword("old-one");
     await screen.findByText("That password isn’t valid.");
     expect(screen.getByLabelText("Reviewer password")).toBeTruthy();
-    expect(
-      sessionStorage.getItem("deadtrees.benchmarkReviewerPassword"),
-    ).toBeNull();
     expect(screen.queryByText(/site\.json/)).toBeNull();
   });
 
