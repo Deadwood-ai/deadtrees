@@ -57,8 +57,8 @@ PASSWORD_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'
 SCRYPT = {'n': 2**15, 'r': 8, 'p': 1}
 # Where `reviewer-password set` leaves the new password for the operator (mode 600),
 # so it never lands in terminal scrollback, logs or agent transcripts.
-PASSWORD_FILE = Path(
-	os.environ.get('BENCHMARK_REVIEWER_PASSWORD_FILE', '~/.config/deadtrees/benchmark-reviewer-password')
+REVIEWER_HANDOFF = Path(
+	os.environ.get('BENCHMARK_REVIEWER_HANDOFF', '~/.config/deadtrees/benchmark-reviewer-password')
 ).expanduser()
 
 JPEG_QUALITY = 80
@@ -363,10 +363,10 @@ def reviewer_record(password: str) -> dict:
 	return {'id': secrets.token_hex(8), 'scheme': 'scrypt', **SCRYPT, 'salt': salt.hex(), 'hash': digest.hex()}
 
 
-def set_reviewer_password() -> Path:
+def set_reviewer_password() -> None:
 	"""Store the hash of a new reviewer password; the previous one stops working at once.
 
-	The password itself goes only to ``PASSWORD_FILE`` (mode 600) on this machine.
+	The password itself goes only to the ``REVIEWER_HANDOFF`` file (mode 600) on this machine.
 	"""
 	password = '-'.join(''.join(secrets.choice(PASSWORD_ALPHABET) for _ in range(4)) for _ in range(4))
 	target = reviewer_path()
@@ -382,12 +382,11 @@ def set_reviewer_password() -> Path:
 				f'rename {quote(temporary)} {quote(target)}',
 			]
 		)
-	PASSWORD_FILE.parent.mkdir(parents=True, exist_ok=True)
-	PASSWORD_FILE.unlink(missing_ok=True)
-	descriptor = os.open(PASSWORD_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+	REVIEWER_HANDOFF.parent.mkdir(parents=True, exist_ok=True)
+	REVIEWER_HANDOFF.unlink(missing_ok=True)
+	descriptor = os.open(REVIEWER_HANDOFF, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
 	with os.fdopen(descriptor, 'w') as handle:
 		handle.write(password + '\n')
-	return PASSWORD_FILE
 
 
 def revoke_reviewer_password() -> None:
@@ -425,7 +424,8 @@ def main(argv: list[str] | None = None) -> None:
 	if args.command == 'status':
 		status()
 	elif args.command == 'reviewer-password' and args.action == 'set':
-		print(f'New reviewer password written to {set_reviewer_password()} (mode 600); the previous one no longer works.')
+		set_reviewer_password()
+		print(f'New reviewer password is in {REVIEWER_HANDOFF} (mode 600); the previous one no longer works.')
 	elif args.command == 'reviewer-password':
 		revoke_reviewer_password()
 		print(f'reviewer password: {"set" if reviewer_password_is_set() else "not set"}')

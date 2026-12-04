@@ -203,11 +203,12 @@ def test_reviewer_password_is_stored_as_a_hash_outside_the_served_runs(tmp_path,
 	import re
 	import stat
 
-	monkeypatch.setattr(publish, 'PASSWORD_FILE', tmp_path / 'operator' / 'password')
+	password_file = tmp_path / 'operator' / 'password'
+	monkeypatch.setattr(publish, 'REVIEWER_HANDOFF', password_file)
 	stored = tmp_path / 'disturbance-benchmark-access' / 'reviewer.json'
 	assert not publish.reviewer_password_is_set()
 
-	password_file = publish.set_reviewer_password()
+	publish.set_reviewer_password()
 	assert stat.S_IMODE(password_file.stat().st_mode) == 0o600
 	password = password_file.read_text().strip()
 	assert re.fullmatch(r'([a-z2-9]{4}-){3}[a-z2-9]{4}', password)
