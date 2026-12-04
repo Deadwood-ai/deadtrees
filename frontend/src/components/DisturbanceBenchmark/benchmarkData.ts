@@ -5,6 +5,7 @@ import type {
   IBenchmarkSite,
   IBenchmarkSiteSummary,
   PlanetSeriesBasis,
+  BenchmarkResampling,
 } from "./types";
 
 export const CONTEXT_SOURCES: ContextSource[] = ["planet", "google", "esri"];
@@ -97,7 +98,21 @@ const EUROPEAN_COUNTRIES = new Set([
 export function filterBenchmarkSites(
   sites: IBenchmarkSiteSummary[],
   region: string,
+  query = "",
 ): IBenchmarkSiteSummary[] {
+  const normalize = (value: string) =>
+    value.toLowerCase().replace(/[\s_#-]+/g, "");
+  const term = normalize(query);
+  sites = sites.filter((site) => {
+    const datasetId = site.datasetUrl?.match(/\/dataset\/(\d+)/)?.[1];
+    return (
+      !term ||
+      datasetId === term ||
+      [site.id, site.name, site.country, site.type].some((value) =>
+        normalize(value).includes(term),
+      )
+    );
+  });
   if (region === "tropical")
     return sites.filter((site) => Math.abs(site.center[1]) <= 23.436);
   if (region === "europe")
@@ -114,7 +129,6 @@ const PRODUCT_ORDER = [
   "echosat",
   "efda",
   "gfc",
-  "lam",
   "radd",
   "tc",
   "tmf",
@@ -131,11 +145,24 @@ export function orderedBenchmarkProducts(products: IBenchmarkProduct[]) {
 export function availablePredictions(
   site: Pick<IBenchmarkSite, "products">,
   products: IBenchmarkProduct[],
+  resampling: BenchmarkResampling = "bilinear",
 ) {
   return orderedBenchmarkProducts(products).flatMap((product) => {
-    const evaluation = site.products.find((item) => item.id === product.id);
+    const base = site.products.find((item) => item.id === product.id);
+    const evaluation =
+      product.id === "dte" || product.id === "tc"
+        ? (base?.resamplingVariants?.[resampling] ??
+          (resampling === "bilinear" ? base : undefined))
+        : base;
     return evaluation?.available && evaluation.prediction
-      ? [{ product, evaluation }]
+      ? [
+          {
+            product: evaluation.definition
+              ? { ...product, definition: evaluation.definition }
+              : product,
+            evaluation,
+          },
+        ]
       : [];
   });
 }

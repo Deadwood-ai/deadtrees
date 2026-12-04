@@ -39,13 +39,6 @@ export const PRODUCT_REFERENCES: Record<
     description: "Maps annual tree-cover loss globally from Landsat imagery.",
     url: "https://glad.earthengine.app/view/global-forest-change",
   },
-  lam: {
-    fullName: "Latin America Woody Vegetation Structure and Change",
-    description:
-      "Maps woody vegetation structure and changes, including removal and degradation, across Latin America.",
-    url: "https://zenodo.org/records/14231362",
-    linkLabel: "Dataset and documentation",
-  },
   radd: {
     fullName: "Radar for Detecting Deforestation",
     description:

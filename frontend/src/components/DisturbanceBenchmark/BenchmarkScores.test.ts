@@ -11,18 +11,21 @@ describe("benchmark score availability", () => {
   });
 
   it("shows zero recall and F1 for a covered product with no detections", () => {
-    const html = renderToStaticMarkup(createElement(BenchmarkScores, {
-      counts: { tp: 0, fp: 0, fn: 12, tn: 30 },
-    }));
+    const html = renderToStaticMarkup(
+      createElement(BenchmarkScores, {
+        counts: { tp: 0, fp: 0, fn: 12, tn: 30 },
+      }),
+    );
     expect(html.match(/<strong>NA<\/strong>/g)).toHaveLength(1);
-    expect(html).toContain("<strong>0.0%</strong>");
-    expect(html).toContain("<strong>0.00</strong>");
+    expect(html.match(/<strong>0%<\/strong>/g)).toHaveLength(2);
   });
 
   it("keeps undefined positive-class scores unavailable", () => {
-    const html = renderToStaticMarkup(createElement(BenchmarkScores, {
-      counts: { tp: 0, fp: 0, fn: 0, tn: 30 },
-    }));
+    const html = renderToStaticMarkup(
+      createElement(BenchmarkScores, {
+        counts: { tp: 0, fp: 0, fn: 0, tn: 30 },
+      }),
+    );
     expect(html.match(/<strong>NA<\/strong>/g)).toHaveLength(3);
   });
 });
