@@ -4,9 +4,10 @@
 Each conversion run on the NAS (``.../11-Webviewer_visuals/runs/<run-id>/export``)
 becomes one web build: JPEGs and PNG masks are converted to WebP (masks lossless),
 heavy RGB images (drone, Google, Esri) get a small preview for tiles and strips, the JSON paths are
-rewritten, and every referenced file is checked. The build is uploaded next to the
-earlier ones (unchanged files are hard-linked to the current version) and then
-``current`` is switched to it. Switching back to an older run is the rollback.
+rewritten, and every referenced file is checked. The build is uploaded over SFTP
+next to the earlier ones (files identical to the current version are hard-linked,
+files already uploaded are skipped, so an interrupted publish can be rerun) and then
+``current`` is switched to it in one rename. Switching back to an older run is the rollback.
 
     disturbance_benchmark_publish.py build [RUN_DIR]
     disturbance_benchmark_publish.py publish [RUN_DIR] [--dry-run]
@@ -21,12 +22,12 @@ docs/releases/disturbance-benchmark-internal.md.
 from __future__ import annotations
 
 import argparse
+import filecmp
 import json
 import os
 import shutil
 import subprocess
 import sys
-import tempfile
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,10 +38,12 @@ RUNS_ROOT = Path(
 	)
 )
 BUILDS_ROOT = Path(os.environ.get('BENCHMARK_BUILDS_ROOT', '~/data/disturbance-benchmark/builds')).expanduser()
-# The release folder on the storage server, reached with the processing server's
-# existing storage key (the one the processors upload with).
+# The release folder on the storage server, reached over SFTP with the processing
+# server's existing storage key (the one the processors upload with; SFTP only).
 REMOTE = os.environ.get('BENCHMARK_REMOTE', 'dendro@data2.deadtrees.earth:/data/releases/disturbance-benchmark/')
 SSH_KEY = Path(os.environ.get('BENCHMARK_SSH_KEY', '~/.ssh/processing-to-storage')).expanduser()
+# Used only when REMOTE is a local folder (tests).
+SFTP_SERVER = os.environ.get('BENCHMARK_SFTP_SERVER', '/usr/lib/openssh/sftp-server')
 
 JPEG_QUALITY = 80
 PREVIEW_MAX_SIDE = 640
@@ -182,46 +185,162 @@ def build(run: Path, builds_root: Path | None = None, workers: int = 16) -> Path
 	return out
 
 
-def rsync(*args: str, dry_run: bool = False) -> subprocess.CompletedProcess:
-	ssh = ['--rsh', f'ssh -i {SSH_KEY} -o IdentitiesOnly=yes -o BatchMode=yes'] if ':' in REMOTE else []
-	command = ['rsync', *ssh, *(['--dry-run', '--itemize-changes'] if dry_run else []), *args]
-	return subprocess.run(command, check=True, text=True, capture_output=True)
+def remote_root() -> tuple[str | None, str]:
+	"""``(host, folder)`` of ``REMOTE``; a plain local folder has no host (tests)."""
+	host, _, folder = REMOTE.rpartition(':')
+	return host or None, folder.rstrip('/')
+
+
+def quote(path: str | Path) -> str:
+	path = str(path)
+	if '\n' in path:
+		raise SystemExit(f'Refusing a path with a line break: {path!r}')
+	return '"' + path.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+class SftpError(RuntimeError):
+	pass
+
+
+def sftp(commands: list[str]) -> str:
+	"""Run commands in one batch SFTP session and return its output.
+
+	The storage key allows SFTP only. Batch mode stops at the first failing command
+	unless it starts with ``-``. A ``REMOTE`` without a host talks to a local
+	sftp-server instead (tests).
+	"""
+	host, _ = remote_root()
+	target = (
+		['-i', str(SSH_KEY), '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', host] if host else ['-D', SFTP_SERVER]
+	)
+	result = subprocess.run(
+		['sftp', '-q', '-b', '-', *target],
+		input=''.join(f'{command}\n' for command in commands),
+		text=True,
+		capture_output=True,
+	)
+	if result.returncode:
+		raise SftpError(result.stderr.strip() or result.stdout[-2000:])
+	return result.stdout
+
+
+def remote_sizes(run_id: str, folders: set[str]) -> dict[str, int]:
+	"""Sizes of the files in ``folders`` (relative to the run) on the storage server."""
+	_, root = remote_root()
+	prefix = f'{root}/{run_id}/'
+	paths = [prefix.rstrip('/') if folder == '.' else prefix + folder for folder in sorted(folders)]
+	listing = sftp([f'-ls -ln {quote(path)}' for path in paths])
+	sizes = {}
+	for line in listing.splitlines():
+		fields = line.split(None, 8)
+		if len(fields) == 9 and fields[0].startswith('-') and fields[8].startswith(prefix):
+			sizes[fields[8].removeprefix(prefix)] = int(fields[4])
+	return sizes
+
+
+@dataclass(frozen=True)
+class UploadPlan:
+	upload: list[str]  # missing or incomplete on the server
+	replace: list[str]  # the incomplete ones: removed before the upload
+	link: list[str]  # identical to the previous run: hard-linked on the server
+	present: list[str]  # already uploaded (an earlier, interrupted publish)
+
+	def summary(self, out: Path) -> dict:
+		return {
+			'upload': len(self.upload),
+			'uploadBytes': sum((out / relative).stat().st_size for relative in self.upload),
+			'link': len(self.link),
+			'present': len(self.present),
+		}
+
+
+def plan_upload(out: Path, run_id: str, previous: str | None) -> UploadPlan:
+	files = sorted(path.relative_to(out).as_posix() for path in out.rglob('*') if path.is_file())
+	folders = {str(Path(relative).parent) for relative in files}
+	size = {relative: (out / relative).stat().st_size for relative in files}
+	uploaded = remote_sizes(run_id, folders)
+	present = [relative for relative in files if uploaded.get(relative) == size[relative]]
+	missing = [relative for relative in files if relative not in uploaded]
+	incomplete = [relative for relative in files if relative in uploaded and uploaded[relative] != size[relative]]
+
+	# Link a file only if the previous run's local build has the same bytes and the
+	# server's copy of that run has the same size; otherwise upload it.
+	link: list[str] = []
+	previous_build = BUILDS_ROOT / previous if previous and previous != run_id else None
+	if previous_build and previous_build.is_dir():
+		same = [
+			relative
+			for relative in missing
+			if (previous_build / relative).is_file()
+			and filecmp.cmp(out / relative, previous_build / relative, shallow=False)
+		]
+		if same:
+			linked = remote_sizes(previous, {str(Path(relative).parent) for relative in same})
+			link = [relative for relative in same if linked.get(relative) == size[relative]]
+	upload = sorted(set(missing) - set(link)) + incomplete
+	return UploadPlan(upload=sorted(upload), replace=incomplete, link=link, present=present)
 
 
 def remote_current() -> str | None:
 	"""Run id that ``current`` points at on the storage server, if any."""
-	try:
-		listing = rsync('--list-only', '--links', f'{REMOTE}current').stdout
-	except subprocess.CalledProcessError:
-		return None
-	return listing.rsplit(' -> ', 1)[1].strip() if ' -> ' in listing else None
+	_, root = remote_root()
+	# The sftp client has no readlink; cd resolves the link on the server.
+	lines = sftp([f'cd {quote(root)}', 'pwd', f'-cd {quote(root + "/current")}', 'pwd']).splitlines()
+	folder, target = [Path(line.split(': ', 1)[1]) for line in lines if line.startswith('Remote working directory: ')]
+	return target.name if target.parent == folder else None
 
 
 def switch(run_id: str, dry_run: bool = False) -> None:
+	_, root = remote_root()
 	if not dry_run:
-		rsync('--list-only', f'{REMOTE}{run_id}/catalog.json')  # fails if that run was never uploaded
-	with tempfile.TemporaryDirectory() as folder:
-		(Path(folder) / 'current').symlink_to(run_id)
-		rsync('-l', f'{folder}/current', REMOTE, dry_run=dry_run)
+		temporary = f'{root}/.current-{os.getpid()}'
+		# The new link replaces ``current`` in one rename (posix-rename@openssh.com).
+		sftp(
+			[
+				f'ls {quote(f"{root}/{run_id}/catalog.json")}',  # fails if that run was never uploaded
+				f'-rm {quote(temporary)}',
+				f'symlink {quote(run_id)} {quote(temporary)}',
+				f'rename {quote(temporary)} {quote(root + "/current")}',
+			]
+		)
 	print(f'current -> {run_id}' + (' (dry run)' if dry_run else ''))
 
 
 def publish(run: Path, dry_run: bool = False) -> None:
 	out = build(run)
 	previous = remote_current()
-	link = [f'--link-dest=../{previous}'] if previous and previous != run.name else []
-	# Compare by content, not time: each build writes new mtimes, and --link-dest only
-	# links files whose compared attributes match.
-	result = rsync('-rlp', '--checksum', '--mkpath', *link, f'{out}/', f'{REMOTE}{run.name}/', dry_run=dry_run)
-	if dry_run:
-		print(result.stdout[-2000:])
+	plan = plan_upload(out, run.name, previous)
+	print(json.dumps({'run': run.name, 'previous': previous, **plan.summary(out), 'dryRun': dry_run}))
+	if not dry_run:
+		_, root = remote_root()
+		target = f'{root}/{run.name}'
+		folders = sorted(
+			{str(Path(relative).parent) for relative in plan.upload + plan.link} - {'.'}, key=lambda f: f.count('/')
+		)
+		sftp(
+			[f'-mkdir {quote(target)}']
+			+ [f'-mkdir {quote(f"{target}/{folder}")}' for folder in folders]
+			+ [f'ln {quote(f"{root}/{previous}/{relative}")} {quote(f"{target}/{relative}")}' for relative in plan.link]
+			# put truncates an existing file in place; that file may be hard-linked into
+			# another run, so remove this run's name first and upload a new file.
+			+ [f'rm {quote(f"{target}/{relative}")}' for relative in plan.replace]
+			+ [f'put {quote(out / relative)} {quote(f"{target}/{relative}")}' for relative in plan.upload]
+		)
+		left = plan_upload(out, run.name, None)
+		if left.upload:
+			raise SystemExit(
+				f'{len(left.upload)} files did not reach the server, e.g. {left.upload[:5]}; run publish again'
+			)
 	switch(run.name, dry_run=dry_run)
 	if previous and previous != run.name:
 		print(f'Rollback: {Path(sys.argv[0]).name} switch {previous}')
 
 
 def status() -> None:
-	print(rsync('--list-only', '--links', REMOTE).stdout)
+	_, root = remote_root()
+	listing = sftp([f'ls -l {quote(root)}']).splitlines()
+	print('\n'.join(line for line in listing if not line.startswith('sftp> ')))
+	print(f'current -> {remote_current()}')
 
 
 def main(argv: list[str] | None = None) -> None:

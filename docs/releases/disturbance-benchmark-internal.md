@@ -91,20 +91,30 @@ $PY scripts/disturbance_benchmark_publish.py status
   paths and fails if any referenced file is missing. Builds go to
   `~/data/disturbance-benchmark/builds/<run-id>`. Run `pylos-2026-10-15`:
   929 MB to 504 MB, about two minutes on 16 cores.
-- **publish** uploads the build to `/data/releases/disturbance-benchmark/<run-id>`
-  next to the earlier runs. Files identical to the
-  current run are hard-linked, so a new run only costs its changed files. It then
-  switches `current` and prints the rollback command. Old runs are not deleted.
+- **publish** uploads the build over SFTP to
+  `/data/releases/disturbance-benchmark/<run-id>` next to the earlier runs. Files
+  identical to the current run's local build (byte for byte, and the same size on
+  the server) are hard-linked there, so a new run only costs its changed files; if
+  that build is no longer in `~/data/disturbance-benchmark/builds/`, everything is
+  uploaded. Files already on the server with the right size are skipped, so an
+  interrupted publish can simply be run again. It then switches `current` in one
+  rename and prints the rollback command. Old runs are not deleted.
+- **publish --dry-run** only reads the server: it prints how many files it would
+  upload (and their size), link and skip, and which run `current` points at now.
+- **status** lists the published runs and the run `current` points at.
 - Publishing is a production write: run it only with approval for that run, then
   check the page as a core-team user (site switching, overlays, galleries, all
   context sources, time series).
 
 ### Upload access
 
-The script uploads with rsync over SSH as `dendro@data2.deadtrees.earth` (owner of `/data`) using the
-processing server's existing storage key, `~/.ssh/processing-to-storage` (the one
-the processors upload with). `BENCHMARK_REMOTE` and `BENCHMARK_SSH_KEY` override
-the destination and key.
+The script uses batch SFTP as `dendro@data2.deadtrees.earth` (owner of `/data`)
+with the processing server's existing storage key, `~/.ssh/processing-to-storage`
+(the one the processors upload with). That key allows SFTP only (DT-1589), so the
+script needs no shell or rsync on data2. Hard links and the atomic switch use the
+OpenSSH `hardlink@openssh.com` and `posix-rename@openssh.com` extensions, which
+data2 supports. `BENCHMARK_REMOTE` and `BENCHMARK_SSH_KEY` override the destination
+and key.
 
 ## Data limitations to keep visible
 
