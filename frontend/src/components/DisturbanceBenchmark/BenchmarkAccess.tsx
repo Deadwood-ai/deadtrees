@@ -1,7 +1,6 @@
 import { createContext, useContext, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Form, Input } from "antd";
-import { Link, useLocation } from "react-router-dom";
 import {
   fetchBenchmarkFiles,
   fetchReviewerBenchmarkFiles,
@@ -47,8 +46,6 @@ function ReviewerPasswordForm({
   checking: boolean;
   onSubmit: (password: string) => void;
 }) {
-  const location = useLocation();
-  const returnTo = encodeURIComponent(`${location.pathname}${location.search}`);
   return (
     <div className="mx-auto flex min-h-[60vh] max-w-sm flex-col justify-center px-4 py-12">
       <h1 className="mb-2 text-2xl font-semibold">Disturbance benchmark</h1>
@@ -77,10 +74,6 @@ function ReviewerPasswordForm({
           Open the benchmark
         </Button>
       </Form>
-      <p className="mt-6 text-sm text-gray-500">
-        Core team? <Link to={`/sign-in?returnTo=${returnTo}`}>Sign in</Link>{" "}
-        instead.
-      </p>
     </div>
   );
 }

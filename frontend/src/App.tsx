@@ -90,13 +90,15 @@ function LayoutWrapper() {
         className={shouldUseFullHeight ? "dt-full-height-layout" : undefined}
         style={{
           margin: "0 auto",
+          // Short pages still fill the window, so the footer sits at the bottom.
+          minHeight: shouldUseFullHeight ? undefined : "100dvh",
           backgroundColor: "var(--dt-surface-base)",
         }}
       >
         <Navigation />
         <Content
           style={{
-            flex: shouldUseFullHeight ? 1 : undefined,
+            flex: 1,
             minHeight: shouldUseFullHeight ? 0 : undefined,
             backgroundColor: "var(--dt-surface-base)",
           }}
