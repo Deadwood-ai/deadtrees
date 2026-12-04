@@ -83,7 +83,8 @@ def test_newest_run_skips_runs_with_missing_references(tmp_path):
 
 
 needs_sftp = pytest.mark.skipif(
-	not shutil.which('sftp') or not Path(publish.SFTP_SERVER).is_file(), reason='needs the OpenSSH sftp client and server'
+	not shutil.which('sftp') or not Path(publish.SFTP_SERVER).is_file(),
+	reason='needs the OpenSSH sftp client and server',
 )
 
 
@@ -194,3 +195,42 @@ def test_republishing_a_run_never_changes_files_it_shares_with_another(tmp_path,
 	publish.publish(second)
 	assert (remote / 'run-2' / 'Site_A' / 'drone.webp').read_bytes() == b'rebuilt'
 	assert shared.read_bytes() == original
+
+
+@needs_sftp
+def test_reviewer_password_is_stored_as_a_hash_outside_the_served_runs(tmp_path, remote, monkeypatch):
+	import hashlib
+	import re
+	import stat
+
+	password_file = tmp_path / 'operator' / 'password'
+	monkeypatch.setattr(publish, 'REVIEWER_HANDOFF', password_file)
+	stored = tmp_path / 'disturbance-benchmark-access' / 'reviewer.json'
+	assert not publish.reviewer_password_is_set()
+
+	publish.set_reviewer_password()
+	assert stat.S_IMODE(password_file.stat().st_mode) == 0o600
+	password = password_file.read_text().strip()
+	assert re.fullmatch(r'([a-z2-9]{4}-){3}[a-z2-9]{4}', password)
+	record = json.loads(stored.read_text())
+	assert password not in stored.read_text()
+	digest = hashlib.scrypt(
+		password.encode(),
+		salt=bytes.fromhex(record['salt']),
+		n=record['n'],
+		r=record['r'],
+		p=record['p'],
+		maxmem=64 * 1024 * 1024,
+		dklen=32,
+	)
+	assert digest.hex() == record['hash'] and record['scheme'] == 'scrypt'
+	assert publish.reviewer_password_is_set()
+
+	publish.set_reviewer_password()  # a new one replaces it in one rename
+	assert password_file.read_text().strip() != password
+	assert json.loads(stored.read_text())['id'] != record['id']
+	assert [path.name for path in stored.parent.iterdir()] == ['reviewer.json']
+
+	publish.revoke_reviewer_password()
+	assert not stored.exists() and not publish.reviewer_password_is_set()
+	publish.revoke_reviewer_password()  # revoking twice is fine

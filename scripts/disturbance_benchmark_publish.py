@@ -13,6 +13,7 @@ files already uploaded are skipped, so an interrupted publish can be rerun) and 
     disturbance_benchmark_publish.py publish [RUN_DIR] [--dry-run]
     disturbance_benchmark_publish.py switch RUN_ID
     disturbance_benchmark_publish.py status
+    disturbance_benchmark_publish.py reviewer-password set|revoke
 
 Without RUN_DIR the newest run with a clean handoff audit is used. Needs Pillow
 with WebP support and the processing server's storage key; see
@@ -23,11 +24,14 @@ from __future__ import annotations
 
 import argparse
 import filecmp
+import hashlib
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,6 +48,18 @@ REMOTE = os.environ.get('BENCHMARK_REMOTE', 'dendro@data2.deadtrees.earth:/data/
 SSH_KEY = Path(os.environ.get('BENCHMARK_SSH_KEY', '~/.ssh/processing-to-storage')).expanduser()
 # Used only when REMOTE is a local folder (tests).
 SFTP_SERVER = os.environ.get('BENCHMARK_SFTP_SERVER', '/usr/lib/openssh/sftp-server')
+
+# The shared reviewer password's hash, next to the release folder and outside the
+# served run (the API reads it as DISTURBANCE_BENCHMARK_REVIEWER_FILE).
+REVIEWER_FILE = 'disturbance-benchmark-access/reviewer.json'
+# 16 characters from 32 unambiguous ones: 80 bits, typed in groups of four.
+PASSWORD_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'
+SCRYPT = {'n': 2**15, 'r': 8, 'p': 1}
+# Where `reviewer-password set` leaves the new password for the operator (mode 600),
+# so it never lands in terminal scrollback, logs or agent transcripts.
+REVIEWER_HANDOFF = Path(
+	os.environ.get('BENCHMARK_REVIEWER_HANDOFF', '~/.config/deadtrees/benchmark-reviewer-password')
+).expanduser()
 
 JPEG_QUALITY = 80
 PREVIEW_MAX_SIDE = 640
@@ -336,11 +352,57 @@ def publish(run: Path, dry_run: bool = False) -> None:
 		print(f'Rollback: {Path(sys.argv[0]).name} switch {previous}')
 
 
+def reviewer_path() -> str:
+	_, root = remote_root()
+	return f'{root.rsplit("/", 1)[0]}/{REVIEWER_FILE}'
+
+
+def reviewer_record(password: str) -> dict:
+	salt = secrets.token_bytes(16)
+	digest = hashlib.scrypt(password.encode(), salt=salt, maxmem=64 * 1024 * 1024, dklen=32, **SCRYPT)
+	return {'id': secrets.token_hex(8), 'scheme': 'scrypt', **SCRYPT, 'salt': salt.hex(), 'hash': digest.hex()}
+
+
+def set_reviewer_password() -> None:
+	"""Store the hash of a new reviewer password; the previous one stops working at once.
+
+	The password itself goes only to the ``REVIEWER_HANDOFF`` file (mode 600) on this machine.
+	"""
+	password = '-'.join(''.join(secrets.choice(PASSWORD_ALPHABET) for _ in range(4)) for _ in range(4))
+	target = reviewer_path()
+	temporary = f'{target}.{os.getpid()}'
+	with tempfile.TemporaryDirectory() as folder:
+		local = Path(folder) / 'reviewer.json'
+		local.write_text(json.dumps(reviewer_record(password)))
+		local.chmod(0o644)  # a hash only; the API reads it
+		sftp(
+			[
+				f'-mkdir {quote(target.rsplit("/", 1)[0])}',
+				f'put {quote(local)} {quote(temporary)}',
+				f'rename {quote(temporary)} {quote(target)}',
+			]
+		)
+	REVIEWER_HANDOFF.parent.mkdir(parents=True, exist_ok=True)
+	REVIEWER_HANDOFF.unlink(missing_ok=True)
+	descriptor = os.open(REVIEWER_HANDOFF, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+	with os.fdopen(descriptor, 'w') as handle:
+		handle.write(password + '\n')
+
+
+def revoke_reviewer_password() -> None:
+	sftp([f'-rm {quote(reviewer_path())}'])
+
+
+def reviewer_password_is_set() -> bool:
+	return any(line.startswith('-') for line in sftp([f'-ls -l {quote(reviewer_path())}']).splitlines())
+
+
 def status() -> None:
 	_, root = remote_root()
 	listing = sftp([f'ls -l {quote(root)}']).splitlines()
 	print('\n'.join(line for line in listing if not line.startswith('sftp> ')))
 	print(f'current -> {remote_current()}')
+	print(f'reviewer password: {"set" if reviewer_password_is_set() else "not set"}')
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -355,10 +417,18 @@ def main(argv: list[str] | None = None) -> None:
 	switch_command.add_argument('run_id')
 	switch_command.add_argument('--dry-run', action='store_true')
 	commands.add_parser('status')
+	reviewer = commands.add_parser('reviewer-password', help='shared password for reviewers outside the core team')
+	reviewer.add_argument('action', choices=['set', 'revoke'])
 	args = parser.parse_args(argv)
 
 	if args.command == 'status':
 		status()
+	elif args.command == 'reviewer-password' and args.action == 'set':
+		set_reviewer_password()
+		print(f'New reviewer password is in {REVIEWER_HANDOFF} (mode 600); the previous one no longer works.')
+	elif args.command == 'reviewer-password':
+		revoke_reviewer_password()
+		print(f'reviewer password: {"set" if reviewer_password_is_set() else "not set"}')
 	elif args.command == 'switch':
 		switch(args.run_id, dry_run=args.dry_run)
 	else:
