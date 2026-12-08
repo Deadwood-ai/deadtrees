@@ -339,7 +339,7 @@ test("mobile owners can inspect excluded datasets without desktop management too
   await details(page).click();
   const drawer = page.getByRole("dialog");
   await expect(drawer).toContainText(
-    "The image did not pass the quality check, so it is not on the public map. It stays in your account.",
+    "The image was excluded after a review, so it is not on the public map. It stays in your account.",
   );
   await expect(drawer.getByTestId("dataset-image-quality")).toHaveText(
     "Excluded from public map",
@@ -438,7 +438,7 @@ test("the panel tells the owner an excluded dataset left the public map", async 
   await expect(drawer.getByTestId("dataset-image-quality")).toHaveText(
     "Excluded from public map: not true colour",
   );
-  await expect(drawer).toContainText("did not pass the quality check");
+  await expect(drawer).toContainText("was excluded after a review");
   // the other findings stay visible
   await expect(drawer.getByTestId("dataset-audit-georef")).toHaveText("About 2.6 m off");
   await expect(drawer).toBeInViewport({ ratio: 1 });

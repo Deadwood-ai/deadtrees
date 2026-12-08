@@ -138,7 +138,7 @@ Common facts:
 Typical order:
 
 ```text
-upload -> odm if raw images -> geotiff -> metadata -> cog -> thumbnail -> deadwood_v1 -> treecover_v1 -> deadwood_treecover_combined_v2 -> aoi_v1 -> embeddings_v1 -> doy_estimation_v1 -> georef_check_v1
+upload -> odm if raw images -> geotiff -> metadata -> cog -> thumbnail -> deadwood_v1 -> treecover_v1 -> deadwood_treecover_combined_v2 -> aoi_v1 -> embeddings_v1 -> doy_estimation_v1 -> georef_check_v1 -> evaluation_gate_v1
 ```
 
 Critical behavior:

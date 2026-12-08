@@ -169,8 +169,8 @@ def test_the_payload_follows_the_audit_tables():
 	judged = {'ortho_sha256': 'a' * 64, 'aoi': None, 'label_ids': {'deadwood': 11, 'forest_cover': 12}}
 	out, files = payload.build(5, result, inputs=judged, label_ids={'deadwood': 11, 'forest': 12}, footprints={7: footprint})
 
-	assert set(out) == {'inputs', 'evidence', 'tiles', 'images', 'dataset_judgements', 'tile_judgements'}
-	assert out['inputs'] == judged and out['dataset_judgements'] == []
+	assert set(out) == {'inputs', 'evidence', 'tiles', 'images', 'tile_judgements'}
+	assert out['inputs'] == judged
 	assert out['tiles'] == [{'pixel_window': [512, 1024, 1024, 1536], 'geometry': footprint, 'mpp': crop.mpp, 'size_px': CROP_PX}]
 	assert [(i['tile_index'], i['kind'], i['prediction_label_id']) for i in out['images']] == [
 		(1, 'raw', None),
@@ -522,7 +522,7 @@ def test_the_handler_judges_the_preferred_predictions_and_returns_the_run(ortho_
 	assert all(dataset_id == 42 for dataset_id, _ in stored.values())
 	rows = out['tile_judgements']
 	# tile answers only (deadwood and forest per tile and judge): no dataset verdict
-	assert len(rows) == 4 * 2 and out['dataset_judgements'] == []
+	assert len(rows) == 4 * 2
 	assert {i['prediction_label_id'] for i in out['images'] if i['kind'] == 'forest_cover_overlay'} == {12}
 	assert refreshed == [0], 'the login is renewed before the uploads'
 	# only the newest preferred prediction is drawn, without its deleted polygons

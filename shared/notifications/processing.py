@@ -39,7 +39,9 @@ STATUS_SNAPSHOT_FIELDS = (
 
 # Stages that only add evidence for the audit. A run of nothing else changes nothing the
 # uploader sees, so it sends no email, whether it succeeds or fails.
-AUDIT_ONLY_TASKS = frozenset({TaskTypeEnum.doy_estimation_v1, TaskTypeEnum.georef_check_v1})
+AUDIT_ONLY_TASKS = frozenset(
+	{TaskTypeEnum.doy_estimation_v1, TaskTypeEnum.georef_check_v1, TaskTypeEnum.evaluation_gate_v1}
+)
 
 MAX_DELIVERY_ATTEMPTS = 3
 SENDING_STALE_AFTER = timedelta(minutes=10)

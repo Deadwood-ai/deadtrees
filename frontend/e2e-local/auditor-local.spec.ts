@@ -104,6 +104,8 @@ const datasetResult = (dataset_id: number, over: Record<string, unknown> = {}) =
   is_processing_done: true,
   evaluation_decision: null,
   evaluation_source: null,
+  evaluation_score: null,
+  evaluation_gate: null,
   cog_issue: false,
   thumbnail_issue: false,
   aoi_exists: false,
@@ -134,10 +136,29 @@ const datasetResult = (dataset_id: number, over: Record<string, unknown> = {}) =
   ...over,
 });
 
-// The dataset to review: the evaluation could not decide, there is no AOI, and the references
-// do not support a reliable georeferencing offset.
+// The evaluation gate scored the dataset to review at 0.62, over the threshold: a person reviews it.
+const gateSquare = [[[13.4, 52.5], [13.401, 52.5], [13.401, 52.501], [13.4, 52.501], [13.4, 52.5]]];
+const evaluationGate = {
+  dataset_id: completeDataset.id,
+  model_version: "simple_b16_nocrop_mean@2026-12-08",
+  ortho_sha256: "sha-complete",
+  score: 0.62,
+  thresholds: { "90": 0.415 },
+  empty: false,
+  overview_path: `audit/evaluation_gate/${completeDataset.id}/overview.jpg`,
+  views: [
+    ...[1, 2].map((n) => ({ kind: "native", score: 0.7, depth: 0.9, window: [0, 0, 512, 512], footprint: { type: "Polygon", coordinates: gateSquare }, image: `audit/evaluation_gate/${completeDataset.id}/native-${n}.jpg` })),
+    { kind: "patch", score: 0.4, depth: 0.5, window: [0, 0, 320, 320], footprint: { type: "Polygon", coordinates: gateSquare }, image: null },
+  ],
+  updated_at: "2026-12-08T10:00:00Z",
+};
+
+// The dataset to review: the gate sends it to review, there is no AOI, and the references do not
+// support a reliable georeferencing offset.
 const datasetResults = [
   datasetResult(completeDataset.id, {
+    evaluation_score: 0.62,
+    evaluation_gate: { status: "review", why: "at_or_above_threshold", score: 0.62, threshold: 0.415, target: 90, model_version: evaluationGate.model_version, scored_at: evaluationGate.updated_at },
     georef_status: "needs_review",
     georef_offset_m: null,
     georef_source: "check",
@@ -441,10 +462,19 @@ const fulfillSupabaseRequest = async (
     return;
   }
 
+  if (resource === "v2_evaluation_gates") {
+    const forDataset = url.searchParams.get("dataset_id") === `eq.${completeDataset.id}`;
+    await fulfillJson(route, forDataset ? [evaluationGate] : []);
+    return;
+  }
+
   if (resource === "dataset_outcomes") {
+    // only the columns the page selects, as PostgREST answers: a column it forgets stays unset
+    const columns = (url.searchParams.get("select") ?? "*").split(",").map((c) => c.trim());
+    const selected = (r: Record<string, unknown>) => (columns.includes("*") ? r : Object.fromEntries(columns.map((c) => [c, r[c]])));
     const idFilter = url.searchParams.get("dataset_id");
     const row = datasetResults.find((r) => idFilter === `eq.${r.dataset_id}`);
-    await fulfillJson(route, idFilter ? (wantsObject ? (row ?? null) : row ? [row] : []) : datasetResults);
+    await fulfillJson(route, idFilter ? (wantsObject ? (row ? selected(row) : null) : row ? [selected(row)] : []) : datasetResults.map(selected));
     return;
   }
 
@@ -893,6 +923,22 @@ test.describe("auditor local e2e", () => {
     await (await section(page, "Georeferencing")).getByText("Passed (≤ 15 m)").click();
     await expect(line).toHaveText("Review required for Dataset evaluation, Area of interest");
     await expect(page.getByRole("button", { name: /^3\. Georeferencing/ })).not.toContainText("Review required");
+  });
+
+  test("the evaluation step shows the gate's call and what it saw", async ({ page }) => {
+    await installAuthenticatedUser(page, { canAudit: true });
+    await page.route(/arcgisonline\.com|wayback\.maptiles\.arcgis\.com|lgl-bw\.de/, (route) => route.fulfill({ status: 204 }));
+    await page.route("**/audit/images/access", (route) => fulfillJson(route, { files_url: "/audit-files", expires_at: Math.floor(Date.now() / 1000) + 3600 }));
+    await page.route("**/audit-files/**", (route) => route.fulfill({ status: 404 }));
+
+    await page.goto(`/dataset-audit/${completeDataset.id}`);
+    await dismissCookieBanner(page);
+
+    const evaluation = await section(page, "Dataset evaluation");
+    await expect(evaluation.getByTestId("audit-evaluation-gate")).toContainText("Review: score 0.62, threshold 0.41 (90 % target)", { timeout: 20_000 });
+    // the overview and the two native views, numbered as the crops on the map, with their scores
+    await expect(evaluation.getByTestId("gate-images").getByRole("img")).toHaveCount(3);
+    await expect(evaluation.getByTestId("gate-images")).toContainText("2 · 0.70");
   });
 
   test("an exclusion is not saved without its reason", async ({ page }) => {

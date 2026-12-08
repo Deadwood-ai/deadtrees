@@ -6,15 +6,15 @@ import { fetchAuditImages } from "../api/auditImages";
 import { freshUntilExpiry, refreshBeforeExpiry } from "../utils/signedFilesGrant";
 import { unwrap } from "../utils/allRows";
 import type {
-  AuditCheckKey,
   DatasetReviewInput,
+  IAuditCheckEvidence,
   IAuditChecks,
   IAuditImage,
   IAuditReviews,
   IAuditTile,
   ICurrentRun,
-  IDatasetJudgement,
   IDatasetReview,
+  IEvaluationGate,
   ITileCall,
   ITileJudgement,
   ITileReview,
@@ -28,7 +28,7 @@ export const SCHEMA_NOT_EXPOSED = "PGRST106";
 
 export const CURRENT_RUN_COLUMNS = "dataset_id, check_key, run_id";
 export const IMAGE_COLUMNS = "id, run_id, dataset_id, tile_id, prediction_label_id, kind, storage_path, width, height";
-export const DATASET_JUDGEMENT_COLUMNS = "id, run_id, dataset_id, judge, verdict, cog_issue, thumbnail_issue, exclude_reason, summary";
+export const GATE_COLUMNS = "dataset_id, model_version, ortho_sha256, score, thresholds, empty, overview_path, views, updated_at";
 export const TILE_JUDGEMENT_COLUMNS = "id, run_id, tile_id, layer, judge, verdict, problems, summary";
 export const DATASET_REVIEW_COLUMNS =
   "id, dataset_id, check_key, decision, exclude_reason, cog_issue, thumbnail_issue, georef_status, date_replace, note, in_benchmark, reviewed_by, created_at";
@@ -44,38 +44,42 @@ export const auditChecksKey = (datasetId: number | undefined) => ["audit-checks"
 export const auditReviewsKey = (datasetId: number | undefined) => ["audit-reviews", datasetId];
 export const benchmarkMembershipKey = (datasetId: number | undefined) => ["audit-benchmark-membership", datasetId];
 
-const NOTHING: IAuditChecks = { available: true, checks: {}, datasetJudgements: [], tileJudgements: [], evaluationJudgementId: null };
+const NOTHING: IAuditChecks = { available: true, checks: {}, gate: null, tileJudgements: [] };
+
+/** The evaluation gate's native views as the evaluation step's crops, numbered from 1, with the
+ * overview and each view's stored image. The patches have no image: only their scores are kept. */
+export function gateEvidence(gate: IEvaluationGate): IAuditCheckEvidence {
+  const natives = gate.views.filter((v) => v.kind === "native" && v.image);
+  return {
+    tiles: natives.map((v, i) => ({ id: i + 1, dataset_id: gate.dataset_id, geometry: v.footprint })),
+    images: [
+      { kind: "overview", storage_path: gate.overview_path, tile_id: null, prediction_label_id: null },
+      ...natives.map((v, i) => ({ kind: "raw" as const, storage_path: v.image!, tile_id: i + 1, prediction_label_id: null })),
+    ],
+  };
+}
 
 async function loadAuditChecks(datasetId: number): Promise<IAuditChecks> {
-  const current = await audit().from("current_runs").select(CURRENT_RUN_COLUMNS).eq("dataset_id", datasetId);
-  if (current.error?.code === SCHEMA_NOT_EXPOSED) return { ...NOTHING, available: false };
-  const runs = unwrap(current) as ICurrentRun[];
-  // most datasets have no check yet: one request tells
-  if (!runs.length) return NOTHING;
-  const runOf = (checkKey: AuditCheckKey) => runs.find((r) => r.check_key === checkKey)?.run_id ?? -1;
-  const [images, tiles, datasetJudgements, tileJudgements, evaluationCall] = await Promise.all([
-    audit().from("images").select(IMAGE_COLUMNS).in("run_id", runs.map((r) => r.run_id)).order("id"),
-    audit().from("tiles").select("id, dataset_id, geometry").eq("dataset_id", datasetId).order("id"),
-    audit().from("dataset_vlm_judgements").select(DATASET_JUDGEMENT_COLUMNS).eq("run_id", runOf("dataset_evaluation")),
-    audit().from("tile_vlm_judgements").select(TILE_JUDGEMENT_COLUMNS).eq("run_id", runOf("prediction_quality")),
-    audit().from("evaluation_calls").select("judgement_id").eq("dataset_id", datasetId),
+  const [current, gateRows] = await Promise.all([
+    audit().from("current_runs").select(CURRENT_RUN_COLUMNS).eq("check_key", "prediction_quality").eq("dataset_id", datasetId),
+    supabase.from("v2_evaluation_gates").select(GATE_COLUMNS).eq("dataset_id", datasetId),
   ]);
-  const allImages = unwrap(images) as IAuditImage[];
-  const allTiles = unwrap(tiles) as IAuditTile[];
-  const checks: IAuditChecks["checks"] = {};
-  for (const run of runs) {
-    // a run's images are its own; its tiles are the ones it cut images of
-    const own = allImages.filter((i) => i.run_id === run.run_id);
-    const tileIds = new Set(own.map((i) => i.tile_id));
-    checks[run.check_key] = { run, images: own, tiles: allTiles.filter((t) => tileIds.has(t.id)) };
-  }
-  return {
-    available: true,
-    checks,
-    datasetJudgements: unwrap(datasetJudgements) as IDatasetJudgement[],
-    tileJudgements: unwrap(tileJudgements) as ITileJudgement[],
-    evaluationJudgementId: (unwrap(evaluationCall) as { judgement_id: number | null }[])[0]?.judgement_id ?? null,
-  };
+  if (current.error?.code === SCHEMA_NOT_EXPOSED) return { ...NOTHING, available: false };
+  const gate = (unwrap(gateRows) as IEvaluationGate[])[0] ?? null;
+  const checks: IAuditChecks["checks"] = gate ? { dataset_evaluation: gateEvidence(gate) } : {};
+  const run = (unwrap(current) as ICurrentRun[])[0];
+  // most datasets have no prediction check yet: one request tells
+  if (!run) return { ...NOTHING, checks, gate };
+  const [images, tiles, tileJudgements] = await Promise.all([
+    audit().from("images").select(IMAGE_COLUMNS).eq("run_id", run.run_id).order("id"),
+    audit().from("tiles").select("id, dataset_id, geometry").eq("dataset_id", datasetId).order("id"),
+    audit().from("tile_vlm_judgements").select(TILE_JUDGEMENT_COLUMNS).eq("run_id", run.run_id),
+  ]);
+  const own = unwrap(images) as IAuditImage[];
+  // the run's tiles are the ones it cut images of
+  const tileIds = new Set(own.map((i) => i.tile_id));
+  checks.prediction_quality = { images: own, tiles: (unwrap(tiles) as IAuditTile[]).filter((t) => tileIds.has(t.id)) };
+  return { available: true, checks, gate, tileJudgements: unwrap(tileJudgements) as ITileJudgement[] };
 }
 
 /** Reviewers' emails on their answers (get_user_emails answers auditors only); ids stay when it fails. */
@@ -88,7 +92,8 @@ export async function withEmails<T extends { reviewed_by: string | null }>(rows:
   return rows.map((r) => ({ ...r, reviewer_email: emails.get(r.reviewed_by ?? "") ?? null }));
 }
 
-/** The dataset's automated audit checks: each current run's tiles, images and the models' answers (auditors only). */
+/** The dataset's automated audit checks: the evaluation gate's row and views, and the prediction
+ * quality run's tiles, images and the models' answers (auditors only). */
 export function useAuditChecks(datasetId: number | undefined) {
   const { user } = useAuth();
   const { canAudit } = useCanAudit();

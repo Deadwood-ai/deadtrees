@@ -40,8 +40,8 @@ const dataset = (dataset_id: number, decision: "keep" | "exclude"): IDatasetTarg
 	id: dataset_id,
 	dataset_id,
 	tile_id: null,
-	images: [],
-	models: [],
+	gate: null,
+	call: null,
 	label: {
 		id: dataset_id,
 		dataset_id,

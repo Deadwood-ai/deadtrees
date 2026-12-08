@@ -29,6 +29,7 @@ def update_status(
 	is_embeddings_done: Optional[bool] = None,
 	is_doy_estimation_done: Optional[bool] = None,
 	is_georef_check_done: Optional[bool] = None,
+	is_evaluation_gate_done: Optional[bool] = None,
 	is_metadata_done: Optional[bool] = None,
 	is_odm_done: Optional[bool] = None,
 	has_error: Optional[bool] = None,
@@ -89,6 +90,8 @@ def update_status(
 			update_data['is_doy_estimation_done'] = is_doy_estimation_done
 		if is_georef_check_done is not None:
 			update_data['is_georef_check_done'] = is_georef_check_done
+		if is_evaluation_gate_done is not None:
+			update_data['is_evaluation_gate_done'] = is_evaluation_gate_done
 		if is_metadata_done is not None:
 			update_data['is_metadata_done'] = is_metadata_done
 		if is_odm_done is not None:

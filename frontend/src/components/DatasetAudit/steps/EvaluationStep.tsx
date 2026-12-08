@@ -1,16 +1,19 @@
 import { Form, Image, Input, Radio, Tag } from "antd";
-import type { IAuditChecks, EvaluationDecision } from "../../../types/auditChecks";
-import { DECISION_KEYS, EXCLUDE_REASONS, REASON_KEYS, judgeName, judgementText } from "../../../utils/auditChecks";
+import type { EvaluationDecision, IEvaluationGate, IGateOutput } from "../../../types/auditChecks";
+import { DECISION_KEYS, EXCLUDE_REASONS, REASON_KEYS, gateText } from "../../../utils/auditChecks";
 import { evaluationReview, type IReviewDraft } from "../../../utils/auditReview";
 import BenchmarkToggle from "../benchmark/BenchmarkToggle";
 import { useAuditShortcuts } from "../checks/useAuditShortcuts";
 import ChoiceRow, { YES_NO } from "./ChoiceRow";
 import CogFacts, { type CogFactsProps } from "./CogFacts";
+import GateImages from "./GateImages";
 
 interface EvaluationStepProps {
 	datasetId: number;
-	/** the dataset evaluation's current run and what each model said, when it has run */
-	checks: IAuditChecks | undefined;
+	/** the evaluation gate's row, when the stage has run */
+	gate: IEvaluationGate | null | undefined;
+	/** the gate's call under its rules (audit.dataset_outcomes.evaluation_gate) */
+	call: IGateOutput | null | undefined;
 	cog: CogFactsProps;
 	thumbnailUrl: string | null;
 	/** the keys answer while the step is open: 1 2 the decision, Q W E R T I O the reason, B the benchmark */
@@ -28,11 +31,12 @@ export const StepHeading = ({ children }: { children: string }) => (
 );
 
 /** Step 1: the map image (COG) and the thumbnail, each with its facts and an issue (yes or no),
- * then the dataset's decision: OK or Exclude. Both issues are output values, independent of the
+ * then what the evaluation gate saw and said (keep, or a person reviews; it never excludes) and the
+ * dataset's decision: OK or Exclude. Both issues are output values, independent of the
  * decision; the form starts with the current values and Save stores what you change. Operators add the
  * dataset to the dataset evaluation benchmark here, labeled with the decision. Keys while it is
  * open: 1 OK, 2 Exclude, Q W E R T I O an exclude reason (and Exclude), B the benchmark. */
-export default function EvaluationStep({ datasetId, checks, cog, thumbnailUrl, active }: EvaluationStepProps) {
+export default function EvaluationStep({ datasetId, gate, call, cog, thumbnailUrl, active }: EvaluationStepProps) {
 	const form = Form.useFormInstance<IReviewDraft>();
 	const decision = Form.useWatch("decision", form);
 	useAuditShortcuts(
@@ -44,9 +48,6 @@ export default function EvaluationStep({ datasetId, checks, cog, thumbnailUrl, a
 		},
 		active,
 	);
-	// each model's answer and reasoning; the one the check's call rests on (audit.evaluation_calls) first
-	const deciding = checks?.evaluationJudgementId ?? null;
-	const judgements = [...(checks?.datasetJudgements ?? [])].sort((a, b) => Number(b.id === deciding) - Number(a.id === deciding));
 	/** The dataset's label in the benchmark: your decision as on the page. */
 	const label = () => {
 		const draft = form.getFieldsValue(true) as IReviewDraft;
@@ -80,20 +81,21 @@ export default function EvaluationStep({ datasetId, checks, cog, thumbnailUrl, a
 				</ChoiceRow>
 			</section>
 
+			<section data-testid="audit-evaluation-gate">
+				<StepHeading>Evaluation gate</StepHeading>
+				<div className="mb-1.5 flex flex-col gap-0.5 text-xs text-gray-700">
+					{call ? <b>{gateText(call)}.</b> : "The evaluation gate has not run yet."}
+					{call && (
+						<span className="text-gray-500">
+							Model {call.model_version}, {new Date(call.scored_at).toLocaleDateString()}
+						</span>
+					)}
+				</div>
+				{gate && <GateImages gate={gate} showScores />}
+			</section>
+
 			<section data-testid="audit-evaluation-decision">
 				<StepHeading>Decision</StepHeading>
-				<div className="mb-1.5 flex flex-col gap-1 text-xs text-gray-700" data-testid="audit-evaluation-models">
-					{!judgements.length && (checks?.checks.dataset_evaluation ? "No model answered on this run." : "The evaluation has not run yet.")}
-					{judgements.map((j) => (
-						<div key={j.id}>
-							<b>
-								{judgeName(j.judge)}
-								{j.id === deciding ? " (decides)" : ""}: {judgementText(j)}.
-							</b>
-							{j.summary?.trim() && <> Reasoning: {j.summary.trim()}</>}
-						</div>
-					))}
-				</div>
 				<BenchmarkToggle datasetId={datasetId} label={label} active={active}>
 					<div className="flex flex-col gap-1.5">
 						<ChoiceRow label="Decision">

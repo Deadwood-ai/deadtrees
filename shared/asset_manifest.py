@@ -20,6 +20,27 @@ DOY_ESTIMATION_MODEL_FILES = (
 GEOREF_CHECK_MODEL_DIR_NAME = 'georef_check_v1'
 GEOREF_CHECK_TASK_TYPE = 'georef_check_v1'
 GEOREF_CHECK_MODEL_FILES = ('manifest.json', 'romav2.safetensors', 'dinov3/hubconf.py')
+# evaluation gate: the view classifier as plain arrays and CLIP ViT-B/16
+# (scripts/package_evaluation_gate_model.py)
+EVALUATION_GATE_MODEL_DIR_NAME = 'evaluation_gate_v1'
+EVALUATION_GATE_TASK_TYPE = 'evaluation_gate_v1'
+EVALUATION_GATE_MODEL_FILES = (
+	'manifest.json',
+	'gate.npz',
+	*(
+		f'clip/{name}'
+		for name in (
+			'config.json',
+			'model.safetensors',
+			'preprocessor_config.json',
+			'tokenizer.json',
+			'tokenizer_config.json',
+			'special_tokens_map.json',
+			'vocab.json',
+			'merges.txt',
+		)
+	),
+)
 
 GADM_ASSET_PATH = 'gadm/gadm_410.gpkg'
 BIOME_ASSET_PATH = 'biom/terres_ecosystems.gpkg'
@@ -71,6 +92,8 @@ def required_processor_asset_files(task_blacklist: set[str] | frozenset[str] = f
 		files.extend(f'models/{DOY_ESTIMATION_MODEL_DIR_NAME}/{name}' for name in DOY_ESTIMATION_MODEL_FILES)
 	if GEOREF_CHECK_TASK_TYPE not in task_blacklist:
 		files.extend(f'models/{GEOREF_CHECK_MODEL_DIR_NAME}/{name}' for name in GEOREF_CHECK_MODEL_FILES)
+	if EVALUATION_GATE_TASK_TYPE not in task_blacklist:
+		files.extend(f'models/{EVALUATION_GATE_MODEL_DIR_NAME}/{name}' for name in EVALUATION_GATE_MODEL_FILES)
 	if METADATA_TASK_TYPE not in task_blacklist:
 		files.extend(GEOPACKAGE_SPECS)
 		files.extend((f'{PHENOLOGY_ASSET_PATH}/.zgroup', f'{PHENOLOGY_ASSET_PATH}/.zmetadata'))

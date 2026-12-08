@@ -1,11 +1,11 @@
 import type { CSSProperties } from "react";
 import { auditImageUrl } from "../../../api/auditImages";
 import { useAuditImageAccess } from "../../../hooks/useAuditChecks";
-import type { IAuditImage } from "../../../types/auditChecks";
+import type { ICheckImage } from "../../../types/auditChecks";
 import { InlineLoadError, InlineSkeleton } from "../../SectionStates";
 
 interface CropImageProps {
-	image: IAuditImage;
+	image: ICheckImage;
 	className?: string;
 	style?: CSSProperties;
 	/** a layer under another image: hidden from screen readers */

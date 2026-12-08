@@ -200,6 +200,28 @@ class StorageConnection:
 					if attempt == 2:
 						raise
 
+	def remove_folder(self, remote_dir: str, token: str, dataset_id: int) -> None:
+		"""Best-effort removal of a folder of files (no subfolders); a failure is logged, never raised."""
+		with self._lock:
+			try:
+				if self._sftp is None:
+					self._session = _storage_sftp(token, dataset_id)
+					self._sftp = self._session.__enter__()
+				for name in self._sftp.listdir(remote_dir):
+					self._sftp.remove(f'{remote_dir}/{name}')
+				self._sftp.rmdir(remote_dir)
+			except FileNotFoundError:
+				pass
+			except Exception as e:
+				logger.warning(
+					f'Could not remove storage folder {remote_dir}: {e}',
+					LogContext(category=LogCategory.SSH, token=token, dataset_id=dataset_id),
+				)
+
+	def close(self) -> None:
+		with self._lock:
+			self._close()
+
 	def _close(self) -> None:
 		session, self._session, self._sftp = self._session, None, None
 		if session is not None:

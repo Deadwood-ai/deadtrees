@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Seed one local dataset with automated audit check results for the Audit Review page
 (docs/qa/playbooks/auditor-check-review.md): a georeferencing check that needs review
-(one qualified reference, 19.8 m) with match lines, a dataset evaluation the deciding model
-could not tell (Luna excludes; COG issue) with four tiles, and prediction quality on ten tiles
-where the judges disagree on one deadwood tile, with stored tile images and one answer of
-another reviewer. The runs are stored through audit.finish_run, as the audit worker does.
+(one qualified reference, 19.8 m) with match lines, an evaluation gate that sends the dataset to
+review (score 0.61) with its overview and eight native views, and prediction quality on ten
+tiles where the judges disagree on one deadwood tile, with stored tile images and one answer of
+another reviewer. The prediction quality run is stored through audit.finish_run, as the audit
+worker does; the gate and georeferencing rows as their processing stages store them.
 
 Local stack only: it refuses a database that is not on 127.0.0.1 or localhost.
 Usage, after scripts/qa/env.sh up and reset:
@@ -81,8 +82,8 @@ insert into public.v2_datasets (id, file_name, user_id, license, platform, autho
 values ({ds}, 'qa-audit-review.tif', '{OWNER}', 'CC BY', 'drone', array['QA audit review'], 'public', 2020, 7, 31)""")
 psql(f"""
 insert into public.v2_statuses (dataset_id, current_status, is_upload_done, is_ortho_done, is_cog_done, is_thumbnail_done,
-	is_deadwood_done, is_forest_cover_done, is_metadata_done, is_combined_model_done, has_error)
-values ({ds}, 'idle', true, true, true, true, true, true, true, true, false);
+	is_deadwood_done, is_forest_cover_done, is_metadata_done, is_combined_model_done, is_evaluation_gate_done, has_error)
+values ({ds}, 'idle', true, true, true, true, true, true, true, true, true, false);
 insert into public.v2_cogs (dataset_id, cog_file_name, version, cog_file_size, cog_info, cog_processing_runtime, cog_path)
 values ({ds}, 'review.tif', 1, {os.path.getsize(COG)}, '{{}}', 0.1, 'qa-audit-review/review.tif');
 insert into public.v2_orthos (dataset_id, ortho_file_name, version, ortho_file_size, sha256, bbox, ortho_info)
@@ -152,24 +153,23 @@ def image(check, rid, kind, col, row, size, tile_index=None, label_id=None, band
 	        'content_type': 'image/jpeg', 'width': 512, 'height': 512}
 
 
-# --- dataset evaluation: Haiku cannot tell (unsure), a COG issue, four native tiles -----
-ev_vid = version('dataset_evaluation', 'v3-qa', {'decider': 'haiku', 'band_major_at': 90})
-ev = run('dataset_evaluation', ev_vid)
-spots = [(600, 700), (2600, 500), (900, 2700), (2900, 2900)]
-flags = {'cog_issue': 80, 'thumbnail_issue': 10, 'reprocess': 70, 'blurry': 5}
-finish(ev, {
-	'inputs': {'ortho_sha256': SHA},
-	'evidence': {'empty': False, 'band_check': {'likelihood': 0, 'findings': []}, 'coverage': {'tiles': 4, 'tile_picker': 'kmeans-inside-v1'}},
-	'tiles': [tile(c, r, 512) for c, r in spots],
-	'images': [image('dataset_evaluation', ev, 'overview', 0, 0, PX)]
-	+ [image('dataset_evaluation', ev, 'raw', c, r, 512, n) for n, (c, r) in enumerate(spots, start=1)],
-	'dataset_judgements': [
-		{'judge': 'luna-medium', 'verdict': 'major', 'likelihood': 70, 'cog_issue': True, 'thumbnail_issue': False,
-		 'exclude_reason': 'artifacts', 'summary': 'RGB forest scene, sharp; black edge band in the COG', 'raw': {'flags': flags}},
-		{'judge': 'haiku-5.5', 'verdict': 'not_assessable', 'likelihood': 20, 'cog_issue': True, 'thumbnail_issue': False,
-		 'exclude_reason': None, 'summary': 'Sharp RGB forest image with a COG edge artifact', 'raw': {'flags': flags}},
-	],
-})
+# --- evaluation gate: the score is over the threshold (review); eight native views with images, patches without
+GATE = f"audit/evaluation_gate/{ds}/qa"  # a scoring's folder; the stage names it with a random key
+jpeg(os.path.join(DATA, GATE, 'overview.jpg'), 0, 0, PX)
+views = []
+for n, (c, r) in enumerate([(600, 700), (2600, 500), (900, 2700), (2900, 2900), (1700, 1700), (300, 1900), (3300, 1500), (1900, 3300)], 1):
+	jpeg(os.path.join(DATA, GATE, f'native-{n}.jpg'), c, r, 512)
+	views.append({'kind': 'native', 'score': 0.9 if n == 2 else 0.55, 'depth': 0.6, 'window': [c, r, 512, 512],
+	              'footprint': tile(c, r, 512)['geometry'], 'image': f'{GATE}/native-{n}.jpg'})
+for n in range(48):
+	c, r = 80 + (n % 8) * 480, 80 + (n // 8) * 640
+	views.append({'kind': 'patch', 'score': 0.75 if n in (9, 10, 17) else 0.6, 'depth': 0.5, 'window': [c, r, 480, 480],
+	              'footprint': tile(c, r, 480)['geometry'], 'image': None})
+score = sum(v['score'] for v in views) / len(views)
+psql(f"""
+insert into public.v2_evaluation_gates (dataset_id, model_version, ortho_sha256, score, thresholds, empty, overview_path, views, metadata)
+values ({ds}, 'simple_b16_nocrop_mean@2026-12-08', '{SHA}', {score}, '{{"85": 0.4479, "90": 0.4151, "95": 0.3885}}', false,
+	'{GATE}/overview.jpg', '{json.dumps(views)}', '{{"device": "cpu", "views": {{"native": 8, "patch": 48}}}}')""")
 
 # --- prediction quality: deadwood major on tiles 3 and 4; on tile 8 Luna says major, Haiku decides ok ---
 pq = run('prediction_quality', version('prediction_quality', 'pq-v2-qa', {'decider': 'haiku'}))

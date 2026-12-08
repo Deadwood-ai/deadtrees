@@ -17,7 +17,7 @@ routes:
 
 Verify the Audit Review page (DT-1486, data model DT-1606): the seven steps in order, each
 check's map mode, answers stored as reviews in `audit.dataset_human_reviews` and
-`audit.tile_human_reviews`, the stored images the checks judged, the evaluation decision
+`audit.tile_human_reviews`, the stored images the checks looked at, the evaluation decision
 (OK or Exclude) and the list tabs.
 
 ## Preconditions
@@ -36,8 +36,9 @@ check's map mode, answers stored as reviews in `audit.dataset_human_reviews` and
    drone image with match lines; the panel switches reference and opacity. The step says
    the references do not support a reliable offset estimate. Answer Passed, Not passed or
    No reference imagery.
-3. Open `1. Dataset evaluation`: the COG and thumbnail facts with the COG issue flagged,
-   "The evaluation could not decide", and the decision OK or Exclude (no Fix).
+3. Open `1. Dataset evaluation`: the evaluation gate's score against its threshold with
+   "Review" and why, the gate's overview and native views with their scores, and the
+   decision OK or Exclude (no Fix) with the COG and thumbnail issues to note.
 4. Open `5. Phenology`: the probability and, where the site has a curve, the phenology
    indicator bar with the acquisition date.
 5. Open `7. Deadwood prediction`: the crop review opens on the first tile; answer it with

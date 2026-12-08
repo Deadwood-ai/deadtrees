@@ -321,6 +321,7 @@ test.describe("contributor local e2e", () => {
           "embeddings_v1",
           "doy_estimation_v1",
           "georef_check_v1",
+          "evaluation_gate_v1",
         ],
         priority: 4,
       });

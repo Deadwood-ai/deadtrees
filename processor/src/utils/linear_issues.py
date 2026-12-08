@@ -53,6 +53,7 @@ STAGE_KEY_ALIASES = {
 	'embeddings_v1': 'embedding_processing',
 	'doy_estimation_v1': 'doy_estimation',
 	'georef_check_v1': 'georef_check',
+	'evaluation_gate_v1': 'evaluation_gate',
 	'processing': 'unknown',
 }
 
@@ -76,6 +77,7 @@ def get_stage_display_name(stage: str) -> str:
 		'embedding_processing': 'Embeddings',
 		'doy_estimation': 'Acquisition date',
 		'georef_check': 'Georeferencing check',
+		'evaluation_gate': 'Evaluation gate',
 		'processing': 'Processing',
 		'unknown': 'Unknown stage',
 	}
