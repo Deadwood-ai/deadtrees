@@ -64,13 +64,30 @@ class ImportEvaluationGatesTest(unittest.TestCase):
 		self.assertEqual(result.views, row()['views'])
 
 
+class ReadRowsTest(unittest.TestCase):
+	def test_rows_are_json_lines_with_views_and_metadata_as_objects_or_text(self) -> None:
+		with tempfile.TemporaryDirectory() as tmp:
+			path = Path(tmp) / 'gates.jsonl'
+			path.write_text(
+				json.dumps({'dataset_id': 1, 'views': json.dumps([{'kind': 'patch'}]), 'metadata': '{"device": "cpu"}'})
+				+ '\n\n'
+				+ json.dumps({'dataset_id': 2, 'views': [], 'metadata': None})
+				+ '\n'
+			)
+			rows = importer.read_rows(path)
+		self.assertEqual([r['dataset_id'] for r in rows], [1, 2])
+		self.assertEqual(rows[0]['views'], [{'kind': 'patch'}])
+		self.assertEqual(rows[0]['metadata'], {'device': 'cpu'})
+		self.assertEqual((rows[1]['views'], rows[1]['metadata']), ([], {}))
+
+
 class ImportMainTest(unittest.TestCase):
 	"""main() stores rows the way the stage does: a new folder, the stage's row, its store()."""
 
 	def run_main(
 		self, rows: list[dict], *flags: str, gates: dict | None = None, stored=True
 	) -> tuple[int, types.SimpleNamespace]:
-		"""main() on these parquet rows; gates: the datasets with a gate row (the snapshot), stored:
+		"""main() on these rows; gates: the datasets with a gate row (the snapshot), stored:
 		what store() returns (a list for one value per call). The output is stage.output."""
 		stage = types.SimpleNamespace(
 			gate_row=mock.Mock(
@@ -104,7 +121,7 @@ class ImportMainTest(unittest.TestCase):
 			}
 			argv = [
 				'import_evaluation_gates.py',
-				'gates.parquet',
+				'gates.jsonl',
 				'--images',
 				str(images),
 				'--manifest',
@@ -163,7 +180,7 @@ class ImportMainTest(unittest.TestCase):
 		self.assertEqual(code, 0)
 		stage.store.assert_not_called()
 
-	def test_a_parquet_of_another_model_is_refused(self) -> None:
+	def test_rows_of_another_model_are_refused(self) -> None:
 		code, stage = self.run_main([row(12, model_version='older@2026-11-01')])
 		self.assertEqual(code, 2)
 		stage.store.assert_not_called()

@@ -121,7 +121,7 @@ Going live:
    A dataset the models kept stays public but is no longer "audited ok" (owner's panel,
    export, factory) until the gate keeps it, so import before the next export sync.
 3. Import the offline backfill of the existing datasets, on a processor host:
-   `scripts/import_evaluation_gates.py <parquet> --images <folder> --manifest
+   `scripts/import_evaluation_gates.py <rows.jsonl> --images <folder> --manifest
    assets/models/evaluation_gate_v1/manifest.json` (`--dry-run` first). It takes a row
    only where the dataset's COG is still the one scored, and never replaces a row the stage
    wrote unless `--force`.

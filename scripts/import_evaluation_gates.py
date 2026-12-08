@@ -4,7 +4,8 @@ Import evaluation gate scores made offline (a backfill of the existing datasets)
 v2_evaluation_gates, the way the evaluation_gate_v1 stage stores them.
 
 The backfill scores the processed COGs with the same model outside the processor and writes a
-parquet file and, per dataset, the images reviewers see. One row per dataset:
+JSON Lines file (one object per line; the processor has no parquet reader) and, per dataset,
+the images reviewers see. One row per dataset:
 	dataset_id, score (null when empty or unscored), empty, model_version (optional; it must be
 	          the manifest's version when given),
 	views     list (or JSON text) of {kind, score, depth, window, footprint, image}; image is the
@@ -26,7 +27,7 @@ The model version and thresholds come from the model asset's manifest, so an imp
 mixes in another model: --manifest must be the manifest of the model the backfill ran.
 
 Example:
-	python3 scripts/import_evaluation_gates.py gates.parquet --images gate_images/ \\
+	python3 scripts/import_evaluation_gates.py gates.jsonl --images gate_images/ \\
 		--manifest assets/models/evaluation_gate_v1/manifest.json --dry-run
 """
 
@@ -48,9 +49,7 @@ def as_json(value):
 
 
 def read_rows(path: Path) -> list[dict]:
-	import pyarrow.parquet as pq
-
-	rows = pq.read_table(path).to_pylist()
+	rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 	for row in rows:
 		row['views'] = as_json(row.get('views')) or []
 		row['metadata'] = as_json(row.get('metadata')) or {}
@@ -100,7 +99,7 @@ def scored(row: dict, images: Path) -> SimpleNamespace:
 
 def main() -> int:
 	parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-	parser.add_argument('parquet', type=Path)
+	parser.add_argument('rows', type=Path, help='JSON Lines file of the backfill, one dataset per line')
 	parser.add_argument(
 		'--images', type=Path, required=True, help='folder with <dataset_id>/overview.jpg and native-<n>.jpg'
 	)
@@ -118,10 +117,10 @@ def main() -> int:
 	from shared.settings import settings
 
 	manifest = json.loads(args.manifest.read_text())
-	rows = read_rows(args.parquet)
+	rows = read_rows(args.rows)
 	others = {r['model_version'] for r in rows if r.get('model_version')} - {manifest['version']}
 	if others:
-		print(f'The parquet was scored with {sorted(others)}, not with {manifest["version"]}', file=sys.stderr)
+		print(f'The rows were scored with {sorted(others)}, not with {manifest["version"]}', file=sys.stderr)
 		return 2
 	ids = [int(r['dataset_id']) for r in rows]
 	token = login(settings.PROCESSOR_USERNAME, settings.PROCESSOR_PASSWORD)
