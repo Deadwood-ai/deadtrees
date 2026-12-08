@@ -84,6 +84,16 @@ describe("BenchmarkTab filters", () => {
 		expect(screen.getByTestId("where").textContent).toBe("/dataset-audit/benchmark/deadwood?ids=12%2C21&mode=review");
 	});
 
+	it("take a pasted column of many ids", () => {
+		benchmarks.deadwood = Array.from({ length: 80 }, (_, i) => tile(100 + i, 1 + (i % 7), i % 2 ? "ok" : "major"));
+		renderTab();
+		const ids = Array.from({ length: 60 }, (_, i) => 100 + i).join("\n");
+		fireEvent.change(screen.getByTestId("benchmark-ids-deadwood"), { target: { value: ids } });
+		expect(screen.getByTestId("benchmark-shown-deadwood").textContent).toBe("60");
+		fireEvent.click(screen.getByTestId("benchmark-review-deadwood"));
+		expect(screen.getByTestId("where").textContent).toContain(`ids=${Array.from({ length: 60 }, (_, i) => 100 + i).join("%2C")}&mode=review`);
+	});
+
 	it("keep a table's filters for the way back from labeling", () => {
 		renderTab();
 		fireEvent.change(screen.getByTestId("benchmark-ids-deadwood"), { target: { value: "11" } });

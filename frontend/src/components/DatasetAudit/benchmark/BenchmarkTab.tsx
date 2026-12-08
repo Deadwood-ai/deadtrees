@@ -103,11 +103,12 @@ function BenchmarkSection({ id, title, tiles }: { id: BenchmarkKey; title: strin
 				</Button>
 			</div>
 			<div className="flex flex-wrap items-center gap-3">
-				<Input
+				{/* a text area, so a pasted column of ids keeps its line breaks */}
+				<Input.TextArea
 					value={filters.ids}
 					onChange={(e) => setFilters((f) => ({ ...f, ids: e.target.value }))}
-					prefix={<SearchOutlined />}
-					placeholder={`${tiles ? "Tile" : "Dataset"} IDs, comma separated`}
+					autoSize={{ minRows: 1, maxRows: 4 }}
+					placeholder={`${tiles ? "Tile" : "Dataset"} IDs, comma separated or one per line`}
 					aria-label={`${tiles ? "Tile" : "Dataset"} IDs`}
 					allowClear
 					className="max-w-md"
