@@ -10,11 +10,13 @@ parquet file and, per dataset, the images reviewers see. One row per dataset:
 	views     list (or JSON text) of {kind, score, depth, window, footprint, image}; image is the
 	          file stem of a native view's JPEG (native-<n>) or null, as the stage's views
 	metadata  dict or JSON text (device, resolutions, view counts, seconds)
-	cog_file_name, cog_file_size   the COG the backfill scored
+	cog_path  the COG the backfill scored, as v2_cogs.cog_path (<uuid>/<dataset_id>_cog.tif)
+	          when the copy was made
 and next to it <images>/<dataset_id>/overview.jpg and native-<n>.jpg.
 
-A row is imported only when the dataset's present COG is the one scored (same file name and
-size in v2_cogs); its ortho_sha256 is the dataset's present ortho. Datasets that already have
+A row is imported only when the dataset's present COG is the one scored: the cog stage writes
+every COG to a new UUID folder and points v2_cogs.cog_path at it, so the same cog_path is the
+same file. Its ortho_sha256 is the dataset's present ortho. Datasets that already have
 a gate row (the stage scored them, or an earlier import) are left alone unless --force. Images
 go to the storage server first, then the row (public.store_evaluation_gate, as the processor),
 so a stored row always points at uploaded images. Run it on a processor host: it uses the
@@ -69,7 +71,7 @@ def why_not(row: dict, cog: dict | None, ortho: dict | None, gate: dict | None, 
 	"""Why a row is not imported, or None."""
 	if cog is None or ortho is None or not ortho.get('sha256'):
 		return 'no_cog_or_ortho'
-	if (cog['cog_file_name'], cog['cog_file_size']) != (row['cog_file_name'], row['cog_file_size']):
+	if cog['cog_path'] != row['cog_path']:
 		return 'other_cog'
 	if gate is not None and not force:
 		return 'already_scored'
@@ -124,7 +126,7 @@ def main() -> int:
 	ids = [int(r['dataset_id']) for r in rows]
 	token = login(settings.PROCESSOR_USERNAME, settings.PROCESSOR_PASSWORD)
 	with use_client(token) as client:
-		cogs = present(client, settings.cogs_table, 'dataset_id,cog_file_name,cog_file_size', ids)
+		cogs = present(client, settings.cogs_table, 'dataset_id,cog_path', ids)
 		orthos = present(client, settings.orthos_table, 'dataset_id,sha256', ids)
 		gates = present(client, 'v2_evaluation_gates', 'dataset_id', ids)
 

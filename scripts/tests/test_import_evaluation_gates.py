@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import import_evaluation_gates as importer
 from import_evaluation_gates import missing_images, scored, why_not
 
-COG = {'cog_file_name': '12_cog.tif', 'cog_file_size': 1234}
+COG = {'cog_path': '0b6f3c2e-5d1a-4c8e-9f7a-2b1d3e4f5a6b/12_cog.tif'}
 ORTHO = {'sha256': 'a' * 64}
 MANIFEST = {'version': 'simple_b16_nocrop_mean@2026-12-08', 'thresholds': {'90': 0.415}}
 
@@ -37,7 +37,10 @@ class ImportEvaluationGatesTest(unittest.TestCase):
 		self.assertIsNone(why_not(row(), COG, ORTHO, None, force=False))
 
 	def test_a_row_of_another_cog_is_skipped(self) -> None:
-		self.assertEqual(why_not(row(cog_file_size=99), COG, ORTHO, None, force=False), 'other_cog')
+		self.assertEqual(
+			why_not(row(cog_path='9d2e1f0a-1b2c-4d3e-8f4a-5b6c7d8e9f0a/12_cog.tif'), COG, ORTHO, None, force=False),
+			'other_cog',
+		)
 		self.assertEqual(why_not(row(), None, ORTHO, None, force=False), 'no_cog_or_ortho')
 
 	def test_a_scored_dataset_is_replaced_only_when_forced(self) -> None:
