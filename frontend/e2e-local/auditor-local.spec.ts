@@ -184,8 +184,8 @@ const datasetResults = [
 const reviewList = () =>
   datasets.map(({ id, ...dataset }) => {
     const result = datasetResults.find((r) => r.dataset_id === id)!;
-    const { review_required, evaluation_decision } = result;
-    return { ...dataset, dataset_id: id, result, review_required, evaluation_decision, failed_stage: null, reviewers: [], reference: id === auditedDataset.id };
+    const { review_required, evaluation_decision, evaluation_score } = result;
+    return { ...dataset, dataset_id: id, result, review_required, evaluation_decision, evaluation_score, failed_stage: null, reviewers: [], reference: id === auditedDataset.id };
   });
 
 const place = (id: number) => {
@@ -689,12 +689,19 @@ test.describe("auditor local e2e", () => {
     await expect(count).toContainText("1 of 3 datasets");
     await expect(table.getByText("Needs review", { exact: true })).toBeVisible();
     await expect(table.locator(".ant-tag").filter({ hasText: "Georeferencing" })).toBeVisible();
+    // the gate sent it to review and nobody decided yet: Review with the gate's score
+    await expect(table.locator(".ant-tag").filter({ hasText: /^Review \(0\.62\)$/ })).toBeVisible();
 
     await page.getByText("All audits").click();
     await page.getByText("Filters").click();
     await page.getByPlaceholder("ID").fill(String(auditedDataset.id));
     await expect(count).toHaveText("1 of 3 datasets");
     await expect(table.locator(".ant-tag").filter({ hasText: /^OK$/ })).toBeVisible();
+    await page.getByRole("button", { name: "Clear filters" }).click();
+    // the gate's score: only the dataset it scored 0.62
+    await page.getByLabel("Evaluation score from").fill("0.5");
+    await expect(count).toHaveText("1 of 3 datasets");
+    await expect(table.locator(".ant-tag").filter({ hasText: /^Review \(0\.62\)$/ })).toBeVisible();
     await page.getByRole("button", { name: "Clear filters" }).click();
 
     // the lists apart from the audit, under Other
