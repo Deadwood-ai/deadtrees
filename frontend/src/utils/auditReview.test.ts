@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { IAuditDatasetResult, IGateOutput, ITileCall } from "../types/auditChecks";
 import {
+	evaluationCell,
 	evaluationReview,
 	georefCheckSentence,
 	georefText,
@@ -90,6 +91,49 @@ describe("what still needs a person", () => {
 		// the gate sent it to review and no one has answered yet
 		expect(sectionStatus("evaluation", result({ evaluation_decision: null, evaluation_gate: { ...GATE, status: "review", why: "at_or_above_threshold" } }), []).label).toBe("Undecided");
 		expect(sectionStatus("evaluation", result({ evaluation_decision: null, evaluation_gate: null }), []).label).toBe("Not run yet");
+	});
+});
+
+describe("the list's Evaluation cell", () => {
+	const review: IGateOutput = { ...GATE, status: "review", why: "at_or_above_threshold", score: 0.93 };
+
+	it("shows the gate's keep with its score", () => {
+		expect(evaluationCell(result({ evaluation_score: 0.07, evaluation_gate: { ...GATE, score: 0.07 } }))).toEqual({
+			label: "OK",
+			tone: "keep",
+			score: "0.07",
+			scoreAside: false,
+			tooltip: "Decided by the evaluation gate. Review at ≥ 0.41",
+		});
+	});
+
+	it("shows Review and the score while the gate waits for a person", () => {
+		const cell = evaluationCell(result({ evaluation_decision: null, evaluation_source: null, evaluation_score: 0.93, evaluation_gate: review }));
+		expect(cell).toMatchObject({ label: "Review", tone: "review", score: "0.93", scoreAside: false });
+		expect(cell?.tooltip).toBe("Evaluation gate: review, score 0.93, review at ≥ 0.41. Waiting for a person's decision");
+	});
+
+	it("says why the gate has no score", () => {
+		const empty = result({ evaluation_decision: null, evaluation_source: null, evaluation_score: null, evaluation_gate: { ...review, why: "empty", score: null } });
+		expect(evaluationCell(empty)).toMatchObject({ label: "Review", score: "empty" });
+	});
+
+	it("puts the gate's score beside a person's or the old audit's decision", () => {
+		const cell = evaluationCell(result({ evaluation_decision: "keep", evaluation_source: "reviewer", evaluation_score: 0.93, evaluation_gate: review }));
+		expect(cell).toMatchObject({ label: "OK", tone: "keep", score: "0.93", scoreAside: true });
+		expect(cell?.tooltip).toBe("Decided by a reviewer. Evaluation gate: review, score 0.93, review at ≥ 0.41");
+		expect(evaluationCell(result({ evaluation_decision: "exclude", evaluation_source: "legacy", evaluation_score: null, evaluation_gate: null }))).toEqual({
+			label: "Exclude",
+			tone: "exclude",
+			score: null,
+			scoreAside: true,
+			tooltip: "Decided by an earlier manual audit",
+		});
+	});
+
+	it("is empty with neither a decision nor a gate row", () => {
+		expect(evaluationCell(result({ evaluation_decision: null, evaluation_source: null, evaluation_score: null, evaluation_gate: null }))).toBeNull();
+		expect(evaluationCell(null)).toBeNull();
 	});
 });
 

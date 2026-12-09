@@ -51,6 +51,10 @@ describe("filters", () => {
 		expect(only({ dateReplaced: "yes" })).toEqual([["date_replace", "is", "true"]]);
 		expect(only({ dateReplaced: "no" })).toEqual([["date_replace", "is", "false"]]);
 		expect(only({ majorShare: 25 })).toEqual([["major_share", "gte", "25"]]);
+		expect(only({ scoreMin: 0.415, scoreMax: 0.8 })).toEqual([
+			["evaluation_score", "gte", "0.415"],
+			["evaluation_score", "lte", "0.8"],
+		]);
 	});
 
 	it("filter by the review, the dataset and its processing", () => {
@@ -91,6 +95,11 @@ describe("filters", () => {
 		// an unknown reason in an old link is no filter, not an empty list
 		expect(filtersFromParams(new URLSearchParams("review=1")).review).toBeNull();
 		expect(filtersFromParams(new URLSearchParams("benchmark=1")).inBenchmark).toBeNull();
+		// the gate's score: a range from 0 to 1, anything else is no filter
+		const scored = { ...NO_FILTERS, scoreMin: 0.4, scoreMax: 1 };
+		expect(listParams("all", scored).toString()).toBe("tab=all&score_min=0.4&score_max=1");
+		expect(filtersFromParams(listParams("all", scored))).toEqual(scored);
+		expect(filtersFromParams(new URLSearchParams("score_min=2&score_max=x"))).toMatchObject({ scoreMin: null, scoreMax: null });
 	});
 });
 
@@ -100,6 +109,10 @@ describe("sort", () => {
 		expect(listOrder({ key: "id", ascending: true })).toEqual([{ column: "dataset_id", ascending: true }]);
 		expect(listOrder({ key: "phenology", ascending: true })).toEqual([
 			{ column: "phenology_probability", ascending: true, nullsFirst: true },
+			{ column: "dataset_id", ascending: false },
+		]);
+		expect(listOrder({ key: "evaluation", ascending: false })).toEqual([
+			{ column: "evaluation_score", ascending: false, nullsFirst: false },
 			{ column: "dataset_id", ascending: false },
 		]);
 		expect(listOrder({ key: "date", ascending: false }).map((o) => o.column)).toEqual(["aquisition_year", "aquisition_month", "aquisition_day", "dataset_id"]);

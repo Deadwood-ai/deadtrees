@@ -106,6 +106,10 @@ export interface IAuditListFilters {
 	/** "finished", "unfinished", "failed" or a processing status, e.g. "deadwood_segmentation" */
 	stage: string | null;
 	decision: EvaluationDecision | "none" | null;
+	/** the evaluation gate's score from (inclusive), 0 to 1 */
+	scoreMin: number | null;
+	/** the evaluation gate's score up to (inclusive), 0 to 1 */
+	scoreMax: number | null;
 	georef: GeorefStatus | "none" | null;
 	dateReplaced: YesNo | null;
 	/** the least share of major crops (0 to 100) on either prediction layer */
@@ -122,6 +126,8 @@ export const NO_FILTERS: IAuditListFilters = {
 	country: null,
 	stage: null,
 	decision: null,
+	scoreMin: null,
+	scoreMax: null,
 	georef: null,
 	dateReplaced: null,
 	majorShare: null,
@@ -136,6 +142,8 @@ const PARAMS: Record<keyof IAuditListFilters, string> = {
 	country: "country",
 	stage: "stage",
 	decision: "decision",
+	scoreMin: "score_min",
+	scoreMax: "score_max",
 	georef: "georef",
 	dateReplaced: "date",
 	majorShare: "major",
@@ -148,6 +156,12 @@ type YesNo = "yes" | "no";
 
 const yesNo = (value: string | null): YesNo | null => (value === "yes" || value === "no" ? value : null);
 
+/** A score in the URL: a number from 0 to 1, else no filter. */
+const scoreOf = (value: string | null): number | null => {
+	const score = value === null || value === "" ? NaN : Number(value);
+	return score >= 0 && score <= 1 ? score : null;
+};
+
 export function filtersFromParams(params: URLSearchParams): IAuditListFilters {
 	const get = (key: keyof IAuditListFilters) => params.get(PARAMS[key]);
 	const major = Number(get("majorShare"));
@@ -157,6 +171,8 @@ export function filtersFromParams(params: URLSearchParams): IAuditListFilters {
 		country: get("country"),
 		stage: get("stage"),
 		decision: get("decision") as IAuditListFilters["decision"],
+		scoreMin: scoreOf(get("scoreMin")),
+		scoreMax: scoreOf(get("scoreMax")),
 		georef: get("georef") as IAuditListFilters["georef"],
 		dateReplaced: yesNo(get("dateReplaced")),
 		majorShare: get("majorShare") !== null && Number.isFinite(major) ? major : null,
@@ -219,6 +235,9 @@ export function listConditions(tab: AuditListTab, f: IAuditListFilters): ListCon
 		!!f.country && ["admin_level_1", "eq", f.country],
 		...(f.stage ? (STAGE_CONDITIONS[f.stage] ?? [["current_status", "eq", f.stage] as ListCondition]) : []),
 		!!f.decision && valueOrNone("evaluation_decision", f.decision),
+		// a range of the gate's score leaves out the datasets it has not scored
+		f.scoreMin !== null && ["evaluation_score", "gte", String(f.scoreMin)],
+		f.scoreMax !== null && ["evaluation_score", "lte", String(f.scoreMax)],
 		!!f.georef && valueOrNone("georef_status", f.georef),
 		!!f.dateReplaced && ["date_replace", "is", f.dateReplaced === "yes" ? "true" : "false"],
 		f.majorShare !== null && ["major_share", "gte", String(f.majorShare)],
@@ -244,7 +263,8 @@ const SORT_COLUMNS: Record<string, string[]> = {
 	id: ["dataset_id"],
 	location: ["admin_level_3", "admin_level_1"],
 	date: ["aquisition_year", "aquisition_month", "aquisition_day"],
-	evaluation: ["evaluation_decision"],
+	// the gate's score: descending, the clearest review cases first
+	evaluation: ["evaluation_score"],
 	georef: ["georef_offset_m"],
 	phenology: ["phenology_probability"],
 	forest: ["forest_cover_major_share"],

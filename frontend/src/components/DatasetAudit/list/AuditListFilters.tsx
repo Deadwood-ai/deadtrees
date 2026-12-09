@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Button, Input, Select } from "antd";
+import { Button, Input, InputNumber, Select } from "antd";
 import { SearchOutlined } from "@ant-design/icons";
 import { NO_FILTERS, type IAuditListFilters } from "../../../utils/auditReviewList";
 import { DECISION_LABELS, GEOREF_LABELS, REVIEW_ITEMS, REVIEW_ITEM_LABELS } from "../../../utils/auditReview";
@@ -66,6 +66,25 @@ export default function AuditListFilters({ filters, onChange, countries, stages,
 						[...(Object.keys(DECISION_LABELS) as EvaluationDecision[]).map((d) => ({ label: DECISION_LABELS[d], value: d })), { label: "None", value: "none" }],
 						"Any decision",
 					)}
+				</Field>
+				<Field label="Gate score">
+					<span className="flex items-center gap-1" data-testid="audit-filter-score">
+						{(["scoreMin", "scoreMax"] as const).map((key, i) => (
+							<span key={key} className="flex items-center gap-1">
+								{i > 0 && <span className="text-gray-400">–</span>}
+								<InputNumber
+									value={filters[key]}
+									onChange={(value) => onChange({ [key]: value ?? null })}
+									min={0}
+									max={1}
+									step={0.05}
+									placeholder={i ? "to" : "from"}
+									aria-label={i ? "Gate score up to" : "Gate score from"}
+									style={{ width: 80 }}
+								/>
+							</span>
+						))}
+					</span>
 				</Field>
 				<Field label="Georeferencing">
 					{select(

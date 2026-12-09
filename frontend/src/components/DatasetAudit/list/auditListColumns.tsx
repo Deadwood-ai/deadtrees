@@ -3,9 +3,8 @@ import type { ColumnsType } from "antd/es/table";
 import { isSortable, type IAuditListRow, type IDatasetPlace, type IListSort } from "../../../utils/auditReviewList";
 import { processingColumns } from "./processingColumns";
 import {
-	DECISION_LABELS,
 	REVIEW_ITEM_LABELS,
-	SOURCE_LABELS,
+	evaluationCell,
 	georefText,
 	layerResult,
 	share,
@@ -13,7 +12,7 @@ import {
 import { formatIsoDate } from "../../../utils/acquisitionDate";
 import type { PredictionLayer } from "../../../types/auditChecks";
 
-const DECISION_COLORS = { keep: "green", exclude: "red" } as const;
+const EVALUATION_COLORS = { keep: "green", exclude: "red", review: "orange" } as const;
 const NONE = <span className="text-gray-400">—</span>;
 
 const location = (row: IDatasetPlace) => [row.admin_level_3, row.admin_level_1].filter(Boolean).join(", ") || "Unknown";
@@ -75,14 +74,20 @@ export function auditListColumns({
 		{
 			title: "Evaluation",
 			key: "evaluation",
-			width: 120,
+			width: 140,
 			render: (_, row) => {
-				const decision = row.result?.evaluation_decision;
-				if (!decision) return NONE;
-				const source = row.result?.evaluation_source;
+				const cell = evaluationCell(row.result);
+				if (!cell) return NONE;
 				return (
-					<Tooltip title={source ? `by ${SOURCE_LABELS[source]}` : undefined}>
-						<Tag color={DECISION_COLORS[decision]}>{DECISION_LABELS[decision]}</Tag>
+					<Tooltip title={cell.tooltip || undefined}>
+						<span className="whitespace-nowrap">
+							<Tag color={EVALUATION_COLORS[cell.tone]} className="m-0">
+								{cell.label}
+							</Tag>
+							{cell.score && (
+								<span className={`ml-1 font-mono text-xs ${cell.scoreAside ? "text-gray-400" : ""}`}>{cell.score}</span>
+							)}
+						</span>
 					</Tooltip>
 				);
 			},

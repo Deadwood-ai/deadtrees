@@ -7,6 +7,7 @@ import type {
   DatasetReviewInput,
   EvaluationDecision,
   GeorefAnswer,
+  GateWhy,
   GeorefStatus,
   IAuditDatasetResult,
   ITileCall,
@@ -29,7 +30,49 @@ export const REVIEW_ITEM_LABELS: Record<ReviewItem, string> = {
 export const DECISION_LABELS: Record<EvaluationDecision, string> = { keep: "OK", exclude: "Exclude" };
 const DECISION_TONE: Record<EvaluationDecision, AuditTone> = { keep: "ok", exclude: "bad" };
 
-export const SOURCE_LABELS: Record<string, string> = { reviewer: "a reviewer", legacy: "an earlier manual audit", check: "the check" };
+export const SOURCE_LABELS: Record<string, string> = { reviewer: "a reviewer", legacy: "an earlier manual audit", check: "the evaluation gate" };
+
+const GATE_WHY_LABELS: Partial<Record<GateWhy, string>> = {
+  empty: "empty",
+  unscored: "no score",
+  other_ortho: "other ortho",
+  no_threshold: "no threshold",
+};
+
+export interface IEvaluationCell {
+  /** the decision (a person's, the old audit's or the gate's keep), else "Review" while the gate waits for a person */
+  label: string;
+  tone: "keep" | "exclude" | "review";
+  /** the gate's score with two decimals, or why it has none ("empty"); null without a gate row */
+  score: string | null;
+  /** the decision came from a person or the old audit: the score is the gate's view next to it */
+  scoreAside: boolean;
+  tooltip: string;
+}
+
+/** The Audit Review list's Evaluation cell: the decision and the gate's score next to it. */
+export function evaluationCell(result: IAuditDatasetResult | null | undefined): IEvaluationCell | null {
+  const gate = result?.evaluation_gate ?? null;
+  const decision = result?.evaluation_decision ?? null;
+  if (!decision && !gate) return null;
+  const scoreValue = result?.evaluation_score ?? gate?.score ?? null;
+  const score = scoreValue != null ? scoreValue.toFixed(2) : gate ? (GATE_WHY_LABELS[gate.why] ?? null) : null;
+  const gateText = gate
+    ? `Evaluation gate: ${gate.status === "keep" ? "keep" : "review"}${scoreValue != null ? `, score ${scoreValue.toFixed(2)}` : score ? ` (${score})` : ""}${gate.threshold != null ? `, review at ≥ ${gate.threshold.toFixed(2)}` : ""}`
+    : null;
+  if (!decision)
+    return { label: "Review", tone: "review", score, scoreAside: false, tooltip: [gateText, "Waiting for a person's decision"].filter(Boolean).join(". ") };
+  const source = result?.evaluation_source ?? null;
+  return {
+    label: DECISION_LABELS[decision],
+    tone: decision,
+    score,
+    scoreAside: source !== "check",
+    tooltip: [source ? `Decided by ${SOURCE_LABELS[source] ?? source}` : null, source !== "check" ? gateText : gate?.threshold != null ? `Review at ≥ ${gate.threshold.toFixed(2)}` : null]
+      .filter(Boolean)
+      .join(". "),
+  };
+}
 
 /** Within this offset a reviewer calls the georeferencing passed. */
 export const GEOREF_PASS_M = 15;
