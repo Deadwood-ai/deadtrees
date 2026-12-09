@@ -858,6 +858,29 @@ test.describe("auditor local e2e", () => {
     await expect(page.getByText(/Esri Wayback, captured 2019-06-02 · 0 matches/).first()).toBeVisible();
   });
 
+  test("the audit map has a scale and a ruler that measures between two clicks", async ({ page }) => {
+    await installAuthenticatedUser(page, { canAudit: true });
+    await page.route(/arcgisonline\.com|wayback\.maptiles\.arcgis\.com|lgl-bw\.de/, (route) => route.fulfill({ status: 204 }));
+
+    await page.goto(`/dataset-audit/${completeDataset.id}`);
+    await dismissCookieBanner(page);
+
+    const measure = page.locator(".dt-map-measure");
+    await expect(measure.locator(".dt-map-scale-control-inner")).toHaveText(/^\d+ (mm|m|km)$/, { timeout: 20_000 });
+    const ruler = page.getByRole("button", { name: "Measure a distance" });
+    await expect(ruler).toHaveAttribute("aria-pressed", "false");
+    await ruler.click();
+    await expect(ruler).toHaveAttribute("aria-pressed", "true");
+
+    // two clicks draw the line and its length; Escape ends measuring
+    const map = page.getByTestId("dataset-audit-map");
+    const box = (await map.boundingBox())!;
+    await map.click({ position: { x: box.width / 2 - 120, y: box.height / 2 } });
+    await map.click({ position: { x: box.width / 2 + 120, y: box.height / 2 + 40 } });
+    await page.keyboard.press("Escape");
+    await expect(ruler).toHaveAttribute("aria-pressed", "false");
+  });
+
   test("the review line follows the answers on the page", async ({ page }) => {
     await installAuthenticatedUser(page, { canAudit: true });
     await page.route(/arcgisonline\.com|wayback\.maptiles\.arcgis\.com|lgl-bw\.de/, (route) => route.fulfill({ status: 204 }));

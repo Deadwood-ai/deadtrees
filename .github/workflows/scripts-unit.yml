@@ -39,6 +39,10 @@ jobs:
       - name: Install pytest
         run: python -m pip install pytest pillow
 
+      # The benchmark publisher tests talk SFTP to a local sftp-server.
+      - name: Check the OpenSSH SFTP server
+        run: test -x /usr/lib/openssh/sftp-server || (sudo apt-get update -qq && sudo apt-get install -y -qq openssh-sftp-server)
+
       - name: Validate production and test compose files
         run: |
           cp .env.example .env

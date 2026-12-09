@@ -90,13 +90,15 @@ function LayoutWrapper() {
         className={shouldUseFullHeight ? "dt-full-height-layout" : undefined}
         style={{
           margin: "0 auto",
+          // Short pages still fill the window, so the footer sits at the bottom.
+          minHeight: shouldUseFullHeight ? undefined : "100dvh",
           backgroundColor: "var(--dt-surface-base)",
         }}
       >
         <Navigation />
         <Content
           style={{
-            flex: shouldUseFullHeight ? 1 : undefined,
+            flex: 1,
             minHeight: shouldUseFullHeight ? 0 : undefined,
             backgroundColor: "var(--dt-surface-base)",
           }}
@@ -193,15 +195,14 @@ function AppWithTracking() {
             }
           />
           <Route path="releases" element={<Releases />} />
-          {/* Internal, core-team-only release: kept out of the public catalogue. */}
+          {/* Internal release for the core team and password-holding reviewers;
+              kept out of the public catalogue. BenchmarkAccess is the gate. */}
           <Route
             path="releases/disturbance-benchmark"
             element={
-              <RequireAuth>
-                <BenchmarkAccess>
-                  <DisturbanceBenchmarkRelease />
-                </BenchmarkAccess>
-              </RequireAuth>
+              <BenchmarkAccess>
+                <DisturbanceBenchmarkRelease />
+              </BenchmarkAccess>
             }
           />
           <Route path="releases/:slug" element={<ReleaseDetail />} />

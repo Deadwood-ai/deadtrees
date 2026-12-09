@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { IAuditImage } from "../types/auditChecks";
-import { stratified, targetKey, targetNoun, tileImages } from "./benchmarkLabels";
+import { datasetImages, stratified, targetKey, targetNoun, tileImages } from "./benchmarkLabels";
 
 describe("naming benchmark targets", () => {
 	it("names a target in the URL by its tile or dataset, and calls them tiles or datasets", () => {
@@ -36,5 +36,26 @@ describe("a tile's images", () => {
 
 	it("fall back to a raw image without an overlay of the layer", () => {
 		expect(tileImages(images, "forest_cover", null).map((i) => i.id)).toEqual([5]);
+	});
+});
+
+describe("a dataset's images", () => {
+	const image = (id: number, run_id: number, kind: IAuditImage["kind"] = "raw") =>
+		({ id, run_id, dataset_id: 5, tile_id: kind === "raw" ? 70 + id : null, kind, prediction_label_id: null, storage_path: `audit/${id}.jpg`, width: 1, height: 1 }) satisfies IAuditImage;
+	// run 9 is a full run, run 12 a newer prepare run (images, no answers), run 11 stored nothing
+	const images = [image(1, 9, "overview"), image(2, 9), image(3, 12, "overview"), image(4, 12), image(5, 12, "thumbnail")];
+
+	it("are the current run's", () => {
+		expect(datasetImages(images, 9, [12, 11, 9]).map((i) => i.id)).toEqual([1, 2]);
+	});
+
+	it("fall back to the newest finished run that stored images, such as a benchmark tick's prepare run", () => {
+		expect(datasetImages(images, undefined, [12, 11, 9]).map((i) => i.id)).toEqual([3, 4, 5]);
+		expect(datasetImages(images, 11, [11, 9]).map((i) => i.id)).toEqual([1, 2]);
+	});
+
+	it("are none when no run stored any", () => {
+		expect(datasetImages(images, undefined, [])).toEqual([]);
+		expect(datasetImages([], 9, [9])).toEqual([]);
 	});
 });

@@ -123,13 +123,13 @@ export default function CropAnswerPanel({ layer, findings, draft, onProblem, onN
 					</div>
 					<ul className="m-0 list-disc pl-4 text-[11px] text-gray-500">
 						<li>
-							<b>OK</b>: none of the below
+							<b>OK</b>: no visible error
 						</li>
 						<li>
-							<b>Minor</b>: under 20% of the crop's prediction is wrong
+							<b>Minor</b>: &lt;20% of image tile is incorrect
 						</li>
 						<li>
-							<b>Major</b>: 20% or more is wrong
+							<b>Major</b>: &gt;20% of image tile is incorrect
 						</li>
 						<li>
 							<b>Ambiguous</b>: no one can reliably tell what is right here (shrub or tree, an unusual dieback)

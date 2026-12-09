@@ -5,6 +5,7 @@ core-team (``can_audit``) privilege, and every failure is the same 404.
 """
 
 from pathlib import Path
+from typing import Callable
 
 from fastapi import HTTPException, Response
 
@@ -21,10 +22,19 @@ def sign_core_team_ticket(user_id: str, resource: str, denied_detail: str) -> tu
 	return sign_ticket(user_id, resource)
 
 
-def core_team_file_response(ticket: str, resource: str, root: Path, relative_path: str) -> Response:
-	"""Hand one file below root to nginx for a valid ticket of a current core-team user."""
+def core_team_file_response(
+	ticket: str,
+	resource: str,
+	root: Path,
+	relative_path: str,
+	may_read: Callable[[str], bool] = user_is_core_team,
+) -> Response:
+	"""Hand one file below root to nginx for a valid ticket whose subject may still read it.
+
+	``may_read`` defaults to the core-team check; the benchmark also admits reviewers.
+	"""
 	signed = read_ticket(ticket, resource)
-	if not signed or not user_is_core_team(signed.user_id):
+	if not signed or not may_read(signed.user_id):
 		raise HTTPException(status_code=404, detail='Not found')
 	path = inside(root, relative_path)
 	if not path or not path.is_file():

@@ -33,14 +33,18 @@ export interface IAuditCheckMapProps {
 interface AuditCheckMapProps extends IAuditCheckMapProps {
 	map: OLMap | null;
 	orthoLayer: BaseLayer | null;
+	/** the map's clicks are measure points */
+	measuring: boolean;
 }
+
+const ignoreSelect = () => {};
 
 const IMAGE_LABELS: Record<CropImageKind, string> = { raw: "Raw", deadwood_overlay: "Deadwood", forest_cover_overlay: "Forest" };
 
 /** Puts the audit map into the open section's mode (reference and match lines, or the
  * judged crops) and shows the mode's controls, including what the model saw. The controls'
  * settings live here and start afresh with each section (the parent keys this by section). */
-export default function AuditCheckMap({ map, orthoLayer, section, georefCheck, evidence, cropId, onSelectCrop, cropReview }: AuditCheckMapProps) {
+export default function AuditCheckMap({ map, orthoLayer, measuring, section, georefCheck, evidence, cropId, onSelectCrop, cropReview }: AuditCheckMapProps) {
 	const mode = section?.map ?? null;
 	const cropMode = mode?.kind === "crops" ? mode : null;
 	const [provider, setProvider] = useState<string>();
@@ -79,7 +83,7 @@ export default function AuditCheckMap({ map, orthoLayer, section, georefCheck, e
 	);
 	const predictionShown = section?.shows?.deadwood ? layerControl.showDeadwood : section?.shows?.forestCover ? layerControl.showForestCover : false;
 	useGeorefLayers({ map, orthoLayer, check: georef, provider: shownProvider, showMatches, droneOpacity });
-	useCropSquares({ map, crops, selectedId: cropId, onSelect: onSelectCrop });
+	useCropSquares({ map, crops, selectedId: cropId, onSelect: measuring ? ignoreSelect : onSelectCrop });
 
 	const index = crops ? crops.findIndex((c) => c.id === cropId) : -1;
 	// the map follows the crop only while you see it: back on the map (M) it zooms to the current one

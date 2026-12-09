@@ -74,7 +74,7 @@ export function useAuditDetailState({ dataset }: { dataset: IDataset }) {
 	const result = resultQuery.data;
 
 	const { listPath } = useAuditNavigation();
-	// Save & Next goes on to the next dataset of the list this was opened from, with its filters
+	// Save & Next goes on to the next dataset of the list this was opened from, with its filters and sort
 	const { data: nextDatasetId = null } = useNextInList(listPath, dataset.id);
 	const { state: auditLock, continueHere: continueAuditHere } = useAuditLock(dataset.id);
 
