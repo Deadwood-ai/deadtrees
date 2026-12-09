@@ -3,7 +3,7 @@
 torch==2.7.1
 torchvision==0.22.1
 transformers==5.18.0
-fastapi==0.165.0
+fastapi==0.165.2
 uvicorn[standard]==0.55.0
 python-multipart==0.0.34
 opencv-python-headless==5.1.0.95
