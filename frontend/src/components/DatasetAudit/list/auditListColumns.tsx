@@ -72,7 +72,7 @@ export function auditListColumns({
 	const columns: ColumnsType<IAuditListRow> = [
 		...datasetPlaceColumns<IAuditListRow>(),
 		{
-			title: "Evaluation",
+			title: "Evaluation (score)",
 			key: "evaluation",
 			width: 140,
 			render: (_, row) => {
@@ -80,14 +80,10 @@ export function auditListColumns({
 				if (!cell) return NONE;
 				return (
 					<Tooltip title={cell.tooltip || undefined}>
-						<span className="whitespace-nowrap">
-							<Tag color={EVALUATION_COLORS[cell.tone]} className="m-0">
-								{cell.label}
-							</Tag>
-							{cell.score && (
-								<span className={`ml-1 font-mono text-xs ${cell.scoreAside ? "text-gray-400" : ""}`}>{cell.score}</span>
-							)}
-						</span>
+						<Tag color={EVALUATION_COLORS[cell.tone]} className="m-0 whitespace-nowrap">
+							{cell.label}
+							{cell.score && <span className={cell.scoreAside ? "opacity-60" : ""}> ({cell.score})</span>}
+						</Tag>
 					</Tooltip>
 				);
 			},

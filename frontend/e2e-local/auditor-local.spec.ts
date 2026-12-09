@@ -690,8 +690,7 @@ test.describe("auditor local e2e", () => {
     await expect(table.getByText("Needs review", { exact: true })).toBeVisible();
     await expect(table.locator(".ant-tag").filter({ hasText: "Georeferencing" })).toBeVisible();
     // the gate sent it to review and nobody decided yet: Review with the gate's score
-    await expect(table.locator(".ant-tag").filter({ hasText: /^Review$/ })).toBeVisible();
-    await expect(table.getByText("0.62", { exact: true })).toBeVisible();
+    await expect(table.locator(".ant-tag").filter({ hasText: /^Review \(0\.62\)$/ })).toBeVisible();
 
     await page.getByText("All audits").click();
     await page.getByText("Filters").click();
@@ -702,7 +701,7 @@ test.describe("auditor local e2e", () => {
     // the gate's score: only the dataset it scored 0.62
     await page.getByLabel("Gate score from").fill("0.5");
     await expect(count).toHaveText("1 of 3 datasets");
-    await expect(table.getByText("0.62", { exact: true })).toBeVisible();
+    await expect(table.locator(".ant-tag").filter({ hasText: /^Review \(0\.62\)$/ })).toBeVisible();
     await page.getByRole("button", { name: "Clear filters" }).click();
 
     // the lists apart from the audit, under Other
