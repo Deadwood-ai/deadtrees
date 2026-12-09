@@ -36,10 +36,23 @@ OWNER_TABLES = {'v2_datasets', 'v2_labels', 'v2_aois'}
 
 IDS = 'dataset_id = any(%(ids)s)'
 ACTIVE_LABELS = 'label_id in (select id from public.v2_labels where dataset_id = any(%(ids)s) and is_active)'
+# The audit's model runs are prediction quality's (the dataset evaluation is the evaluation gate
+# stage, v2_evaluation_gates); images without a run (the gold crops) come along.
+PQ_VERSIONS = "version_id in (select id from audit.check_versions where check_key = 'prediction_quality')"
+PQ_RUNS = IDS + " and check_key = 'prediction_quality'"
+PQ_IMAGES = (
+	IDS + " and (run_id is null or run_id in (select id from audit.runs where check_key = 'prediction_quality'))"
+)
+# the tiles those images, the tile judgements and the tile reviews show
+PQ_TILES = (
+	IDS + ' and (id in (select tile_id from audit.images where ' + PQ_IMAGES + ')'
+	' or id in (select tile_id from audit.tile_vlm_judgements where ' + IDS + ')'
+	' or id in (select tile_id from audit.tile_human_reviews where ' + IDS + '))'
+)
 # Load order: parents first. Deletion runs in reverse.
 TABLES = [
-	('audit', 'check_versions', 'true'),
-	('audit', 'check_rules', 'true'),
+	('audit', 'check_versions', "check_key = 'prediction_quality'"),
+	('audit', 'check_rules', PQ_VERSIONS),
 	('public', 'v2_datasets', 'id = any(%(ids)s)'),
 	('public', 'v2_statuses', IDS),
 	('public', 'v2_orthos', IDS),
@@ -52,19 +65,21 @@ TABLES = [
 	('public', 'v2_deadwood_geometries', ACTIVE_LABELS),
 	('public', 'v2_forest_cover_geometries', ACTIVE_LABELS),
 	('public', 'v2_georef_checks', IDS),
+	('public', 'v2_evaluation_gates', IDS),
 	('public', 'v2_acquisition_date_estimates', IDS),
 	('public', 'acquisition_date_decisions', IDS),
 	('public', 'dataset_audit_legacy', IDS),
 	('audit', 'legacy_decisions', IDS),
-	('audit', 'runs', IDS),
-	('audit', 'tiles', IDS),
-	('audit', 'images', IDS),
-	('audit', 'dataset_vlm_judgements', IDS),
+	('audit', 'runs', PQ_RUNS),
+	('audit', 'tiles', PQ_TILES),
+	('audit', 'images', PQ_IMAGES),
 	('audit', 'tile_vlm_judgements', IDS),
 	('audit', 'dataset_human_reviews', IDS),
 	('audit', 'tile_human_reviews', IDS),
 ]
-SHARED = {('audit', 'check_versions'), ('audit', 'check_rules')}  # copied whole, never deleted
+SHARED = {('audit', 'check_versions'), ('audit', 'check_rules')}  # not per dataset: never deleted
+# Removing a dataset's copies removes all of its rows, also ones an earlier copy brought along.
+REMOVE = {('audit', 'runs'): IDS, ('audit', 'tiles'): IDS, ('audit', 'images'): IDS}
 
 
 def local_db() -> str:
@@ -146,7 +161,7 @@ def bump_sequences(local) -> None:
 def remove(local, ids: list[int]) -> None:
 	for schema, table, where in reversed(TABLES):
 		if (schema, table) not in SHARED:
-			local.execute(f'delete from {schema}.{table} where {where}', {'ids': ids})
+			local.execute(f'delete from {schema}.{table} where {REMOVE.get((schema, table), where)}', {'ids': ids})
 
 
 def files(local, ids: list[int]) -> list[str]:
@@ -154,7 +169,10 @@ def files(local, ids: list[int]) -> list[str]:
 	rows = local.execute(
 		"""select 'cogs/' || cog_path from public.v2_cogs where dataset_id = any(%(ids)s)
 		union all select 'thumbnails/' || thumbnail_path from public.v2_thumbnails where dataset_id = any(%(ids)s)
-		union all select storage_path from audit.images where dataset_id = any(%(ids)s)""",
+		union all select storage_path from audit.images where dataset_id = any(%(ids)s)
+		union all select overview_path from public.v2_evaluation_gates where dataset_id = any(%(ids)s)
+		union all select v ->> 'image' from public.v2_evaluation_gates g, jsonb_array_elements(g.views) v
+			where g.dataset_id = any(%(ids)s)""",
 		{'ids': ids},
 	).fetchall()
 	return sorted(path for (path,) in rows if path)

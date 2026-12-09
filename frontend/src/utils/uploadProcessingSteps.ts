@@ -20,6 +20,8 @@ const GEOTIFF_PROCESSING_STEPS = [
   "doy_estimation_v1",
   // Georeferencing offset against satellite imagery + audit prefill (reads the stored COG and AOI).
   "georef_check_v1",
+  // Evaluation gate: auto-keep, or a person reviews the upload (reads the stored COG).
+  "evaluation_gate_v1",
 ];
 
 const RAW_IMAGES_PROCESSING_STEPS = [

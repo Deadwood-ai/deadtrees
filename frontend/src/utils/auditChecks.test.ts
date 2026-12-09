@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { AUDIT_SECTIONS, evaluationAnswerText, judgeName, judgementText, stepCrop } from "./auditChecks";
+import type { IGateOutput } from "../types/auditChecks";
+import { AUDIT_SECTIONS, evaluationAnswerText, gateText, judgeName, stepCrop } from "./auditChecks";
 
 const NO_ISSUES = { cog_issue: false, thumbnail_issue: false };
 
@@ -11,14 +12,16 @@ describe("the dataset evaluation in words", () => {
     expect(evaluationAnswerText({ decision: "exclude", exclude_reason: null, ...NO_ISSUES })).toBe("Exclude");
   });
 
-  it("says what a model answered", () => {
-    expect(judgementText({ verdict: "major", exclude_reason: "no_trees", ...NO_ISSUES })).toBe("Major (no trees)");
-    expect(judgementText({ verdict: "ok", exclude_reason: null, cog_issue: true, thumbnail_issue: false })).toBe("OK (COG issue)");
-    expect(judgementText({ verdict: "not_assessable", exclude_reason: null, ...NO_ISSUES })).toBe("Can't tell");
+  it("says what the evaluation gate said", () => {
+    const gate: IGateOutput = { status: "keep", why: "below_threshold", score: 0.2134, threshold: 0.41509, target: 90, model_version: "m", scored_at: "2026-12-08T10:00:00Z" };
+    expect(gateText(gate)).toBe("Keep: score 0.21, threshold 0.42 (90 % target)");
+    expect(gateText({ ...gate, status: "review", why: "at_or_above_threshold", score: 0.6 })).toBe("Review: score 0.60, threshold 0.42 (90 % target)");
+    expect(gateText({ ...gate, status: "review", why: "empty", score: null })).toBe("Review: the image holds no valid data");
+    expect(gateText({ ...gate, status: "review", why: "other_ortho" })).toBe("Review: the gate scored an earlier orthophoto");
   });
 });
 
-describe("a judge's name", () => {
+describe("a judge's name (prediction quality)", () => {
   it("is short", () => {
     expect(judgeName("luna-medium")).toBe("Luna");
     expect(judgeName("haiku-5.5")).toBe("Haiku");

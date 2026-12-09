@@ -126,7 +126,7 @@ export function isDatasetProcessingComplete(dataset: DatasetProgress): boolean {
 
 /** Stages that only add evidence for the audit (shared/notifications AUDIT_ONLY_TASKS): their
  * runs change nothing the uploader sees, so they toast nothing. */
-const AUDIT_ONLY_STATUSES = new Set(["georef_check", "doy_estimation", "audit_in_progress"]);
+const AUDIT_ONLY_STATUSES = new Set(["georef_check", "doy_estimation", "evaluation_gate", "audit_in_progress"]);
 
 /** What the session last saw of a dataset's status. */
 export interface SeenStatus {

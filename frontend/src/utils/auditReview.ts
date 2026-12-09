@@ -1,10 +1,9 @@
 /** What the Audit Review page says about a dataset and what Save stores: each step's status from
  * audit.dataset_outcomes, the "Review required for …" line, and the reviewer's answers as dataset
  * reviews (docs/audit-checks.md). Checks report output values; only the dataset evaluation has a
- * decision (OK or Exclude). */
+ * decision (OK or Exclude): the evaluation gate keeps or sends to review, a person excludes. */
 
 import type {
-  AuditCheckKey,
   DatasetReviewInput,
   EvaluationDecision,
   GeorefAnswer,
@@ -124,14 +123,15 @@ const REVIEW: IAuditSectionStatus = { label: "Review required", tone: "warn" };
 const NOT_RUN: IAuditSectionStatus = { label: "Not run yet", tone: "todo" };
 
 /** A step's badge: "Review required" while it is open for review, else the check's output. */
-export function sectionStatus(id: AuditSectionId, result: IAuditDatasetResult | null | undefined, open: ReviewItem[], checksRun: AuditCheckKey[]): IAuditSectionStatus {
+export function sectionStatus(id: AuditSectionId, result: IAuditDatasetResult | null | undefined, open: ReviewItem[]): IAuditSectionStatus {
   const item = auditSection(id).reviewItem;
   if (item && open.includes(item)) return REVIEW;
   if (!result) return NOT_RUN;
   switch (id) {
     case "evaluation":
       if (result.evaluation_decision) return { label: DECISION_LABELS[result.evaluation_decision], tone: DECISION_TONE[result.evaluation_decision] };
-      return checksRun.includes("dataset_evaluation") ? { label: "Undecided", tone: "warn" } : NOT_RUN;
+      // the gate never decides on its own: until a person answers, a dataset it sends to review is undecided
+      return result.evaluation_gate ? { label: "Undecided", tone: "warn" } : NOT_RUN;
     case "aoi":
       if (!result.aoi_exists) return { label: "Missing", tone: "todo" };
       return result.aoi_empty ? { label: "Empty", tone: "warn" } : { label: "Set", tone: "ok" };

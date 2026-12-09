@@ -6,6 +6,7 @@ import { Form } from "antd";
 
 vi.mock("../benchmark/BenchmarkToggle", () => ({ default: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("./CogFacts", () => ({ default: () => null }));
+vi.mock("./GateImages", () => ({ default: () => null }));
 
 import EvaluationStep from "./EvaluationStep";
 import type { CogFactsProps } from "./CogFacts";
@@ -25,7 +26,7 @@ function step(active: boolean) {
 	const [form] = result.current;
 	render(
 		<Form form={form}>
-			<EvaluationStep datasetId={5} checks={undefined} cog={{} as CogFactsProps} thumbnailUrl={null} active={active} />
+			<EvaluationStep datasetId={5} gate={null} call={null} cog={{} as CogFactsProps} thumbnailUrl={null} active={active} />
 		</Form>,
 	);
 	const press = (key: string) => act(() => void fireEvent.keyDown(window, { key }));

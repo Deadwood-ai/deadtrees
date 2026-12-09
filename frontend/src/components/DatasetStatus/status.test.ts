@@ -158,7 +158,7 @@ describe("attention and summary", () => {
 
   it("explains exclusion without naming who can fix it", () => {
     const summary = statusSummary({ ...complete, audit_decision: "exclude" }, emptyQueue);
-    expect(summary.headline).toContain("did not pass the quality check, so it is not on the public map");
+    expect(summary.headline).toContain("was excluded after a review, so it is not on the public map");
     expect(summary.headline).toContain("It stays in your account.");
     expect(summary.next).toBeNull();
   });

@@ -33,6 +33,8 @@ PHENOLOGY_ARCHIVE_URL := $(ASSETS_BASE_URL)/pheno/modispheno_aggregated_normaliz
 DOY_MODEL_ARCHIVE_URL := $(ASSETS_BASE_URL)/models/doy_estimation_v2.tar.gz
 # georeferencing-check matcher (scripts/package_georef_check_model.py): RoMa v2 safetensors + DINOv3 hub code
 GEOREF_MODEL_ARCHIVE_URL := $(ASSETS_BASE_URL)/models/georef_check_v1.tar.gz
+# evaluation gate (scripts/package_evaluation_gate_model.py): view classifier arrays + CLIP ViT-B/16
+GATE_MODEL_ARCHIVE_URL := $(ASSETS_BASE_URL)/models/evaluation_gate_v1.tar.gz
 
 # Target files
 TEST_DATA := $(TEST_DATA_DIR)/test-data.tif
@@ -52,6 +54,8 @@ DOY_MODEL := $(MODELS_DIR)/doy_estimation_v2/manifest.json
 DOY_MODEL_ARCHIVE := $(MODELS_DIR)/doy_estimation_v2.tar.gz
 GEOREF_MODEL := $(MODELS_DIR)/georef_check_v1/manifest.json
 GEOREF_MODEL_ARCHIVE := $(MODELS_DIR)/georef_check_v1.tar.gz
+GATE_MODEL := $(MODELS_DIR)/evaluation_gate_v1/manifest.json
+GATE_MODEL_ARCHIVE := $(MODELS_DIR)/evaluation_gate_v1.tar.gz
 
 # Download URL $(2) to file $(1). An HTTP error fails the target, and an
 # interrupted or empty download never takes the target's name, so a later
@@ -91,11 +95,12 @@ create-dirs:
 	@mkdir -p data/trash
 
 download-assets: create-dirs $(TEST_DATA) $(TEST_DATA_SMALL) $(MODEL) $(COMBINED_MODEL) $(AOI_MODEL) $(GADM) $(TEST_DATA_REAL_LABELS) $(TEST_RAW_DRONE_ZIP) $(TEST_ODM_MINIMAL_ZIP) $(DTE_TEST_FILES)
-download-processor-assets: create-dirs $(BIOME) $(PHENOLOGY_DATA) $(WORLDVIEW_FIXTURE) $(DOY_MODEL) $(GEOREF_MODEL)
+download-processor-assets: create-dirs $(BIOME) $(PHENOLOGY_DATA) $(WORLDVIEW_FIXTURE) $(DOY_MODEL) $(GEOREF_MODEL) $(GATE_MODEL)
 download-combined-model: $(COMBINED_MODEL)
 download-aoi-model: $(AOI_MODEL)
 download-doy-model: $(DOY_MODEL)
 download-georef-model: $(GEOREF_MODEL)
+download-gate-model: $(GATE_MODEL)
 
 setup-local-test-ssh:
 	@mkdir -p $(LOCAL_TEST_SSH_DIR)
@@ -203,6 +208,16 @@ $(GEOREF_MODEL):
 	@test -s $(GEOREF_MODEL_ARCHIVE).extract/georef_check_v1/manifest.json
 	@rm -rf $(dir $@) && mv $(GEOREF_MODEL_ARCHIVE).extract/georef_check_v1 $(dir $@)
 	@rm -rf $(GEOREF_MODEL_ARCHIVE) $(GEOREF_MODEL_ARCHIVE).extract
+
+$(GATE_MODEL):
+	@mkdir -p $(MODELS_DIR)
+	@echo "Downloading evaluation gate model..."
+	@$(call download,$(GATE_MODEL_ARCHIVE),$(GATE_MODEL_ARCHIVE_URL))
+	@rm -rf $(GATE_MODEL_ARCHIVE).extract && mkdir -p $(GATE_MODEL_ARCHIVE).extract
+	@tar -xzf $(GATE_MODEL_ARCHIVE) -C $(GATE_MODEL_ARCHIVE).extract
+	@test -s $(GATE_MODEL_ARCHIVE).extract/evaluation_gate_v1/manifest.json
+	@rm -rf $(dir $@) && mv $(GATE_MODEL_ARCHIVE).extract/evaluation_gate_v1 $(dir $@)
+	@rm -rf $(GATE_MODEL_ARCHIVE) $(GATE_MODEL_ARCHIVE).extract
 
 clean:
 	rm -rf $(ASSETS_DIR)/*

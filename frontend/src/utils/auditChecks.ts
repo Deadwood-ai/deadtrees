@@ -2,12 +2,13 @@
  * the dataset evaluation's answers in words. What a check reports on a dataset and what still
  * needs a person come from audit.dataset_outcomes (utils/auditReview.ts). */
 
-import type { AuditCheckKey, AuditImageKind, AuditVerdict, EvaluationDecision, IDatasetJudgement, IDatasetReview, PredictionLayer, ReviewItem } from "../types/auditChecks";
+import type { AuditCheckKey, AuditImageKind, AuditVerdict, EvaluationDecision, GateWhy, IDatasetReview, IGateOutput, PredictionLayer, ReviewItem } from "../types/auditChecks";
 
 export type AuditSectionId = "evaluation" | "aoi" | "georef" | "date" | "phenology" | "forest" | "deadwood";
 export type CropImageKind = Extract<AuditImageKind, "raw" | "deadwood_overlay" | "forest_cover_overlay">;
 
-/** What the map shows while a section is open: the georeferencing matches, or the tiles the check judged. */
+/** What the map shows while a section is open: the georeferencing matches, or the crops the check
+ * looked at (the evaluation gate's native views, the prediction check's tiles). */
 export type IAuditSectionMap =
   | { kind: "georef" }
   | {
@@ -133,12 +134,24 @@ export function evaluationAnswerText(review: Pick<IDatasetReview, "decision" | "
   return fixes.length ? `OK (${fixes.join(", ")})` : "OK";
 }
 
-/** A model's dataset evaluation answer in a few words: its verdict, the reason it excludes for, the issues it saw. */
-export function judgementText(judgement: Pick<IDatasetJudgement, "verdict" | "exclude_reason" | "cog_issue" | "thumbnail_issue">): string {
-  const reason = judgement.verdict === "major" ? reasonWord(judgement.exclude_reason) : null;
-  const issues = EVALUATION_FLAGS.filter((f) => judgement[f.flag]).map((f) => f.inText);
-  const extra = [reason, ...issues].filter(Boolean);
-  return `${VERDICT_WORD[judgement.verdict]}${extra.length ? ` (${extra.join(", ")})` : ""}`;
+/** Why the evaluation gate keeps a dataset or sends it to review, in words. */
+export const GATE_WHY: Record<GateWhy, string> = {
+  below_threshold: "the score is below the threshold",
+  at_or_above_threshold: "the score is at or above the threshold",
+  empty: "the image holds no valid data",
+  unscored: "no view of the image could be read",
+  other_ortho: "the gate scored an earlier orthophoto",
+  no_threshold: "the model has no threshold for the target",
+};
+
+/** A gate score in two decimals, "–" without one. */
+export const gateScore = (score: number | null | undefined) => (score == null ? "–" : score.toFixed(2));
+
+/** The evaluation gate's call in a few words: "Keep: score 0.21, threshold 0.42 (90 % target)". */
+export function gateText(gate: IGateOutput): string {
+  const call = gate.status === "keep" ? "Keep" : "Review";
+  if (gate.why !== "below_threshold" && gate.why !== "at_or_above_threshold") return `${call}: ${GATE_WHY[gate.why]}`;
+  return `${call}: score ${gateScore(gate.score)}, threshold ${gateScore(gate.threshold)} (${gate.target} % target)`;
 }
 
 /** A judge's short name: "luna-medium" → "Luna", "haiku-5.5" → "Haiku". */

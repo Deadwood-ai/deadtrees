@@ -31,17 +31,30 @@ const TILE_IMAGES = [101, 102, 103, 104].flatMap((tile) => [
   image(tile * 10 + 1, TILE_RUNS[tile], tile + 400, tile, "deadwood_overlay", 7001),
   image(tile * 10 + 2, TILE_RUNS[tile], tile + 400, tile, "forest_cover_overlay", 7002),
 ]);
-// the dataset evaluation's runs: 77 on 601 (in the benchmark), 78 on 602 (not yet)
-const DATASET_IMAGES = [
-  image(6010, 77, 601, null, "overview"),
-  image(6011, 77, 601, null, "thumbnail"),
-  ...[900, 901, 902, 903].map((t, i) => image(6012 + i, 77, 601, t, "raw")),
-  image(6020, 78, 602, null, "overview"),
-];
-const CURRENT_RUNS = [
-  { dataset_id: 601, check_key: "dataset_evaluation", run_id: 77 },
-  { dataset_id: 602, check_key: "dataset_evaluation", run_id: 78 },
-];
+// the evaluation gate's rows: 601 (in the benchmark) and 602 (not yet), each with its overview
+// and two native views
+const square = { type: "Polygon", coordinates: [[[13.4, 52.5], [13.401, 52.5], [13.401, 52.501], [13.4, 52.501], [13.4, 52.5]]] };
+const gate = (dataset_id: number, score: number) => ({
+  dataset_id,
+  model_version: "simple_b16_nocrop_mean@2026-12-08",
+  ortho_sha256: `sha-${dataset_id}`,
+  score,
+  thresholds: { "90": 0.415 },
+  empty: false,
+  overview_path: `audit/evaluation_gate/${dataset_id}/overview.jpg`,
+  views: [1, 2].map((n) => ({ kind: "native", score, depth: 0.8, window: [0, 0, 512, 512], footprint: square, image: `audit/evaluation_gate/${dataset_id}/native-${n}.jpg` })),
+  updated_at: "2026-12-08T10:00:00Z",
+});
+const GATES = [gate(601, 0.21), gate(602, 0.63)];
+const gateCall = (g: ReturnType<typeof gate>) => ({
+  status: g.score < 0.415 ? "keep" : "review",
+  why: g.score < 0.415 ? "below_threshold" : "at_or_above_threshold",
+  score: g.score,
+  threshold: 0.415,
+  target: 90,
+  model_version: g.model_version,
+  scored_at: g.updated_at,
+});
 const tileReview = (id: number, tile_id: number, layer: string, over: Row = {}) => ({
   id,
   dataset_id: tile_id + 400,
@@ -175,12 +188,14 @@ async function mockSupabase(page: Page, { operator = false, labeled = false, exc
       tile_human_reviews: () => tileReviews,
       dataset_human_reviews: () => datasetReviews,
       current_dataset_human_reviews: currentDatasetReviews,
-      current_runs: () => CURRENT_RUNS,
-      images: () => [...TILE_IMAGES, ...DATASET_IMAGES],
+      images: () => TILE_IMAGES,
       tile_vlm_judgements: () => JUDGEMENTS,
-      dataset_vlm_judgements: () => [],
-      // with excluded: the audit decision on dataset 502 is exclude
-      dataset_outcomes: () => (excluded ? [{ dataset_id: 502, evaluation_decision: "exclude" }] : []),
+      v2_evaluation_gates: () => GATES,
+      // the gate's calls; with excluded: the audit decision on dataset 502 is exclude
+      dataset_outcomes: () => [
+        ...GATES.map((g) => ({ dataset_id: g.dataset_id, evaluation_gate: gateCall(g) })),
+        ...(excluded ? [{ dataset_id: 502, evaluation_decision: "exclude" }] : []),
+      ],
     };
     const rows = tables[resource ?? ""];
     if (rows) return json(route, query(url, rows()));
@@ -292,6 +307,10 @@ test.describe("benchmark labeling", () => {
     await page.goto("/dataset-audit/benchmark/dataset_evaluation?mode=new");
     // 601 is in the benchmark: 602 is the one new dataset
     await expect(page.getByText("Dataset 602 ↗")).toBeVisible();
+    // blind: the gate's overview and views without their scores, and not its call
+    await expect(page.getByTestId("gate-images").getByRole("img")).toHaveCount(3);
+    await expect(page.getByTestId("gate-images")).not.toContainText("0.63");
+    await expect(page.getByTestId("benchmark-reveal")).toBeHidden();
     await page.keyboard.press("2");
     await page.keyboard.press("Enter");
     await expect(page.getByText("Excluding needs a reason")).toBeVisible();

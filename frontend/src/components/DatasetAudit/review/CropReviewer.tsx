@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Segmented, Slider, Tag, type InputRef } from "antd";
 import { CheckOutlined, LeftOutlined, RightOutlined } from "@ant-design/icons";
-import type { AuditVerdict, IAuditImage, ITileJudgement, ITileReview, PredictionLayer, TileReviewInput } from "../../../types/auditChecks";
+import type { AuditVerdict, ICheckImage, ITileJudgement, ITileReview, PredictionLayer, TileReviewInput } from "../../../types/auditChecks";
 import type { CropImageKind } from "../../../utils/auditChecks";
 import { LAYER_LABELS, stepCrop } from "../../../utils/auditChecks";
 import { LAYER_MODES, cropFindings } from "../../../utils/tileFindings";
@@ -36,7 +36,7 @@ export interface CropReviewerProps {
 	/** the prediction layer you answer on each crop: the audit step's, or the benchmark's */
 	layer: PredictionLayer;
 	/** the crop's stored image: raw, or a layer's prediction over it */
-	imageOf: (cropId: number, kind: CropImageKind) => IAuditImage | null;
+	imageOf: (cropId: number, kind: CropImageKind) => ICheckImage | null;
 	/** the models' answers: what they saw, and the problems that come ticked */
 	judgements: ITileJudgement[];
 	/** the answer a tile's call rests on (audit.tile_calls.judgement_id): marked as deciding, the others are greyed */
@@ -296,7 +296,7 @@ export default function CropReviewer(props: CropReviewerProps) {
 						[nextOpen() ?? stepCrop(crops, cropId, 1)].flatMap((id) =>
 							id === null || id === crop.id
 								? []
-								: [imageOf(id, "raw"), imageOf(id, OVERLAY[layer])].flatMap((image) => (image ? [<CropImage key={image.id} image={image} />] : [])),
+								: [imageOf(id, "raw"), imageOf(id, OVERLAY[layer])].flatMap((image) => (image ? [<CropImage key={image.storage_path} image={image} />] : [])),
 						)}
 				</div>
 				{several && <CropStrip crops={crops} cropId={cropId} color={stripColor} answered={answered} onSelect={goTo} />}

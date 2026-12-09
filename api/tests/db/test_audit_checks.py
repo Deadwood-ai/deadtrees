@@ -23,7 +23,6 @@ SQUARE = {
 	'coordinates': [[[7.8, 48.0], [7.8005, 48.0], [7.8005, 48.0005], [7.8, 48.0005], [7.8, 48.0]]],
 }
 PQ_RULES = {'decider': 'haiku'}
-DE_RULES = {'decider': 'haiku', 'band_major_at': 90}
 
 
 def as_worker(db):
@@ -52,9 +51,7 @@ def register_version(db, check='prediction_quality', version='v1', rules=None, a
 		'INSERT INTO audit.check_versions(check_key,version,config) VALUES (%s,%s,%s) RETURNING id',
 		(check, version, json.dumps({'models': ['haiku-5.5', 'luna-medium'], **config})),
 	).fetchone()[0]
-	if rules is None:
-		rules = DE_RULES if check == 'dataset_evaluation' else PQ_RULES
-	rules_id = add_rules(db, version_id, rules)
+	rules_id = add_rules(db, version_id, PQ_RULES if rules is None else rules)
 	if active:
 		as_admin(db)
 		db.execute('SELECT audit.activate_rules(%s)', (rules_id,))
@@ -104,20 +101,7 @@ def tile_judgement(index, layer, judge, verdict, likelihood=50, summary=None, er
 	}
 
 
-def dataset_judgement(judge, verdict, cog=False, thumbnail=False, reason=None, summary=None):
-	return {
-		'judge': judge,
-		'verdict': verdict,
-		'likelihood': 90 if verdict == 'major' else 10,
-		'cog_issue': cog,
-		'thumbnail_issue': thumbnail,
-		'exclude_reason': reason,
-		'summary': summary,
-		'raw': {'reason': reason},
-	}
-
-
-def finish(db, run, labels=None, sha=SHA, tiles=(), images=(), dataset_judgements=(), tile_judgements=(), evidence=None):
+def finish(db, run, labels=None, sha=SHA, tiles=(), images=(), tile_judgements=(), evidence=None):
 	"""The worker finishes a run the way the processor does."""
 	inputs = {'ortho_sha256': sha}
 	if labels:
@@ -133,7 +117,6 @@ def finish(db, run, labels=None, sha=SHA, tiles=(), images=(), dataset_judgement
 					'evidence': evidence or {'coverage': {'tiles': len(tiles)}},
 					'tiles': list(tiles),
 					'images': list(images),
-					'dataset_judgements': list(dataset_judgements),
 					'tile_judgements': list(tile_judgements),
 				}
 			),
@@ -325,6 +308,29 @@ def test_a_bad_payload_stores_nothing(db):
 	assert db.execute('SELECT count(*) FROM audit.tiles WHERE dataset_id=%s', (dataset,)).fetchone() == (0,)
 
 
+def test_a_run_stores_no_dataset_judgements(db):
+	"""Only the dataset evaluation answered about whole datasets; it is the evaluation gate now."""
+	dataset = create_dataset(db, create_user(db))
+	labels = add_labels(db, dataset)
+	version = register_version(db, version='v-no-dataset-judgements')
+	refused = create_run(db, dataset, version)
+	judgement = {'judge': 'haiku-5.5', 'verdict': 'ok'}
+	as_worker(db)
+	raises(
+		db,
+		psycopg.errors.InvalidParameterValue,
+		'SELECT audit.finish_run(%s,%s)',
+		(refused, json.dumps({'dataset_judgements': [judgement]})),
+	)
+	as_admin(db)
+	assert db.execute('SELECT status::text FROM audit.runs WHERE id=%s', (refused,)).fetchone() == ('queued',)
+	# a prediction quality run is stored as before
+	run = pq_run(db, dataset, version, labels, [tile_judgement(1, 'deadwood', 'haiku-5.5', 'ok')])
+	assert db.execute('SELECT status::text FROM audit.runs WHERE id=%s', (run,)).fetchone() == ('done',)
+	assert db.execute('SELECT count(*) FROM audit.tile_vlm_judgements WHERE run_id=%s', (run,)).fetchone() == (1,)
+	assert db.execute('SELECT count(*) FROM audit.dataset_vlm_judgements WHERE run_id=%s', (run,)).fetchone() == (0,)
+
+
 def test_only_the_audit_worker_writes_runs_and_nobody_writes_the_models_answers(db):
 	auditor, operator = create_user(db, can_audit=True), create_operator(db)
 	dataset = create_dataset(db, create_user(db))
@@ -499,7 +505,13 @@ def test_operators_queue_runs_of_the_active_version_by_hand(db):
 		return db.execute("SELECT audit.queue_runs('prediction_quality', %s, 'manual', %s)", (ids, again)).fetchone()[0]
 
 	act_as(db, auditor)
-	raises(db, psycopg.errors.InsufficientPrivilege, "SELECT audit.queue_runs('prediction_quality', ARRAY[1]::bigint[])")
+	for name in ('manual', 'prepare'):
+		raises(
+			db,
+			psycopg.errors.InsufficientPrivilege,
+			"SELECT audit.queue_runs('prediction_quality', ARRAY[1]::bigint[], %s)",
+			(name,),
+		)
 	assert queue(operator, [first, second]) == 2
 	# an open run is not queued twice, a finished one only when asked again
 	assert queue(operator, [first, second]) == 0
@@ -510,37 +522,9 @@ def test_operators_queue_runs_of_the_active_version_by_hand(db):
 	assert db.execute(
 		"SELECT count(*) FROM audit.runs WHERE version_id=%s AND queue='manual' AND status='queued'", (version_id,)
 	).fetchone()[0] == 2
+	# a check without an active version (the georeferencing check has none) queues nothing
 	act_as(db, operator)
-	raises(db, psycopg.errors.ObjectNotInPrerequisiteState, "SELECT audit.queue_runs('dataset_evaluation', ARRAY[1]::bigint[])")
-
-
-def test_a_benchmark_tick_queues_a_dataset_evaluation_run(db):
-	"""A dataset ticked into the benchmark gets its images (DT-1624): a prepare run of the active
-	version (DT-1627), unless a run is open or done. Without an active version the label is stored
-	all the same."""
-	operator = create_operator(db)
-	never, judged, unticked = (create_dataset(db, create_user(db)) for _ in range(3))
-	review = (
-		'INSERT INTO audit.dataset_human_reviews(dataset_id,check_key,decision,reviewed_by,in_benchmark) '
-		"VALUES (%s,'dataset_evaluation','keep',%s,%s)"
-	)
-
-	def runs():
-		as_admin(db)
-		return db.execute(
-			"SELECT dataset_id, queue, status FROM audit.runs WHERE check_key='dataset_evaluation' ORDER BY dataset_id"
-		).fetchall()
-
-	act_as(db, operator)
-	db.execute(review, (never, operator, True))
-	assert runs() == []
-	version_id = register_version(db, check='dataset_evaluation')
-	create_run(db, judged, version_id, check='dataset_evaluation')
-	db.execute("UPDATE audit.runs SET status='done', finished_at=now() WHERE dataset_id=%s", (judged,))
-	act_as(db, operator)
-	for dataset, ticked in ((never, True), (never, True), (judged, True), (unticked, False)):
-		db.execute(review, (dataset, operator, ticked))
-	assert runs() == [(never, 'prepare', 'queued'), (judged, 'upload', 'done')]
+	raises(db, psycopg.errors.ObjectNotInPrerequisiteState, "SELECT audit.queue_runs('georef', ARRAY[1]::bigint[])")
 
 
 def test_a_prepare_run_stores_images_and_never_counts(db):
@@ -548,25 +532,26 @@ def test_a_prepare_run_stores_images_and_never_counts(db):
 	a full run is still queued beside it, and a full run's images make it needless."""
 	operator = create_operator(db)
 	prepared, judged = create_dataset(db, create_user(db)), create_dataset(db, create_user(db))
-	register_version(db, check='dataset_evaluation')
+	register_version(db, version='v-prepare')
+	judgements = [tile_judgement(1, 'deadwood', 'haiku-5.5', 'ok')]
 
 	def queue(ids, name):
 		act_as(db, operator)
-		return db.execute("SELECT audit.queue_runs('dataset_evaluation', %s, %s)", (ids, name)).fetchone()[0]
+		return db.execute("SELECT audit.queue_runs('prediction_quality', %s, %s)", (ids, name)).fetchone()[0]
 
 	def run_of(dataset, name):
 		as_admin(db)
 		return db.execute('SELECT id FROM audit.runs WHERE dataset_id=%s AND queue=%s', (dataset, name)).fetchone()[0]
 
 	assert queue([prepared], 'prepare') == 1 and queue([prepared], 'prepare') == 0
-	finish(db, run_of(prepared, 'prepare'), images=[])
-	assert current(db, prepared, 'dataset_evaluation') is None
+	finish(db, run_of(prepared, 'prepare'), tiles=[tile(0)], images=[])
+	assert current(db, prepared) is None
 	# a full run is queued beside a prepare run and counts once done
 	assert queue([prepared], 'manual') == 1
-	full = finish(db, run_of(prepared, 'manual'), dataset_judgements=[dataset_judgement('haiku-5.5', 'ok')])
-	assert current(db, prepared, 'dataset_evaluation')[0] == full
+	full = finish(db, run_of(prepared, 'manual'), tiles=[tile(0)], tile_judgements=judgements)
+	assert current(db, prepared)[0] == full
 	assert queue([judged], 'manual') == 1
-	finish(db, run_of(judged, 'manual'), dataset_judgements=[dataset_judgement('haiku-5.5', 'ok')])
+	finish(db, run_of(judged, 'manual'), tiles=[tile(0)], tile_judgements=judgements)
 	assert queue([judged], 'prepare') == 0
 
 

@@ -20,6 +20,7 @@ export const PROCESSING_STAGES = [
 	{ label: "Embeddings", done: "is_embeddings_done", status: "embedding_processing" },
 	{ label: "Date estimate", done: "is_doy_estimation_done", status: "doy_estimation" },
 	{ label: "Georef check", done: "is_georef_check_done", status: "georef_check" },
+	{ label: "Evaluation gate", done: "is_evaluation_gate_done", status: "evaluation_gate" },
 ] as const;
 
 export type ProcessingStage = (typeof PROCESSING_STAGES)[number];

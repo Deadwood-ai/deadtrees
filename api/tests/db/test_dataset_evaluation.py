@@ -1,74 +1,288 @@
-"""The dataset evaluation's call under its rules (audit.evaluation_calls, docs/dataset-evaluation.md)."""
+"""The dataset evaluation is the evaluation gate (docs/evaluation-gate.md): the processor stores one
+score per dataset in v2_evaluation_gates, audit.evaluation_gate_output_v1 keeps it or sends it to
+review, and people decide every exclusion. Shared helpers for the gate's rows."""
 
-from api.tests.db.test_acquisition_date_estimates import as_admin, create_dataset, create_user, db  # noqa: F401
-from api.tests.db.test_audit_checks import add_rules, create_run, dataset_judgement, finish, register_version
+import json
+
+import psycopg
+
+from api.tests.db.test_acquisition_date_estimates import (  # noqa: F401
+	PROCESSOR_EMAIL,
+	act_as,
+	act_as_anon,
+	as_admin,
+	create_dataset,
+	create_user,
+	db,
+	processor_user,
+)
+from api.tests.db.test_audit_checks import SHA, create_operator, raises, register_version
+
+THRESHOLDS = {'85': 0.448, '90': 0.415, '95': 0.388}
+OUTPUT = (
+	"SELECT x ->> 'status', x ->> 'why', (x ->> 'threshold')::float, (x ->> 'target')::integer "
+	'FROM public.v2_evaluation_gates g LEFT JOIN public.v2_orthos o ON o.dataset_id = g.dataset_id '
+	'CROSS JOIN LATERAL audit.evaluation_gate_output_v1(g, o.sha256) x WHERE g.dataset_id=%s'
+)
+REVIEW = 'INSERT INTO audit.dataset_human_reviews(dataset_id,check_key,decision,reviewed_by,in_benchmark) VALUES (%s,%s,%s,%s,%s)'
 
 
-def call(db, dataset, judgements=(), **evidence):
-	version = register_version(db, 'dataset_evaluation', f'de-call-{dataset}')
-	finish(db, create_run(db, dataset, version, check='dataset_evaluation'), dataset_judgements=judgements, evidence=evidence)
+def add_ortho(db, dataset, sha=SHA):
 	as_admin(db)
-	return db.execute(
-		'SELECT decision::text, verdict::text, reason, cog_issue, thumbnail_issue FROM audit.evaluation_calls WHERE dataset_id=%s',
-		(dataset,),
-	).fetchone()
+	db.execute(
+		'INSERT INTO public.v2_orthos (dataset_id,ortho_file_name,version,ortho_file_size,bbox,sha256,ortho_upload_runtime) '
+		"VALUES (%s,'o.tif',1,1,'BOX(7.80 48.00,7.81 48.01)',%s,0.1) "
+		'ON CONFLICT (dataset_id) DO UPDATE SET sha256=excluded.sha256',
+		(dataset, sha),
+	)
 
 
-def test_the_deciding_judge_decides_and_a_fix_keeps_the_dataset(db):
-	owner = create_user(db)
-	luna = dataset_judgement('luna-medium', 'major', reason='no_trees')
-	cases = {
-		'ok': ('keep', 'ok', None, True, False),
-		'minor': ('keep', 'minor', None, True, False),
-		'major': ('exclude', 'major', 'blurry', True, False),
-		'not_assessable': (None, 'not_assessable', None, True, False),
+def gate_json(dataset, score, sha=SHA, empty=False, thresholds=THRESHOLDS, views=None, folder='a'):
+	if views is None:
+		views = [] if score is None else [{'kind': 'patch', 'score': score, 'depth': 0.5, 'window': [0, 0, 320, 320], 'image': None}]
+	return {
+		'dataset_id': dataset,
+		'model_version': 'simple_b16_nocrop_mean@2026-12-08',
+		'ortho_sha256': sha,
+		'score': score,
+		'thresholds': thresholds,
+		'empty': empty,
+		'overview_path': f'audit/evaluation_gate/{dataset}/{folder}/overview.jpg',
+		'views': views,
+		'metadata': {'device': 'cpu'},
 	}
-	for verdict, expected in cases.items():
-		dataset = create_dataset(db, owner)
-		haiku = dataset_judgement('haiku-5.5', verdict, cog=True, reason='blurry' if verdict == 'major' else None)
-		assert call(db, dataset, [luna, haiku]) == expected, verdict
-	# the call names the deciding judgement
-	assert db.execute(
-		'SELECT j.judge FROM audit.evaluation_calls c JOIN audit.dataset_vlm_judgements j ON j.id = c.judgement_id WHERE c.dataset_id=%s',
-		(dataset,),
-	).fetchone() == ('haiku-5.5',)
-	# without the deciding judge's answer nobody decides; the other judges are shown, not counted
-	assert call(db, create_dataset(db, owner), [luna]) == (None, None, None, None, None)
 
 
-def test_an_empty_cog_and_a_band_layout_that_is_no_photo_exclude_without_a_model(db):
-	owner = create_user(db)
-	assert call(db, create_dataset(db, owner), empty=True) == ('exclude', 'major', 'broken_ortho', False, False)
-	haiku = dataset_judgement('haiku-5.5', 'ok', cog=True)
-	assert call(db, create_dataset(db, owner), [haiku], band_check={'likelihood': 95}) == ('exclude', 'major', 'not_rgb', True, False)
-	# below the rules' threshold the band check only informs
-	assert call(db, create_dataset(db, owner), [haiku], band_check={'likelihood': 85}) == ('keep', 'ok', None, True, False)
+def write_gate(db, dataset, score, sha=SHA, ortho=True, replace=True, **columns):
+	"""Store a gate row the way the processor stage does (an import passes replace=False); ortho: the
+	dataset's ortho is the one scored. Returns the function's {stored, replaced_overview_path}."""
+	if ortho:
+		add_ortho(db, dataset, sha)
+	act_as(db, processor_user(db), PROCESSOR_EMAIL)
+	stored = db.execute(
+		'SELECT public.store_evaluation_gate(%s::jsonb, %s)', (json.dumps(gate_json(dataset, score, sha, **columns)), replace)
+	).fetchone()[0]
+	as_admin(db)
+	return stored
 
 
-def test_migrated_versions_keep_the_call_their_runs_recorded_until_new_rules_go_on(db):
-	"""The dataset evaluation's v1 and v2 rules (mean and spread of the models) are not worked out again:
-	"call": "recorded" reads each run's recorded call (runs.evidence.rule), as the rewrite migrated it."""
-	owner = create_user(db)
-	version = register_version(db, 'dataset_evaluation', 'de-recorded', rules={'call': 'recorded', 'band_major_at': 90})
-	datasets = {}
-	for verdict, rule in (
-		('unsure', {'verdict': 'unsure'}),
-		('minor', {'verdict': 'minor', 'fix_flags': ['cog_issue']}),
-		('major', {'verdict': 'major', 'reason': 'no_trees', 'fix_flags': []}),
-	):
-		dataset = datasets[verdict] = create_dataset(db, owner)
-		finish(
+def output(db, dataset):
+	as_admin(db)
+	return db.execute(OUTPUT, (dataset,)).fetchone()
+
+
+def decision(db, dataset):
+	as_admin(db)
+	return db.execute('SELECT decision::text, source FROM audit.evaluation_decisions WHERE dataset_id=%s', (dataset,)).fetchone()
+
+
+def outcome(db, dataset, *columns):
+	as_admin(db)
+	return db.execute(f'SELECT {", ".join(columns)} FROM audit.dataset_outcomes WHERE dataset_id=%s', (dataset,)).fetchone()
+
+
+def test_only_the_processor_stores_a_gate_and_a_rerun_replaces_it(db):
+	owner, auditor = create_user(db), create_user(db, can_audit=True)
+	dataset = create_dataset(db, owner)
+	for user in (owner, auditor, create_operator(db)):
+		act_as(db, user)
+		raises(
 			db,
-			create_run(db, dataset, version, check='dataset_evaluation'),
-			dataset_judgements=[dataset_judgement('haiku-5.5', 'ok')],
-			evidence={'rule': rule},
+			psycopg.errors.InsufficientPrivilege,
+			'SELECT public.store_evaluation_gate(%s::jsonb)',
+			(json.dumps(gate_json(dataset, 0.1)),),
 		)
-	read = 'SELECT decision::text, verdict::text, reason, cog_issue, judgement_id FROM audit.evaluation_calls WHERE dataset_id=%s'
-	assert [db.execute(read, (datasets[v],)).fetchone() for v in ('unsure', 'minor', 'major')] == [
-		(None, None, None, None, None),
-		('keep', 'minor', None, True, None),
-		('exclude', 'major', 'no_trees', False, None),
+		raises(db, psycopg.errors.InsufficientPrivilege, 'DELETE FROM public.v2_evaluation_gates')
+	assert write_gate(db, dataset, 0.9) == {'stored': True, 'replaced_overview_path': None}
+	# a rerun replaces the row and names the images of the row it replaced, so the stage removes them
+	assert write_gate(db, dataset, 0.2, sha='b' * 64, folder='b') == {
+		'stored': True,
+		'replaced_overview_path': f'audit/evaluation_gate/{dataset}/a/overview.jpg',
+	}
+	assert db.execute(
+		'SELECT round(score::numeric, 4)::float, ortho_sha256, metadata FROM public.v2_evaluation_gates WHERE dataset_id=%s', (dataset,)
+	).fetchall() == [(0.2, 'b' * 64, {'device': 'cpu'})]
+	# the stage writes no audit run
+	assert db.execute('SELECT count(*) FROM audit.runs WHERE dataset_id=%s', (dataset,)).fetchone() == (0,)
+	# a score is a probability, and only an empty or unread COG goes without one
+	act_as(db, processor_user(db), PROCESSOR_EMAIL)
+	for gate in (gate_json(dataset, 1.5), gate_json(dataset, None, views=gate_json(dataset, 0.5)['views'])):
+		raises(db, psycopg.errors.CheckViolation, 'SELECT public.store_evaluation_gate(%s::jsonb)', (json.dumps(gate),))
+
+
+def test_an_import_stores_only_where_the_dataset_has_no_row(db):
+	"""replace=False (scripts/import_evaluation_gates.py): a row the stage stored meanwhile stays as it is."""
+	scored, new = create_dataset(db, create_user(db)), create_dataset(db, create_user(db))
+	write_gate(db, scored, 0.9, folder='stage')
+	row = 'SELECT round(score::numeric, 4)::float, overview_path, updated_at FROM public.v2_evaluation_gates WHERE dataset_id=%s'
+	before = db.execute(row, (scored,)).fetchone()
+	assert write_gate(db, scored, 0.1, replace=False, folder='import') == {'stored': False, 'replaced_overview_path': None}
+	assert db.execute(row, (scored,)).fetchone() == before == (0.9, f'audit/evaluation_gate/{scored}/stage/overview.jpg', before[2])
+	assert write_gate(db, new, 0.1, replace=False, folder='import') == {'stored': True, 'replaced_overview_path': None}
+	assert db.execute(row, (new,)).fetchone()[:2] == (0.1, f'audit/evaluation_gate/{new}/import/overview.jpg')
+	# an import is the processor's write too
+	act_as(db, create_user(db, can_audit=True))
+	raises(
+		db,
+		psycopg.errors.InsufficientPrivilege,
+		'SELECT public.store_evaluation_gate(%s::jsonb, false)',
+		(json.dumps(gate_json(new, 0.1)),),
+	)
+
+
+def test_auditors_read_the_gate_and_its_owner_does_not(db):
+	owner, auditor = create_user(db), create_user(db, can_audit=True)
+	dataset = create_dataset(db, owner)
+	write_gate(db, dataset, 0.6)
+	read = 'SELECT count(*) FROM public.v2_evaluation_gates WHERE dataset_id=%s'
+	act_as(db, auditor)
+	assert db.execute(read, (dataset,)).fetchone() == (1,)
+	act_as(db, owner)
+	assert db.execute(read, (dataset,)).fetchone() == (0,)
+	act_as_anon(db)
+	raises(db, psycopg.errors.InsufficientPrivilege, read, (dataset,))
+
+
+def test_the_gate_keeps_under_the_threshold_and_sends_everything_else_to_review(db):
+	owner = create_user(db)
+	cases = {
+		'below_threshold': {'score': 0.2},
+		'at_or_above_threshold': {'score': THRESHOLDS['90']},  # the threshold itself is reviewed
+		'empty': {'score': None, 'empty': True},
+		'unscored': {'score': None},
+		'no_threshold': {'score': 0.2, 'thresholds': {'95': 0.388}},
+	}
+	for why, columns in cases.items():
+		dataset = create_dataset(db, owner)
+		write_gate(db, dataset, **columns)
+		status = 'keep' if why == 'below_threshold' else 'review'
+		threshold = None if why == 'no_threshold' else THRESHOLDS['90']
+		assert output(db, dataset) == (status, why, threshold, 90), why
+		assert outcome(db, dataset, 'evaluation_decision', 'round(evaluation_score::numeric, 4)::float', 'review_required') == (
+			'keep' if status == 'keep' else None,
+			columns['score'],
+			[] if status == 'keep' else ['evaluation'],
+		), why
+		# the Audit Review reads the gate's output with the outcome
+		assert outcome(db, dataset, "evaluation_gate ->> 'status'", "evaluation_gate ->> 'why'") == (status, why), why
+	# without a gate row there is no output and nothing to review
+	dataset = create_dataset(db, owner)
+	assert outcome(db, dataset, 'evaluation_gate', 'evaluation_score', 'review_required') == (None, None, [])
+	# a gate of an earlier ortho decides nothing until the stage scores the new one
+	write_gate(db, dataset, 0.2)
+	add_ortho(db, dataset, 'c' * 64)
+	assert output(db, dataset)[:2] == ('review', 'other_ortho')
+	assert outcome(db, dataset, 'evaluation_decision', 'review_required') == (None, ['evaluation'])
+	write_gate(db, dataset, 0.2, sha='c' * 64)
+	assert outcome(db, dataset, 'evaluation_decision', 'review_required') == ('keep', [])
+
+
+def test_people_decide_every_exclusion_and_the_gate_only_keeps(db):
+	"""A person's review of the present ortho, then the old manual audit's keep or exclude, then the gate."""
+	auditor, owner = create_user(db, can_audit=True), create_user(db)
+	gate_keeps, legacy_excluded, legacy_kept, reviewed, nothing = (create_dataset(db, owner) for _ in range(5))
+	write_gate(db, gate_keeps, 0.1)
+	write_gate(db, legacy_excluded, 0.1)
+	write_gate(db, legacy_kept, 0.9)
+	write_gate(db, reviewed, 0.1)
+	as_admin(db)
+	for dataset, kept in ((legacy_excluded, 'exclude'), (legacy_kept, 'keep')):
+		db.execute(
+			"INSERT INTO audit.legacy_decisions(dataset_id,decision,decided_at) VALUES (%s,%s,now() - interval '1 year')",
+			(dataset, kept),
+		)
+	act_as(db, auditor)
+	db.execute(REVIEW, (reviewed, 'dataset_evaluation', 'exclude', auditor, False))
+	assert [decision(db, d) for d in (gate_keeps, legacy_excluded, legacy_kept, reviewed, nothing)] == [
+		('keep', 'check'),
+		# the gate's keep never puts back a dataset people excluded
+		('exclude', 'legacy'),
+		('keep', 'legacy'),
+		('exclude', 'reviewer'),
+		None,
 	]
-	# rules with a decider re-work every call from the stored answers at once
-	db.execute('SELECT audit.activate_rules(%s)', (add_rules(db, version, {'decider': 'haiku', 'band_major_at': 90}, 'rules-v3'),))
-	assert {db.execute(read, (d,)).fetchone()[0] for d in datasets.values()} == {'keep'}
+	# the gate's review asks a person even where the old audit kept the dataset
+	assert outcome(db, legacy_kept, 'review_required') == (['evaluation'],)
+	ids = [gate_keeps, legacy_excluded, legacy_kept, reviewed, nothing]
+	assert db.execute(
+		'SELECT array_agg(i ORDER BY i) FROM audit.excluded_dataset_ids() i WHERE i = ANY(%s)', (ids,)
+	).fetchone() == (sorted([legacy_excluded, reviewed]),)
+	# nothing the gate stores ever excludes
+	assert db.execute(
+		"SELECT count(*) FROM audit.evaluation_decisions WHERE source='check' AND decision IS DISTINCT FROM 'keep'"
+	).fetchone() == (0,)
+
+
+def test_a_review_answers_the_gate_until_the_ortho_changes(db):
+	auditor, dataset = create_user(db, can_audit=True), create_dataset(db, create_user(db))
+	write_gate(db, dataset, 0.8)
+	assert decision(db, dataset) == (None, None)
+	assert outcome(db, dataset, 'review_required') == (['evaluation'],)
+	act_as(db, auditor)
+	db.execute(
+		"INSERT INTO audit.dataset_human_reviews(dataset_id,check_key,decision,cog_issue) VALUES (%s,'dataset_evaluation','keep',true)",
+		(dataset,),
+	)
+	assert outcome(db, dataset, 'review_required', 'evaluation_decision', 'evaluation_source', 'cog_issue') == (
+		[],
+		'keep',
+		'reviewer',
+		True,
+	)
+	# a new ortho: the review stops counting, and the gate scored the old one
+	add_ortho(db, dataset, 'd' * 64)
+	assert outcome(db, dataset, 'review_required', 'evaluation_decision', 'cog_issue') == (['evaluation'], None, None)
+
+
+def test_a_benchmark_tick_queues_nothing(db):
+	"""The tick used to queue a run for the dataset's images (DT-1624); the gate stage stores them."""
+	operator = create_operator(db)
+	scored, unscored = create_dataset(db, create_user(db)), create_dataset(db, create_user(db))
+	write_gate(db, scored, 0.9)
+	act_as(db, operator)
+	for dataset in (scored, unscored):
+		db.execute(REVIEW, (dataset, 'dataset_evaluation', 'keep', operator, True))
+	as_admin(db)
+	assert db.execute('SELECT count(*) FROM audit.runs WHERE dataset_id = ANY(%s)', ([scored, unscored],)).fetchone() == (0,)
+
+
+def test_the_evaluation_runs_no_model_anymore(db):
+	assert db.execute(
+		"SELECT to_regclass('audit.evaluation_calls'), to_regprocedure('internal.queue_benchmark_evaluation()'),"
+		" to_regprocedure('internal.queue_runs(text,bigint[],text,boolean)')"
+	).fetchone() == (None, None, None)
+	assert db.execute(
+		"SELECT count(*) FROM audit.check_versions WHERE check_key='dataset_evaluation' AND is_active"
+	).fetchone() == (0,)
+	assert db.execute(
+		'SELECT count(*) FROM audit.check_rules r JOIN audit.check_versions v ON v.id = r.version_id '
+		"WHERE v.check_key='dataset_evaluation' AND r.is_active"
+	).fetchone() == (0,)
+	assert 'verdict' not in {
+		r[0]
+		for r in db.execute(
+			"SELECT column_name FROM information_schema.columns WHERE table_schema='audit' AND table_name='evaluation_decisions'"
+		)
+	}
+	operator = create_operator(db)
+	act_as(db, operator)
+	raises(db, psycopg.errors.ObjectNotInPrerequisiteState, "SELECT audit.queue_runs('dataset_evaluation', ARRAY[1]::bigint[])")
+	# no version of the check can be switched on again, not even with its rules on
+	version = register_version(db, 'dataset_evaluation', 'de-again', active=False)
+	rules = db.execute('SELECT id FROM audit.check_rules WHERE version_id=%s', (version,)).fetchone()[0]
+	act_as(db, operator)
+	db.execute('SELECT audit.activate_rules(%s)', (rules,))
+	raises(db, psycopg.errors.CheckViolation, 'SELECT audit.activate_version(%s)', (version,))
+	as_admin(db)
+	raises(db, psycopg.errors.CheckViolation, 'UPDATE audit.check_versions SET is_active=true WHERE id=%s', (version,))
+
+
+def test_the_stage_is_known_to_the_processing_lists(db):
+	as_admin(db)
+	assert db.execute(
+		"SELECT public.factory_stage_position('evaluation_gate_v1'), public.factory_stage_position('evaluation_gate'),"
+		" public.factory_failure_stage('evaluation_gate_v1', null)"
+	).fetchone() == (13, 13, 'evaluation_gate')
+	dataset = create_dataset(db, create_user(db))
+	db.execute('INSERT INTO public.v2_statuses(dataset_id,is_evaluation_gate_done) VALUES (%s,true)', (dataset,))
+	assert db.execute('SELECT is_evaluation_gate_done FROM audit.review_list WHERE dataset_id=%s', (dataset,)).fetchone() == (True,)

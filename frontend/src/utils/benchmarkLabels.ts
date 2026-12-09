@@ -2,7 +2,7 @@
  * reviews ticked in_benchmark, per check and layer. A target's label is its newest review,
  * whoever gave it. */
 
-import type { IDatasetJudgement, IDatasetReview, IAuditImage, ITileJudgement, ITileReview, PredictionLayer } from "../types/auditChecks";
+import type { IAuditImage, IDatasetReview, IEvaluationGate, IGateOutput, ITileJudgement, ITileReview, PredictionLayer } from "../types/auditChecks";
 
 export type BenchmarkKey = "deadwood" | "forest_cover" | "dataset_evaluation";
 
@@ -18,8 +18,6 @@ interface ITargetBase {
 	/** the tile id on a tile benchmark, else the dataset id */
 	id: number;
 	dataset_id: number;
-	/** what the labeler sees: a tile's raw image and overlays, or a dataset's overview, thumbnail and tiles */
-	images: IAuditImage[];
 }
 
 /** A dataset of the dataset evaluation benchmark, or a random new one. */
@@ -27,12 +25,17 @@ export interface IDatasetTarget extends ITargetBase {
 	tile_id: null;
 	/** the newest dataset evaluation review; null on a random new dataset */
 	label: IDatasetReview | null;
-	models: IDatasetJudgement[];
+	/** what the labeler sees: the evaluation gate's overview and native views; null before the stage ran */
+	gate: IEvaluationGate | null;
+	/** the gate's call, shown once the dataset has a label */
+	call: IGateOutput | null;
 }
 
 /** A tile of a layer's benchmark, or a random new one. */
 export interface ITileTarget extends ITargetBase {
 	tile_id: number;
+	/** what the labeler sees: the tile's raw image and overlay */
+	images: IAuditImage[];
 	/** the newest review of the tile on the layer; null on a random new tile */
 	label: ITileReview | null;
 	models: ITileJudgement[];
@@ -74,18 +77,4 @@ export function tileImages(images: IAuditImage[], layer: PredictionLayer, labelP
 	const overlay = overlays.find((i) => i.prediction_label_id === labelPrediction) ?? overlays[0];
 	if (!overlay) return images.filter((i) => i.kind === "raw").slice(-1);
 	return images.filter((i) => i.run_id === overlay.run_id && (i.kind === "raw" || i.id === overlay.id));
-}
-
-/** The images a labeler sees of a dataset: the current dataset evaluation run's, else those of
- * the newest finished run that stored any. A benchmark tick queues a prepare run (DT-1627): it
- * stores the overview, thumbnail and tiles but no model answers, so it never becomes the current
- * run, and a dataset ticked without a full run has only its images. `runs` are the dataset's
- * finished dataset evaluation runs, newest first. */
-export function datasetImages(images: IAuditImage[], currentRun: number | undefined, runs: number[]): IAuditImage[] {
-	const of = (run: number) => images.filter((i) => i.run_id === run);
-	for (const run of currentRun === undefined ? runs : [currentRun, ...runs]) {
-		const shown = of(run);
-		if (shown.length) return shown;
-	}
-	return [];
 }

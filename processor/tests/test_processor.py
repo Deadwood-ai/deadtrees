@@ -281,6 +281,7 @@ def test_pipeline_stage_map_is_stable_and_ordered():
 		(TaskTypeEnum.embeddings_v1, 'is_embeddings_done', 'embedding_processing'),
 		(TaskTypeEnum.doy_estimation_v1, 'is_doy_estimation_done', 'doy_estimation'),
 		(TaskTypeEnum.georef_check_v1, 'is_georef_check_done', 'georef_check'),
+		(TaskTypeEnum.evaluation_gate_v1, 'is_evaluation_gate_done', 'evaluation_gate'),
 	]
 	assert PIPELINE_STAGE_MAP == expected
 

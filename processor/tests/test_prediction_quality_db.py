@@ -100,9 +100,7 @@ def test_finish_run_takes_a_run_and_a_second_run_shares_its_tile(
 			.execute()
 			.data
 		)
-		# tile answers only: the check stores no dataset verdict
 		assert len(rows) == 4 and {r['layer'] for r in rows} == {'deadwood', 'forest_cover'}
-		assert audit.table('dataset_vlm_judgements').select('id').eq('dataset_id', dataset_id).execute().data == []
 
 
 def test_the_polygons_of_a_box_come_whole_through_postgrest(

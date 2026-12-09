@@ -3,7 +3,7 @@ import { Button, Checkbox, Segmented, Select, Slider } from "antd";
 import { LeftOutlined, RightOutlined } from "@ant-design/icons";
 import type { Map as OLMap } from "ol";
 import type BaseLayer from "ol/layer/Base";
-import type { IAuditCheckEvidence, IAuditImage } from "../../../types/auditChecks";
+import type { IAuditCheckEvidence, ICheckImage } from "../../../types/auditChecks";
 import type { IGeorefCheck } from "../../../types/georefCheck";
 import { stepCrop, type CropImageKind, type IAuditSectionDef } from "../../../utils/auditChecks";
 import CropImage from "../review/CropImage";
@@ -185,7 +185,7 @@ export default function AuditCheckMap({ map, orthoLayer, measuring, section, geo
 	);
 }
 
-function ModelImage({ image, hasCrop }: { image: IAuditImage | null; hasCrop: boolean }) {
+function ModelImage({ image, hasCrop }: { image: ICheckImage | null; hasCrop: boolean }) {
 	if (!image) return <div className="text-gray-500">{hasCrop ? "No stored image for this crop." : "No stored overview; pick a crop."}</div>;
 	return <CropImage image={image} />;
 }
