@@ -699,7 +699,7 @@ test.describe("auditor local e2e", () => {
     await expect(table.locator(".ant-tag").filter({ hasText: /^OK$/ })).toBeVisible();
     await page.getByRole("button", { name: "Clear filters" }).click();
     // the gate's score: only the dataset it scored 0.62
-    await page.getByLabel("Gate score from").fill("0.5");
+    await page.getByLabel("Evaluation score from").fill("0.5");
     await expect(count).toHaveText("1 of 3 datasets");
     await expect(table.locator(".ant-tag").filter({ hasText: /^Review \(0\.62\)$/ })).toBeVisible();
     await page.getByRole("button", { name: "Clear filters" }).click();

@@ -67,7 +67,7 @@ export default function AuditListFilters({ filters, onChange, countries, stages,
 						"Any decision",
 					)}
 				</Field>
-				<Field label="Gate score">
+				<Field label="Evaluation score">
 					<span className="flex items-center gap-1" data-testid="audit-filter-score">
 						{(["scoreMin", "scoreMax"] as const).map((key, i) => (
 							<span key={key} className="flex items-center gap-1">
@@ -79,7 +79,7 @@ export default function AuditListFilters({ filters, onChange, countries, stages,
 									max={1}
 									step={0.05}
 									placeholder={i ? "to" : "from"}
-									aria-label={i ? "Gate score up to" : "Gate score from"}
+									aria-label={i ? "Evaluation score up to" : "Evaluation score from"}
 									style={{ width: 80 }}
 								/>
 							</span>
