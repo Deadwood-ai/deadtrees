@@ -22,12 +22,11 @@ from . import models, worker
 
 
 def connect():
-	from shared.db import login, use_client
+	from shared.db import login, open_client
 	from shared.settings import settings
 
 	token = login(settings.PROCESSOR_USERNAME, settings.PROCESSOR_PASSWORD)
-	with use_client(token) as client:
-		return client, token
+	return open_client(token), token  # the worker keeps it for its whole run
 
 
 def sign_in_again(client) -> str:
