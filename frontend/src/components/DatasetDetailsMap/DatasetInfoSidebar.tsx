@@ -79,10 +79,13 @@ export default function DatasetInfoSidebar({
           </Tooltip>
         </div>
 
-        <InfoRow label="Author" tooltip={`Dataset author(s): ${dataset.authors?.join(", ") || "Unknown"}${isFromGeonadir ? " (via GeoNadir)" : ""}`}>
-          <Typography.Text strong>
-            {getTruncatedAuthorDisplay(dataset.authors, isFromGeonadir)}
-          </Typography.Text>
+        <InfoRow label="Author" tooltip="Who made the dataset. Hover the names to see all of them.">
+          {/* the names are truncated: the full list shows on them */}
+          <Tooltip title={`${dataset.authors?.join(", ") || "Unknown"}${isFromGeonadir ? " (via GeoNadir)" : ""}`} placement="topRight">
+            <Typography.Text strong className="cursor-help" data-testid="dataset-authors">
+              {getTruncatedAuthorDisplay(dataset.authors, isFromGeonadir)}
+            </Typography.Text>
+          </Tooltip>
         </InfoRow>
 
         <InfoRow
