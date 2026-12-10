@@ -2,14 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useSemanticSearch } from "./useSemanticSearch";
 
-export type ArchiveSearchMode = "text" | "ai";
+export type ArchiveSearchMode = "text" | "visual";
 
 // Long enough to skip the keystrokes of one typed word, short enough that the
 // list and map still feel live once the visitor pauses.
 export const ARCHIVE_TEXT_SEARCH_DEBOUNCE_MS = 250;
 
 // URL state keeps mode/query together across links and browser history. An old
-// AI request belongs to its own actor/query cache and cannot filter text mode.
+// visual-search request belongs to its own actor/query cache and cannot filter text mode.
 //
 // The field itself is driven by local state. Router updates run as low-priority
 // transitions, so an input bound to the URL shows a stale value between
@@ -18,10 +18,10 @@ export const ARCHIVE_TEXT_SEARCH_DEBOUNCE_MS = 250;
 export function useArchiveSearch() {
   const [params, setParams] = useSearchParams();
   const mode: ArchiveSearchMode =
-    params.has("q") || params.get("search") === "ai" ? "ai" : "text";
-  const semantic = useSemanticSearch(mode === "ai");
+    params.has("q") || params.get("search") === "visual" ? "visual" : "text";
+  const semantic = useSemanticSearch(mode === "visual");
   const text = mode === "text" ? params.get("text") ?? "" : "";
-  const committed = mode === "ai" ? semantic.query ?? "" : text;
+  const committed = mode === "visual" ? semantic.query ?? "" : text;
   const [input, setInput] = useState(committed);
   const pendingWrite = useRef<ReturnType<typeof setTimeout>>();
 
@@ -45,7 +45,7 @@ export function useArchiveSearch() {
       const next = new URLSearchParams(current);
       next.delete("q");
       next.delete("text");
-      if (nextMode === "ai") next.set("search", "ai");
+      if (nextMode === "visual") next.set("search", "visual");
       else next.delete("search");
       return next;
     });
@@ -65,11 +65,11 @@ export function useArchiveSearch() {
 
   const changeInput = (value: string) => {
     setInput(value);
-    if (mode === "ai") {
+    if (mode === "visual") {
       if (!value) setParams((current) => {
         const next = new URLSearchParams(current);
         next.delete("q");
-        next.set("search", "ai");
+        next.set("search", "visual");
         return next;
       });
       return;

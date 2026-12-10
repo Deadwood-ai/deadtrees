@@ -10,7 +10,7 @@ import { installLocalSession } from "./support/localAuth";
 // (no seeded DB). Covers:
 //   1. semantic search results persist across navigate-away + browser back
 //   2. result rows are real links -> middle-click opens a new tab
-//   3. the per-orthophoto AI search disables itself when embeddings are missing
+//   3. the per-orthophoto visual search disables itself when embeddings are missing
 //   4. successful auditor searches use embed -> RPC -> analytics ordering
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -269,16 +269,16 @@ const installAuditor = async (
 
 const selectAiSearch = async (page: Page) => {
   await page.getByRole("button", { name: "Search mode" }).click();
-  await page.getByRole("menuitem", { name: "AI search", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Visual search", exact: true }).click();
   // One click must switch the mode; a dropped click is a product bug.
   await expect(
-    page.getByRole("textbox", { name: "AI search", exact: true }),
+    page.getByRole("textbox", { name: "Visual search", exact: true }),
   ).toBeVisible();
 };
 
 const runSemanticSearch = async (page: Page, query: string) => {
   await selectAiSearch(page);
-  const input = page.getByRole("textbox", { name: "AI search", exact: true });
+  const input = page.getByRole("textbox", { name: "Visual search", exact: true });
   await input.fill(query);
   await input.press("Enter");
   await expect(page.getByText(/Ranked by/)).toBeVisible();
@@ -300,7 +300,7 @@ test.describe("search UX (local)", () => {
     await page.goto("/dataset");
 
     await runSemanticSearch(page, "forest");
-    await expect(page).toHaveURL(/\/dataset\?search=ai&q=forest$/);
+    await expect(page).toHaveURL(/\/dataset\?search=visual&q=forest$/);
     const items = page.getByTestId("dataset-list-item");
     await expect(items.first()).toBeVisible();
     await expect(
@@ -344,7 +344,7 @@ test.describe("search UX (local)", () => {
     expect(searchEvents.slice(0, 2)).toEqual(["embed", "dataset-rpc"]);
     expect(loggedQueries).toHaveLength(0);
 
-    await page.getByRole("textbox", { name: "AI search", exact: true }).press("Enter");
+    await page.getByRole("textbox", { name: "Visual search", exact: true }).press("Enter");
     await expect.poll(() => embedRequests.length).toBe(2);
     // Ranking starts only after the embed response, so wait for it too.
     await expect.poll(() => rpcRequests.length).toBe(2);
@@ -359,7 +359,7 @@ test.describe("search UX (local)", () => {
     await page.goto("/dataset");
 
     await selectAiSearch(page);
-    const input = page.getByRole("textbox", { name: "AI search", exact: true });
+    const input = page.getByRole("textbox", { name: "Visual search", exact: true });
     await input.fill("forest");
     await input.press("Enter");
 
@@ -398,14 +398,14 @@ test.describe("search UX (local)", () => {
     await page.goto("/dataset");
     await page.getByRole("button", { name: "Filter list by map view" }).click();
     await selectAiSearch(page);
-    const input = page.getByRole("textbox", { name: "AI search", exact: true });
+    const input = page.getByRole("textbox", { name: "Visual search", exact: true });
     await input.fill("forest");
     await input.press("Enter");
     await expect.poll(() => started).toBe(true);
     await expect(page).toHaveURL(/q=forest$/);
 
     await input.fill("");
-    await expect(page).toHaveURL(/\/dataset\?search=ai$/);
+    await expect(page).toHaveURL(/\/dataset\?search=visual$/);
     releaseSearch();
 
     await expect(page.getByText(/Ranked by/)).toHaveCount(0);
@@ -414,7 +414,7 @@ test.describe("search UX (local)", () => {
     );
   });
 
-  test("non-auditors can run AI search without the browser writing the query log", async ({
+  test("non-auditors can run visual search without the browser writing the query log", async ({
     page,
   }) => {
     await installAuditor(page, false);
@@ -469,7 +469,7 @@ test.describe("search UX (local)", () => {
     await page.getByRole("button", { name: "Filter list by map view" }).click();
     await selectAiSearch(page);
     await page.getByTestId("dataset-search-input").fill("forest");
-    await page.getByRole("button", { name: "Run AI search" }).click();
+    await page.getByRole("button", { name: "Run visual search" }).click();
     await expect.poll(() => started).toBe(true);
     await page.getByRole("button", { name: "Search mode" }).click();
     await page.getByRole("menuitem", { name: "Text", exact: true }).click();
@@ -484,13 +484,13 @@ test.describe("search UX (local)", () => {
     await installAuditor(page);
     await page.route(`${localSupabaseUrl}/rest/v1/rpc/search_datasets_by_embedding`, route => fulfillJson(route, []));
     await page.goto("/dataset?q=no-matches");
-    await expect(page.getByRole("textbox", { name: "AI search", exact: true })).toHaveValue("no-matches");
+    await expect(page.getByRole("textbox", { name: "Visual search", exact: true })).toHaveValue("no-matches");
     await expect(page.getByText(/Ranked by.*0 matches/)).toBeVisible();
     await expect(page.getByTestId("dataset-empty-results")).toBeVisible();
     // Empty results never unmount the archive map.
     await expect(page.locator(".ol-viewport")).toHaveCount(1);
     await page.getByRole("button", { name: "Clear search" }).click();
-    await expect(page.getByRole("textbox", { name: "AI search", exact: true })).toHaveValue("");
+    await expect(page.getByRole("textbox", { name: "Visual search", exact: true })).toHaveValue("");
     await expect(page).not.toHaveURL(/q=/);
     await expect(page.getByText(/Ranked by/)).toHaveCount(0);
   });
@@ -516,7 +516,7 @@ test.describe("search UX (local)", () => {
     await popup.close();
   });
 
-  test("per-orthophoto AI search is hidden when embeddings are missing", async ({
+  test("per-orthophoto visual search is hidden when embeddings are missing", async ({
     page,
   }) => {
     await installAuditor(page);
@@ -529,12 +529,12 @@ test.describe("search UX (local)", () => {
 
     await page.goto(`/dataset/${datasetWithoutEmbeddings}?q=forest`);
     await expect(page.getByTestId("ortho-tile-search-unavailable")).toHaveText(
-      "AI search is not available for this image.",
+      "Visual search is not available for this image.",
     );
     await expect(page.getByTestId("ortho-tile-search-input")).toHaveCount(0);
   });
 
-  test("per-orthophoto AI search is enabled when embeddings exist", async ({
+  test("per-orthophoto visual search is enabled when embeddings exist", async ({
     page,
   }) => {
     await installAuditor(page);

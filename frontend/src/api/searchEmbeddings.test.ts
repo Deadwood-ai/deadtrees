@@ -12,9 +12,9 @@ vi.mock("../config", () => ({ Settings: { API_URL: "http://api.test" } }));
 import { searchDatasets } from "./searchEmbeddings";
 
 const timeout = { data: null, error: { code: "57014", message: "canceling statement due to statement timeout" } };
-const ranked = { data: [{ dataset_id: 3, similarity: 0.8, tile_count: 2 }], error: null };
+const ranked = { data: [{ dataset_id: 3, similarity: 0.8 }], error: null };
 
-describe("AI dataset search", () => {
+describe("visual dataset search", () => {
   beforeEach(() => {
     vi.stubGlobal(
       "fetch",
