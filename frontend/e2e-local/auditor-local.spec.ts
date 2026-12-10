@@ -652,7 +652,7 @@ test.describe("auditor local e2e", () => {
   });
 
   for (const canAudit of [true, false]) {
-    test(`${canAudit ? "auditor" : "non-auditor"} sees the AI search on the dataset archive`, async ({
+    test(`${canAudit ? "auditor" : "non-auditor"} sees the visual search on the dataset archive`, async ({
       page,
     }) => {
       await installAuthenticatedUser(page, { canAudit });
@@ -660,7 +660,7 @@ test.describe("auditor local e2e", () => {
       await page.goto("/dataset");
       await dismissCookieBanner(page);
 
-      // Open-vocabulary AI search is public: the mode switch is offered to
+      // Visual search is public: the mode switch is offered to
       // every visitor next to the plain location/author search.
       await expect(page.getByTestId("dataset-search-input")).toBeVisible();
       await expect(
