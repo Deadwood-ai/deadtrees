@@ -85,6 +85,8 @@ class LicenseEnum(str, Enum):
 	cc_by_nc_sa = 'CC BY-NC-SA'
 	mit = 'MIT'
 	cc_by_nc = 'CC BY-NC'
+	odc_by = 'ODC-BY'
+	odbl = 'ODbL'
 
 
 class StatusEnum(str, Enum):

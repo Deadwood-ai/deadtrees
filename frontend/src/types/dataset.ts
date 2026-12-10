@@ -147,6 +147,9 @@ export enum ILicense {
   "CC BY-SA" = "CC BY-SA",
   "CC BY-NC-SA" = "CC BY-NC-SA",
   "MIT" = "MIT",
+  "CC BY-NC" = "CC BY-NC",
+  "ODC-BY" = "ODC-BY",
+  "ODbL" = "ODbL",
 }
 
 export enum IPlatform {

@@ -331,7 +331,7 @@ def test_mixed_license_bundle_contains_every_license(auth_token, multi_test_data
 	assert 'Attribution 4.0 International' in license_text
 	assert 'Attribution-NonCommercial 4.0 International' in license_text
 	assert f'CC BY-NC: datasets {nc_dataset}' in license_text
-	assert 'CC BY-4.0' in citation and 'CC BY-NC-4.0' in citation
+	assert 'CC-BY-4.0' in citation and 'CC-BY-NC-4.0' in citation
 	licenses = dict(zip(metadata['deadtrees_id'], metadata['license']))
 	assert licenses[nc_dataset] == LicenseEnum.cc_by_nc.value
 	assert {licenses[d] for d in multi_test_datasets if d != nc_dataset} == {LicenseEnum.cc_by.value}
