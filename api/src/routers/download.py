@@ -314,7 +314,7 @@ async def _dataset_bundle_job(
 		labels = read_export_scope(client, dataset_id) if include_labels else None
 	metadata = metadata_response.data[0] if metadata_response.data else None
 
-	version = content_version([(dataset, ortho, metadata, labels)], token)
+	version = content_version([(dataset, ortho, metadata, labels)])
 	filename = get_bundle_filename(dataset_id, include_labels, include_parquet, use_original_filename, version)
 	job = prepared_job(settings.downloads_path / str(dataset_id) / filename)
 	return job, dataset, ortho, metadata, labels
@@ -410,7 +410,7 @@ async def _labels_job(dataset_id: int, token: str) -> tuple[PreparedFileJob, Exp
 	await get_accessible_dataset(dataset_id=dataset_id, token=token, kind=ExportKind.LABELS)
 	with use_client(token) as client:
 		scope = read_export_scope(client, dataset_id)
-	filename = get_labels_filename(dataset_id, labels_content_version(scope, token))
+	filename = get_labels_filename(dataset_id, labels_content_version(scope))
 	return prepared_job(settings.downloads_path / str(dataset_id) / filename), scope
 
 
@@ -559,7 +559,6 @@ async def prepare_multi_bundle(
 			label_scopes = {dataset.id: read_export_scope(client, dataset.id) for dataset, *_ in datasets_info}
 	version = content_version(
 		[(dataset, ortho, metadata, label_scopes[dataset.id] if label_scopes is not None else None) for dataset, ortho, metadata, _ in datasets_info],
-		token,
 	)
 	job_id = generate_bundle_job_id(id_list, include_labels, include_parquet, use_original_filename, version)
 	record_download_request(user.id, id_list, 'bundle')

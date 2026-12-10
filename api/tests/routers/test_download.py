@@ -2889,7 +2889,7 @@ def test_cached_restricted_bundle_is_authorized_before_it_is_recorded(private_te
 	with use_client() as db_client:
 		dataset = Dataset(**db_client.table(settings.datasets_table).select('*').eq('id', dataset_id).execute().data[0])
 		ortho = db_client.table(settings.orthos_table).select('*').eq('dataset_id', dataset_id).execute().data[0]
-	version = content_version([(dataset, ortho, None, None)], token='')
+	version = content_version([(dataset, ortho, None, None)])
 	job_id = generate_bundle_job_id([dataset_id], False, False, True, version)
 	bundle_file = settings.downloads_path / 'bundles' / f'{job_id}.zip'
 	bundle_file.parent.mkdir(parents=True, exist_ok=True)
