@@ -85,18 +85,26 @@ export const GEOREF_LABELS: Record<GeorefStatus, string> = {
   no_reference: "No reference imagery",
 };
 
+/** The check's no_reference: reference imagery almost always exists there, none matched.
+ * A person's no_reference answer keeps GEOREF_LABELS' "No reference imagery". */
+export const GEOREF_CHECK_NO_REFERENCE = "No reference matched";
+
+/** The label of a georeferencing status, worded for who set it. */
+const georefStatusLabel = (status: GeorefStatus, source: IAuditDatasetResult["georef_source"] | undefined) =>
+  status === "no_reference" && source === "check" ? GEOREF_CHECK_NO_REFERENCE : GEOREF_LABELS[status];
+
 /** A person's answers in the georeferencing step, in order. */
 export const GEOREF_ANSWERS: GeorefAnswer[] = ["passed", "not_passed", "no_reference"];
 
 const metres = (m: number) => `${m < 10 ? m.toFixed(1) : Math.round(m)} m`;
 
-/** The georeferencing output in a few words: "8.2 m offset", "Needs review", "No reference imagery". */
-export function georefText(result: Pick<IAuditDatasetResult, "georef_status" | "georef_offset_m"> | null | undefined): string {
+/** The georeferencing output in a few words: "8.2 m offset", "Needs review", "No reference matched". */
+export function georefText(result: Pick<IAuditDatasetResult, "georef_status" | "georef_offset_m" | "georef_source"> | null | undefined): string {
   const status = result?.georef_status;
   if (!status) return "Not run yet";
   const offset = result?.georef_offset_m;
   if (status === "estimated") return offset == null ? "Estimated" : `${metres(offset)} offset`;
-  return GEOREF_LABELS[status];
+  return georefStatusLabel(status, result?.georef_source);
 }
 
 /** What the check found, for the georeferencing step; null when it has not run or a person's
@@ -189,7 +197,7 @@ export function sectionStatus(id: AuditSectionId, result: IAuditDatasetResult | 
             : status === "no_reference"
               ? "todo"
               : "ok";
-      return { label: status === "estimated" ? georefText(result).replace(" offset", "") : GEOREF_LABELS[status].split(" (")[0], tone };
+      return { label: status === "estimated" ? georefText(result).replace(" offset", "") : georefStatusLabel(status, result.georef_source).split(" (")[0], tone };
     }
     case "date":
       if (result.date_replace === null) return NOT_RUN;

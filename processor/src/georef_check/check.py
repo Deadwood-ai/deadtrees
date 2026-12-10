@@ -8,12 +8,12 @@ from datetime import date
 
 import numpy as np
 
-from .evidence import RULES, RULES_VERSION, Assessment, ReferenceEvidence, combine, footprint_samples, measure_reference
+from .evidence import RULES, Assessment, ReferenceEvidence, combine, footprint_samples, measure_reference
 from .matcher import match
 from .references import fetch_references
 from .source import aoi_only, read_source
+from .versions import CheckVersion
 
-MODEL_VERSION = 'romav2.0.1'
 # a footprint centred this close (~110 m) to the equator or prime meridian has
 # lost a coordinate; a real site so close that also matches nothing is rare
 NULL_LINE_DEG = 0.001
@@ -44,7 +44,7 @@ def _to_lonlat(pairs: list[list[float]], grid) -> list[list[float]]:
 	return np.round(np.column_stack((lon_a, lat_a, lon_b, lat_b, p[:, 4:])), 7).tolist()
 
 
-def run_georef_check(cog_path: str, aoi_4326: dict | None, flight: date | None) -> GeorefCheck:
+def run_georef_check(version: CheckVersion, cog_path: str, aoi_4326: dict | None, flight: date | None) -> GeorefCheck:
 	started = time.monotonic()
 	source = read_source(cog_path, aoi_4326)
 	grid = source.grid
@@ -53,7 +53,8 @@ def run_georef_check(cog_path: str, aoi_4326: dict | None, flight: date | None) 
 	footprint, edge = footprint_samples(source.mask)
 	refs, errors = fetch_references(grid, (lon, lat), flight)
 	evidence = [
-		measure_reference(r.provider, r.group, *match(source.image, r.image), footprint, edge, grid) for r in refs
+		measure_reference(r.provider, r.group, *match(version.name, source.image, r.image), footprint, edge, grid)
+		for r in refs
 	]
 	assessment = combine(evidence)
 	retried = False
@@ -64,7 +65,7 @@ def run_georef_check(cog_path: str, aoi_4326: dict | None, flight: date | None) 
 		inside = source.mask
 		retry = []
 		for r in refs:
-			a, b, scores = match(masked, r.image)
+			a, b, scores = match(version.name, masked, r.image)
 			px = np.clip(np.rint(a).astype(int), 0, [grid.width - 1, grid.height - 1])
 			keep = inside[px[:, 1], px[:, 0]]
 			retry.append(measure_reference(r.provider, r.group, a[keep], b[keep], scores[keep], footprint, edge, grid))
@@ -81,9 +82,9 @@ def run_georef_check(cog_path: str, aoi_4326: dict | None, flight: date | None) 
 		gross = 'on_null_line'
 		assessment = Assessment('poor', 'gross', gross, None, 0, 0.0, 0.0)
 	details = {
-		'rules_version': RULES_VERSION,
+		'rules_version': version.rules_version,
 		'rules': asdict(RULES),
-		'model_version': MODEL_VERSION,
+		'model_version': version.model_version,
 		'native_m_per_px': round(source.native_m_per_px, 4),
 		'aoi_masked_retry': retried,
 		'grid_m_per_px': round(grid.metres_per_pixel(), 4),

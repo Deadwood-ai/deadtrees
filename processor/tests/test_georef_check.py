@@ -4,8 +4,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from processor.src.georef_check_v1.check import GeorefCheck
-from processor.src.georef_check_v1.evidence import (
+from processor.src.georef_check.check import GeorefCheck
+from processor.src.georef_check.evidence import (
 	Assessment,
 	Grid,
 	ReferenceEvidence,
@@ -13,7 +13,8 @@ from processor.src.georef_check_v1.evidence import (
 	footprint_samples,
 	measure_reference,
 )
-from processor.src.georef_check_v1.references import pick_wayback
+from processor.src.georef_check.references import pick_wayback
+from processor.src.georef_check.versions import V1, V2
 from processor.src.process_georef_check import check_row, flight_date
 
 # a 1400 x 1000 px grid of 0.1 m pixels near Freiburg (EPSG:3857 metres; ~0.066 m on the ground)
@@ -182,9 +183,9 @@ def test_check_row_keeps_versions_evidence_and_provider_errors():
 def _patch_check(monkeypatch, centre_lat, refs, first, retry=None):
 	"""Run check.run_georef_check on a synthetic source with fixed matcher output:
 	`first` for the unmasked pass, `retry` for the AOI-masked one."""
-	import processor.src.georef_check_v1.check as check
-	from processor.src.georef_check_v1.references import Reference
-	from processor.src.georef_check_v1.source import Source
+	import processor.src.georef_check.check as check
+	from processor.src.georef_check.references import Reference
+	from processor.src.georef_check.source import Source
 
 	half = 70.0
 	y = 6378137 * np.log(np.tan(np.pi / 4 + np.radians(centre_lat) / 2))
@@ -201,7 +202,7 @@ def _patch_check(monkeypatch, centre_lat, refs, first, retry=None):
 	)
 	calls = []
 
-	def fake_match(drone, reference):
+	def fake_match(version, drone, reference):
 		masked = bool((drone[~mask] == 127).all()) and len(calls) >= len(refs)
 		calls.append(masked)
 		return (retry if masked else first)(grid)
@@ -222,14 +223,14 @@ def _shifted(shift_m, confident=True):
 @pytest.mark.unit
 def test_an_uncertain_first_pass_is_retried_inside_the_aoi_and_kept_only_if_it_decides(monkeypatch):
 	check, calls = _patch_check(monkeypatch, 48.0, ['esri'], first=_shifted(4.0, confident=False), retry=_shifted(4.0))
-	result = check.run_georef_check('cog.tif', {'type': 'Polygon'}, None)
+	result = check.run_georef_check(V1, 'cog.tif', {'type': 'Polygon'}, None)
 	assert calls == [False, True]
 	assert (result.decision, result.details['aoi_masked_retry']) == ('good', True)
 
 	check, calls = _patch_check(
 		monkeypatch, 48.0, ['esri'], first=_shifted(4.0, confident=False), retry=_shifted(4.0, confident=False)
 	)
-	result = check.run_georef_check('cog.tif', {'type': 'Polygon'}, None)
+	result = check.run_georef_check(V1, 'cog.tif', {'type': 'Polygon'}, None)
 	assert (result.decision, result.details['aoi_masked_retry']) == ('uncertain', False)
 
 
@@ -237,13 +238,13 @@ def test_an_uncertain_first_pass_is_retried_inside_the_aoi_and_kept_only_if_it_d
 def test_lost_coordinates_need_fetched_references_that_match_nothing_on_the_null_line(monkeypatch):
 	nothing = _shifted(0.0, confident=False)
 	check, _ = _patch_check(monkeypatch, 0.0, ['esri'], first=nothing, retry=nothing)
-	assert (check.run_georef_check('cog.tif', None, None).assessment.evidence_level) == 'gross'
+	assert (check.run_georef_check(V1, 'cog.tif', None, None).assessment.evidence_level) == 'gross'
 	# a provider outage on the equator is not evidence of lost coordinates
 	check, _ = _patch_check(monkeypatch, 0.0, [], first=nothing, retry=nothing)
-	assert check.run_georef_check('cog.tif', None, None).decision == 'uncertain'
+	assert check.run_georef_check(V1, 'cog.tif', None, None).decision == 'uncertain'
 	# nor is unmatched imagery a few kilometres from the equator (closed tropical canopy)
 	check, _ = _patch_check(monkeypatch, 0.03, ['esri'], first=nothing, retry=nothing)
-	assert check.run_georef_check('cog.tif', None, None).decision == 'uncertain'
+	assert check.run_georef_check(V1, 'cog.tif', None, None).decision == 'uncertain'
 
 
 @pytest.fixture
@@ -254,7 +255,7 @@ def georef_task(test_dataset_for_processing, standardized_local_ortho, test_proc
 		id=1,
 		dataset_id=test_dataset_for_processing,
 		user_id=test_processor_user,
-		task_types=[TaskTypeEnum.cog, TaskTypeEnum.georef_check_v1],
+		task_types=[TaskTypeEnum.cog, TaskTypeEnum.georef_check_v2],
 		priority=1,
 		is_processing=False,
 		current_position=1,
@@ -270,10 +271,11 @@ def test_stage_stores_the_check_and_marks_the_dataset_done(georef_task, auth_tok
 	from shared.settings import settings
 
 	from processor.src.process_cog import process_cog
+	from processor.src.georef_check.versions import V2
 	from processor.src.process_georef_check import process_georef_check
 
 	process_cog(georef_task, settings.processing_path)
-	process_georef_check(georef_task, auth_token, settings.processing_path)
+	process_georef_check(V2, georef_task, auth_token, settings.processing_path)
 
 	with use_client(auth_token) as client:
 		check = (
@@ -288,12 +290,13 @@ def test_stage_stores_the_check_and_marks_the_dataset_done(georef_task, auth_tok
 		)
 	assert status[0]['is_georef_check_done'] is True
 	assert len(check) == 1 and check[0]['reference_evidence'], check
+	assert (check[0]['model_version'], check[0]['rules_version']) == (V2.model_version, V2.rules_version)
 
 
 @pytest.mark.unit
 def test_provider_registry_is_well_formed():
 	from shared.settings import settings
-	from processor.src.georef_check_v1.providers import REGISTRY
+	from processor.src.georef_check.providers import REGISTRY
 
 	names = [p.name for p in REGISTRY]
 	assert len(names) == len(set(names))
@@ -315,8 +318,8 @@ def test_provider_registry_is_well_formed():
 
 @pytest.mark.unit
 def test_every_keyless_mercator_tile_template_reaches_the_viewer_and_keys_stay_out():
-	from processor.src.georef_check_v1.providers import REGISTRY
-	from processor.src.georef_check_v1.references import _viewer
+	from processor.src.georef_check.providers import REGISTRY
+	from processor.src.georef_check.references import _viewer
 
 	# TMS rows and Bing quadkeys are filled in by the viewer
 	for name in ('es-pnoa-ma', 'bing-aerial'):
@@ -339,7 +342,7 @@ def test_missing_tiles_retry_up_to_two_zooms_lower():
 
 	from PIL import Image
 
-	from processor.src.georef_check_v1.references import MissingTile, mosaic
+	from processor.src.georef_check.references import MissingTile, mosaic
 
 	png = io.BytesIO()
 	Image.new('RGB', (256, 256), (90, 120, 60)).save(png, format='PNG')
@@ -352,7 +355,7 @@ def test_missing_tiles_retry_up_to_two_zooms_lower():
 		def get(self, url, params=None, timeout=None):
 			z = int(url)
 			asked.append(z)
-			return SimpleNamespace(status_code=200 if z <= self.top else 404, content=png.getvalue())
+			return SimpleNamespace(status_code=200 if z <= self.top else 404, content=png.getvalue(), headers={})
 
 	grid = Grid((870000.0, 6100000.0, 870140.0, 6100100.0), 140, 100)  # 1 m pixels: z17
 	image, z = mosaic(grid, lambda z, x, y: (str(z), None), 19, Session(top=16))
@@ -365,8 +368,8 @@ def test_missing_tiles_retry_up_to_two_zooms_lower():
 def test_wayback_lookup_runs_beside_the_providers_and_keeps_the_reference_order(monkeypatch):
 	import threading
 
-	from processor.src.georef_check_v1 import references
-	from processor.src.georef_check_v1.providers import Provider
+	from processor.src.georef_check import references
+	from processor.src.georef_check.providers import Provider
 
 	looked_up = threading.Event()
 	providers = [Provider(f'p{i}', f'g{i}', 'xyz', f'https://tiles.example/{i}/{{z}}/{{x}}/{{y}}') for i in range(3)]
@@ -402,7 +405,7 @@ def test_wayback_lookup_runs_beside_the_providers_and_keeps_the_reference_order(
 
 @pytest.mark.unit
 def test_a_wayback_release_without_imagery_at_the_zoom_is_dated_up_to_two_zooms_lower():
-	from processor.src.georef_check_v1.references import WAYBACK_CONFIG, wayback_captures
+	from processor.src.georef_check.references import WAYBACK_CONFIG, wayback_captures
 
 	# the metadata layer of a zoom answers only where the release has imagery at it
 	top = {'old': 17, 'mid': 18, 'new': 19, 'coarse': 16}
@@ -415,12 +418,12 @@ def test_a_wayback_release_without_imagery_at_the_zoom_is_dated_up_to_two_zooms_
 					str(i): {'itemTitle': f'World Imagery (Wayback {year}-06-01)', 'metadataLayerUrl': name}
 					for i, (name, year) in enumerate([('old', 2014), ('mid', 2017), ('new', 2021), ('coarse', 2023)])
 				}
-				return SimpleNamespace(json=lambda: catalog)
+				return SimpleNamespace(status_code=200, json=lambda: catalog)
 			name, layer = url.split('/')[0], int(url.split('/')[1])
 			z = 23 - layer
 			asked.append((name, z))
 			features = [{'attributes': {'SRC_DATE2': 1_500_000_000_000 + top[name]}}] if z <= top[name] else []
-			return SimpleNamespace(json=lambda: {'features': features})
+			return SimpleNamespace(status_code=200, json=lambda: {'features': features})
 
 	captures = {c['release']: c for c in wayback_captures(7.85, 47.99, 19, Session())}
 	assert [(captures[i]['zoom'], captures[i]['capture_date'] is not None) for i in range(4)] == [
@@ -434,7 +437,7 @@ def test_a_wayback_release_without_imagery_at_the_zoom_is_dated_up_to_two_zooms_
 
 @pytest.mark.unit
 def test_quadkeys_and_ellipsoidal_mercator_rows():
-	from processor.src.georef_check_v1.references import _ellipsoidal_bounds, quadkey
+	from processor.src.georef_check.references import _ellipsoidal_bounds, quadkey
 
 	assert quadkey(3, 5, 3) == '213'  # Bing's documented example
 	# EPSG:3395 northings fall ~35 km short of 3857 ones at 55°N
@@ -448,7 +451,7 @@ def test_matching_runs_at_highest_precision_and_restores_the_workers_setting(mon
 	"""The AOI stage leaves float32 matmul precision at 'high'; RoMa needs 'highest'."""
 	import torch
 
-	import processor.src.georef_check_v1.matcher as matcher
+	import processor.src.georef_check.matcher as matcher
 
 	seen = []
 
@@ -463,10 +466,10 @@ def test_matching_runs_at_highest_precision_and_restores_the_workers_setting(mon
 		def to_pixel_coordinates(self, matches, *size):
 			return torch.zeros((1, 2)), torch.zeros((1, 2))
 
-	monkeypatch.setattr(matcher, 'load_matcher', lambda: FakeRoma())
+	monkeypatch.setattr(matcher, 'load_matcher', lambda version: FakeRoma())
 	torch.set_float32_matmul_precision('high')
 	try:
-		matcher.match(np.zeros((8, 8, 3), np.uint8), np.zeros((8, 8, 3), np.uint8))
+		matcher.match('georef_check_v2', np.zeros((8, 8, 3), np.uint8), np.zeros((8, 8, 3), np.uint8))
 		assert seen == ['highest'] and torch.get_float32_matmul_precision() == 'high'
 	finally:
 		torch.set_float32_matmul_precision('highest')
@@ -507,3 +510,118 @@ def test_storing_the_check_retries_a_dns_failure(monkeypatch):
 
 	assert calls == ['store_georef_check'] * 2
 	assert delays == [1.0]
+
+
+@pytest.mark.unit
+def test_every_check_version_is_a_task_type_with_its_own_model_asset():
+	from shared.asset_manifest import GEOREF_CHECK_VERSIONS, required_processor_asset_files
+	from shared.models import TaskTypeEnum
+
+	from processor.src.georef_check.versions import VERSIONS
+
+	assert tuple(VERSIONS) == GEOREF_CHECK_VERSIONS
+	assert len({(v.model_version, v.rules_version) for v in VERSIONS.values()}) == len(VERSIONS)
+	for name in VERSIONS:
+		TaskTypeEnum(name)
+		assert f'models/{name}/romav2.safetensors' in required_processor_asset_files()
+		assert f'models/{name}/romav2.safetensors' not in required_processor_asset_files({name})
+
+
+@pytest.mark.unit
+def test_placeholder_tiles_are_missing_tiles():
+	import hashlib
+	import io
+
+	from PIL import Image
+
+	from processor.src.georef_check import references
+	from processor.src.georef_check.references import MissingTile, mosaic
+
+	png = io.BytesIO()
+	Image.new('RGB', (256, 256), (90, 120, 60)).save(png, format='PNG')
+	esri = b'x' * references.ESRI_PLACEHOLDER_BYTES
+
+	class Session:
+		def __init__(self, top, empty):
+			self.top, self.empty = top, empty
+
+		def get(self, url, params=None, timeout=None):
+			z = int(url)
+			if z <= self.top:
+				return SimpleNamespace(status_code=200, content=png.getvalue(), headers={})
+			return SimpleNamespace(status_code=200, **self.empty)
+
+	grid = Grid((870000.0, 6100000.0, 870140.0, 6100100.0), 140, 100)  # z17
+	bing = {'content': png.getvalue(), 'headers': {'X-VE-Tile-Info': 'no-tile'}}
+	assert mosaic(grid, lambda z, x, y: (str(z), None), 19, Session(16, bing))[1] == 16
+	real = hashlib.sha256(esri).hexdigest()
+	try:
+		references.ESRI_PLACEHOLDER_SHA256 = real
+		assert mosaic(grid, lambda z, x, y: (str(z), None), 19, Session(16, {'content': esri, 'headers': {}}))[1] == 16
+		with pytest.raises(MissingTile):
+			mosaic(grid, lambda z, x, y: (str(z), None), 19, Session(14, {'content': esri, 'headers': {}}))
+	finally:
+		references.ESRI_PLACEHOLDER_SHA256 = '9eafd300d61393184a4abc1d458564cfd1cd9b6f9c4e9c74687045c0a0e5b858'
+
+
+@pytest.mark.unit
+def test_a_failed_request_is_tried_once_more():
+	import requests
+
+	from processor.src.georef_check.references import _get
+
+	class Session:
+		def __init__(self, answers):
+			self.answers = list(answers)
+
+		def get(self, url, **kwargs):
+			answer = self.answers.pop(0)
+			if isinstance(answer, Exception):
+				raise answer
+			return SimpleNamespace(status_code=answer)
+
+	assert _get(Session([requests.ReadTimeout(), 200]), 'u').status_code == 200
+	assert _get(Session([504, 200]), 'u').status_code == 200
+	assert _get(Session([404]), 'u').status_code == 404  # an answer, not a failure
+	with pytest.raises(requests.ConnectionError):
+		_get(Session([requests.ConnectionError(), requests.ConnectionError()]), 'u')
+
+
+@pytest.mark.unit
+def test_a_wms_service_exception_names_its_code(monkeypatch):
+	from processor.src.georef_check import references
+	from processor.src.georef_check.providers import Provider
+
+	body = '<ServiceExceptionReport><ServiceException code="LayerNotDefined">no layer</ServiceException></ServiceExceptionReport>'
+
+	class Session:
+		def get(self, url, params=None, timeout=None):
+			return SimpleNamespace(status_code=200, headers={'content-type': 'text/xml;charset=UTF-8'}, text=body)
+
+	wms = Provider('de-bw-dop20', 'de-bw-dop20', 'wms', 'https://wms.example', wms_layers='x')
+	with pytest.raises(RuntimeError, match='render HTTP 200 text/xml;charset=UTF-8 LayerNotDefined'):
+		references._render(GRID, wms, Session())
+
+
+@pytest.mark.unit
+def test_a_failed_wayback_year_leaves_the_other_years():
+	import requests
+
+	from processor.src.georef_check.references import WAYBACK_CONFIG, wayback_captures
+
+	class Session:
+		def get(self, url, params=None, timeout=None):
+			if url == WAYBACK_CONFIG:
+				catalog = {
+					str(i): {'itemTitle': f'World Imagery (Wayback {year}-06-01)', 'metadataLayerUrl': name}
+					for i, (name, year) in enumerate([('slow', 2016), ('fine', 2020)])
+				}
+				return SimpleNamespace(status_code=200, json=lambda: catalog)
+			if url.startswith('slow'):
+				raise requests.ReadTimeout()
+			return SimpleNamespace(status_code=200, json=lambda: {'features': [{'attributes': {'SRC_DATE2': 1.5e12}}]})
+
+	captures = {c['release']: c for c in wayback_captures(7.85, 47.99, 19, Session())}
+	assert captures[0] == {'release': 0, 'capture_date': None, 'zoom': None, 'error': 'ReadTimeout'}
+	assert captures[1]['capture_date'] is not None
+

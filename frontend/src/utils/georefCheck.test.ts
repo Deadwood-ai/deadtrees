@@ -54,7 +54,7 @@ describe("georeferencing check display", () => {
   });
 
   it("has a readable name for every provider in the processor registry", () => {
-    const registry = JSON.parse(readFileSync(new URL("../../../processor/src/georef_check_v1/providers.json", import.meta.url), "utf8")) as { name: string }[];
+    const registry = JSON.parse(readFileSync(new URL("../../../processor/src/georef_check/providers.json", import.meta.url), "utf8")) as { name: string }[];
     const unnamed = registry.map((p) => p.name).filter((name) => name !== "esri" && !PROVIDER_NAMES[name]);
     expect(unnamed).toEqual([]);
     expect(describeReference(check({}), "se-lm-minkarta")).toBe("Lantmäteriet orthophoto (SE)");

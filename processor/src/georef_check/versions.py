@@ -1,0 +1,28 @@
+"""Versions of the georeferencing check.
+
+A version is a processing stage (its task type) and the model asset of the same
+name (assets/models/<name>). Every stored check records the version's matcher
+weights (model_version) and rules (rules_version), so reruns are traceable and
+rows of different versions can be told apart. No heavy imports: the processor
+reads these to pick a stage.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class CheckVersion:
+	name: str  # task type and model asset directory
+	model_version: str  # the matcher weights
+	rules_version: str
+
+
+# RoMa v2.0.1 as released
+V1 = CheckVersion('georef_check_v1', 'romav2.0.1', 'georef-rules-v1')
+# RoMa v2.0.1 fine-tuned on drone orthophotos and their reference imagery (DT-1661)
+V2 = CheckVersion('georef_check_v2', 'romav2.0.1-ft1', 'georef-rules-v2')
+
+# keep in step with shared.asset_manifest.GEOREF_CHECK_VERSIONS
+VERSIONS = {v.name: v for v in (V1, V2)}

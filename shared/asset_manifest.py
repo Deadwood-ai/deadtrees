@@ -15,10 +15,10 @@ DOY_ESTIMATION_MODEL_FILES = (
 	'dinov2_vitb14_reg4.safetensors',
 	*(f'{kind}_seed{seed}.safetensors' for kind in ('s2', 'nos2') for seed in range(5)),
 )
-# georeferencing check: the RoMa v2 matcher checkpoint and a local copy of the
-# DINOv3 hub repository its backbone code is loaded from
-GEOREF_CHECK_MODEL_DIR_NAME = 'georef_check_v1'
-GEOREF_CHECK_TASK_TYPE = 'georef_check_v1'
+# georeferencing check: per version (task type = model directory, see
+# processor/src/georef_check/versions.py) the RoMa v2 matcher checkpoint and a
+# local copy of the DINOv3 hub repository its backbone code is loaded from
+GEOREF_CHECK_VERSIONS = ('georef_check_v1', 'georef_check_v2')
 GEOREF_CHECK_MODEL_FILES = ('manifest.json', 'romav2.safetensors', 'dinov3/hubconf.py')
 # evaluation gate: the view classifier as plain arrays and CLIP ViT-B/16
 # (scripts/package_evaluation_gate_model.py)
@@ -90,8 +90,9 @@ def required_processor_asset_files(task_blacklist: set[str] | frozenset[str] = f
 	files = [f'models/{name}' for name in processor_model_checkpoint_specs(task_blacklist)]
 	if DOY_ESTIMATION_TASK_TYPE not in task_blacklist:
 		files.extend(f'models/{DOY_ESTIMATION_MODEL_DIR_NAME}/{name}' for name in DOY_ESTIMATION_MODEL_FILES)
-	if GEOREF_CHECK_TASK_TYPE not in task_blacklist:
-		files.extend(f'models/{GEOREF_CHECK_MODEL_DIR_NAME}/{name}' for name in GEOREF_CHECK_MODEL_FILES)
+	for version in GEOREF_CHECK_VERSIONS:
+		if version not in task_blacklist:
+			files.extend(f'models/{version}/{name}' for name in GEOREF_CHECK_MODEL_FILES)
 	if EVALUATION_GATE_TASK_TYPE not in task_blacklist:
 		files.extend(f'models/{EVALUATION_GATE_MODEL_DIR_NAME}/{name}' for name in EVALUATION_GATE_MODEL_FILES)
 	if METADATA_TASK_TYPE not in task_blacklist:
