@@ -189,6 +189,7 @@ def test_every_prompt_score_names_known_prompts():
 
 
 @pytest.mark.unit
+@pytest.mark.skipif(not PACKAGE.exists(), reason='scripts/ is not in the processor image')
 def test_the_exported_trees_predict_as_scikit_learn():
 	"""The packaging script's export, read back as the processor reads it, on a small model
 	trained with missing values (they follow each node's missing side)."""
