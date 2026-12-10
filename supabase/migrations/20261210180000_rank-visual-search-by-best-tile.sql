@@ -6,12 +6,14 @@
 -- forest" returned one dataset, "dead trees" 13. Every tile must stay searchable
 -- (a few fallen trees in one tile are what people look for), so instead of
 -- sampling tiles per dataset the scan walks the HNSW index in distance order and
--- keeps only the first in-AOI tile of each visible dataset, i.e. its best match,
--- until it has match_count datasets.
+-- keeps the first tiles_per_dataset in-AOI tiles of each visible dataset until it
+-- has match_count datasets. A dataset scores its best calibrated tile among
+-- those: the calibration against bg_sims can prefer a tile that is not the very
+-- closest, as the old max over the pool did.
 --
--- Tiles of datasets already found are skipped without further work, but they are
--- still scanned. hnsw.max_scan_tuples bounds that walk at the 20000 tuples that
--- callers who cannot see the nearest datasets already reach today
+-- Further tiles of datasets already found are skipped without further work, but
+-- they are still scanned. hnsw.max_scan_tuples bounds that walk at the 20000
+-- tuples that callers who cannot see the nearest datasets already reach today
 -- (20260922100000), so the worst case does not get slower. A query whose top
 -- 20000 tiles span fewer than match_count datasets returns fewer.
 BEGIN;
@@ -40,10 +42,13 @@ set plan_cache_mode = 'force_custom_plan'
 as $$
 declare
   wanted integer := least(greatest(match_count, 1), 1000);
+  tiles_per_dataset constant integer := 3;
   q vector(1024) := query_embedding::vector(1024);
   visible bigint[] := internal.search_visible_dataset_ids();
   found_datasets bigint[] := '{}';
-  best_tiles bigint[] := '{}';
+  kept_per_dataset integer[] := '{}';
+  kept_tiles bigint[] := '{}';
+  found_at integer;
   tile record;
 begin
   perform set_config('hnsw.ef_search', greatest(wanted, 100)::text, true);
@@ -61,27 +66,34 @@ begin
     order by e.embedding <=> q
     limit 20000
   loop
-    continue when tile.dataset_id = any(found_datasets);
+    found_at := array_position(found_datasets, tile.dataset_id);
+    continue when found_at is not null and kept_per_dataset[found_at] >= tiles_per_dataset;
     continue when not exists (
       select 1 from public.v2_tile_aoi_membership m
       where m.tile_id = tile.id and m.in_aoi
     );
-    found_datasets := found_datasets || tile.dataset_id;
-    best_tiles := best_tiles || tile.id;
-    exit when cardinality(found_datasets) >= wanted;
+    kept_tiles := kept_tiles || tile.id;
+    if found_at is not null then
+      kept_per_dataset[found_at] := kept_per_dataset[found_at] + 1;
+    else
+      found_datasets := found_datasets || tile.dataset_id;
+      kept_per_dataset := kept_per_dataset || 1;
+      exit when cardinality(found_datasets) >= wanted;
+    end if;
   end loop;
 
   return query
-  select ranked.dataset_id, ranked.similarity
+  select scored.dataset_id, max(scored.similarity) as similarity
   from (
     select
       e.dataset_id,
       public.tile_match_probability(1 - (e.embedding <=> q), e.bg_sims, temperature)::double precision as similarity
-    from unnest(best_tiles) as best(tile_id)
-    join public.v2_tile_embeddings e on e.id = best.tile_id
-  ) ranked
-  where ranked.similarity >= min_similarity
-  order by ranked.similarity desc;
+    from unnest(kept_tiles) as kept(tile_id)
+    join public.v2_tile_embeddings e on e.id = kept.tile_id
+  ) scored
+  group by scored.dataset_id
+  having max(scored.similarity) >= min_similarity
+  order by 2 desc;
 end;
 $$;
 

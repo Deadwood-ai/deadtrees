@@ -34,19 +34,19 @@ def archive(test_user2):
 		ids = {}
 
 		def dataset(name, access='public', tiles=()):
-			"""tiles: (cosine to QUERY, in_aoi) per tile."""
+			"""tiles: (cosine to QUERY, in_aoi[, bg_sims]) per tile."""
 			dataset_id = db.execute(
 				'INSERT INTO public.v2_datasets(user_id,file_name,license,platform,data_access) '
 				"VALUES(%s,%s,'CC BY','drone',%s) RETURNING id",
 				(test_user2, f'visual-search-{name}.tif', access),
 			).fetchone()[0]
 			db.execute('INSERT INTO public.v2_statuses(dataset_id,is_embeddings_done) VALUES(%s,true)', (dataset_id,))
-			for index, (cosine, in_aoi) in enumerate(tiles):
+			for index, (cosine, in_aoi, *bg_sims) in enumerate(tiles):
 				tile_id = db.execute(
 					'INSERT INTO public.v2_tile_embeddings'
 					'(dataset_id,geometry,embedding,pixel_x0,pixel_y0,pixel_x1,pixel_y1,bg_sims) '
-					"VALUES(%s,ST_MakeEnvelope(8,48,8.001,48.001,4326),%s::vector,0,0,512,512,'{}') RETURNING id",
-					(dataset_id, vector(cosine, 1 + (dataset_id * 7 + index) % (DIM - 1))),
+					'VALUES(%s,ST_MakeEnvelope(8,48,8.001,48.001,4326),%s::vector,0,0,512,512,%s) RETURNING id',
+					(dataset_id, vector(cosine, 1 + (dataset_id * 7 + index) % (DIM - 1)), bg_sims[0] if bg_sims else []),
 				).fetchone()[0]
 				db.execute(
 					'INSERT INTO public.v2_tile_aoi_membership(tile_id,dataset_id,in_aoi) VALUES(%s,%s,%s) '
@@ -62,6 +62,9 @@ def archive(test_user2):
 				dataset(f'small-{rank}', tiles=[(cosine, True)])
 			# Its closest tile lies outside the AOI; the dataset ranks by its best in-AOI tile.
 			dataset('outside-aoi', tiles=[(0.95, False), (0.6, True)])
+			# Calibrated against its background similarity, the closest tile is a weak
+			# match (p ~ 0.62 at temperature 50); the second closest is a near-certain one.
+			dataset('calibrated', tiles=[(0.55, True, [0.54]), (0.5, True, [0.0])])
 			dataset('private', access='private', tiles=[(0.98, True)])
 			yield ids
 		finally:
@@ -80,6 +83,7 @@ def test_each_visible_dataset_ranks_once_by_its_best_in_aoi_tile(archive):
 	by_id = {archive[name]: name for name in archive}
 	ranked = [(by_id[row['dataset_id']], round(row['similarity'], 3)) for row in rows if row['dataset_id'] in by_id]
 	assert ranked == [
+		('calibrated', 1.0),
 		('dominant', 0.99),
 		('small-0', 0.9),
 		('small-1', 0.8),
