@@ -132,7 +132,8 @@ def test_role_inventory_reads_and_effective_privileges(db):
 	# + v2_acquisition_date_estimates, acquisition_date_decisions
 	# + dataset_access_grants, dataset_access_events, v2_georef_checks, processor_hosts, processor_heartbeats
 	# + the twelve tables of the audit schema (audit.labeling_queue since DT-1644), v2_evaluation_gates
-	assert len(tables) == 74
+	# - audit.legacy_decisions, dropped (DT-1659)
+	assert len(tables) == 73
 	for schema, table, command in tables:
 		assert command == 'SELECT'
 		for privilege in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'TRIGGER', 'REFERENCES'):

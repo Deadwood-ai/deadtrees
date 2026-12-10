@@ -170,7 +170,7 @@ const datasetResults = [
   }),
   datasetResult(auditedDataset.id, {
     evaluation_decision: "keep",
-    evaluation_source: "legacy",
+    evaluation_source: "reviewer",
     aoi_exists: true,
     georef_status: "estimated",
     georef_offset_m: 4.1,

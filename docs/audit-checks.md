@@ -27,7 +27,6 @@ For the whole loop in plain words (review, benchmarks, how a change goes live), 
 | `tile_vlm_judgements` | a model's answer about one tile and layer (`deadwood`, `forest_cover`) in a run: `verdict`, `likelihood`, `problems` (`{"m1_dead_missed": {"likelihood": 80, "area_pct": 12}}`), `summary`, `raw` (keeps the error sentences as `raw.errors`) | `finish_run`; never changed |
 | `dataset_human_reviews` | a person's answer about a dataset for one check: `decision` and `exclude_reason`, `cog_issue`, `thumbnail_issue` (dataset evaluation); `georef_status` `passed`/`not_passed`/`no_reference` (georef); `date_replace` (acquisition date); `note`; `in_benchmark` | auditors, insert only |
 | `tile_human_reviews` | a person's answer about one tile and layer, on the prediction it showed (`prediction_label_id`): `verdict`, `problems` (`{"m1_dead_missed": true, "m2_dw_on_live_vegetation": "unsure"}`), `note`, `in_benchmark` | auditors, insert only |
-| `legacy_decisions` | keep or exclude of the old manual audit (`no_issues` and `ready` keep, `exclude_completely` excludes; `fixable_issues` stays out) | the rewrite migration, once |
 
 `verdict` is one vocabulary: `ok`, `minor`, `major`, `ambiguous` (no one can reliably tell
 what is right, a tile answer only) and `not_assessable` (a model could not assess it, a
@@ -47,7 +46,7 @@ review counts while the run judged the same prediction label.
 | `current_runs` | dataset and check | the run that counts and the rules to read it with: the latest done run of the active version; while a dataset waits for its rerun, its latest done run of an older version, read with that version's active rules. Its `dataset_evaluation` rows are the old model runs, history that nothing reads |
 | `tile_calls` | tile and layer of the current prediction quality run | the newest person's review on that tile, layer and prediction label; else the deciding judge's answer (`not_assessable` gives no call, `ambiguous` counts for no side) |
 | `current_dataset_human_reviews` | dataset and check | the newest review and whether it is `stale` |
-| `evaluation_decisions` | dataset | the keep or exclude that counts, first that exists: a non-stale review, the old audit's keep or exclude, the evaluation gate's keep (`audit.evaluation_gate_output_v1`); decision null where the gate asks for review and nothing else decides. Columns `decision`, `source` (`reviewer`, `legacy`, `check`), `output` (a review's issues and reason, or the gate's output), `decided_at` |
+| `evaluation_decisions` | dataset | the keep or exclude that counts, first that exists: a non-stale review, the evaluation gate's keep (`audit.evaluation_gate_output_v1`); decision null where the gate asks for review and no person decided. Columns `decision`, `source` (`reviewer`, `check`), `output` (a review's issues and reason, or the gate's output), `decided_at` |
 | `dataset_outcomes` | dataset (any processing stage) | what the Audit Review and the dataset page show: the decision and its source, the evaluation gate's score, COG and thumbnail issues (a reviewer's), the AOI, the georeferencing status (the check's `estimated`, `needs_review` or `no_reference`; a non-stale review's `passed`, `not_passed` or `no_reference` replaces it) and offset, the date (`date_replace`, `date_new`, a non-stale reviewer's answer included), phenology (read at `date_new` where the date is replaced, else at the reported date), Major/Minor/OK tile counts per layer, `in_benchmark`, and `review_required` |
 | `review_list` | dataset that is not archived | the Audit Review list: `outcome` (the dataset's `dataset_outcomes` row), the columns its tabs and filters use, the processing stages (`failed_stage` named as the factory does), user reports, pending edits, the segmentation benchmark selection and the reviewers |
 
@@ -262,7 +261,8 @@ Local QA: `scripts/qa/seed-audit-checks.py` seeds datasets with the checks
 The saved manual audits live in `dataset_audit_legacy`; `dataset_audit` is a view over
 it. They are read-only history: no role but the database owner writes them, no trigger
 runs on them, and only the legacy list page's RPCs (`get_dataset_audits_with_emails`,
-`get_dataset_audit_with_emails`) and the analyst role read them. Their keep or exclude was
-copied once into `audit.legacy_decisions`. The old date decisions
+`get_dataset_audit_with_emails`) and the analyst role read them. Their keep or exclude no
+longer counts (`20261210120000_old_manual_audit_no_longer_decides.sql`): a dataset nobody
+reviewed in the Audit Review takes the evaluation gate's call. The old date decisions
 (`acquisition_date_decisions`) are history too; `dataset_audit_suggestions` and
 `public.audit_review_queue` are gone.

@@ -60,7 +60,7 @@ const DESCRIPTIONS: Record<ListChoice, string> = {
 	edits: "Every dataset with edits to its predictions: who edited it, the suggested edits still to decide, and whether it is on the labeling queue. Not part of the audit.",
 	flags: "Every issue users reported on a dataset, with who reported it and its status. Not part of the audit.",
 	reference: "Datasets selected for the segmentation benchmark. Open one to manage its reference patches.",
-	legacy: "Read-only. The audit form saved these before the Audit Review; their decisions count as earlier evaluation decisions.",
+	legacy: "Read-only. The audit form saved these before the Audit Review; their decisions no longer count.",
 };
 
 const GROUPS: { title: string; choices: { value: ListChoice; label: string; chip: boolean }[] }[] = [

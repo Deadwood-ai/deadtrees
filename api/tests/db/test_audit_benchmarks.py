@@ -67,7 +67,7 @@ def test_a_tile_benchmark_draws_unticked_tiles_with_a_call_on_its_layer(db):
 		],
 	)
 	pq_run(db, excluded, version, add_labels(db, excluded), [tile_judgement(1, 'deadwood', 'haiku-5.5', 'ok')])
-	db.execute("INSERT INTO audit.legacy_decisions(dataset_id,decision,decided_at) VALUES (%s,'exclude',now())", (excluded,))
+	db.execute("INSERT INTO audit.dataset_human_reviews(dataset_id,check_key,decision) VALUES (%s,'dataset_evaluation','exclude')", (excluded,))
 	only(db, (dataset, excluded))
 	first, second, third = tile_ids(db, run)
 

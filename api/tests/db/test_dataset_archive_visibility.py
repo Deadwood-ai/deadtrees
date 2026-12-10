@@ -47,7 +47,7 @@ def archive_dataset(db, owner, *, access='public', archived=False, excluded=Fals
 	)
 	if excluded:
 		db.execute(
-			"INSERT INTO audit.legacy_decisions(dataset_id,decision,decided_at) VALUES (%s,'exclude',now())", (row,)
+			"INSERT INTO audit.dataset_human_reviews(dataset_id,check_key,decision) VALUES (%s,'dataset_evaluation','exclude')", (row,)
 		)
 	for source in labels:
 		db.execute(
