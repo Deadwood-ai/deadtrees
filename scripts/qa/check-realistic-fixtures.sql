@@ -10,6 +10,7 @@ begin
 		'cogs', (select count(*) from public.v2_cogs where dataset_id between 92001 and 92099),
 		'thumbnails', (select count(*) from public.v2_thumbnails where dataset_id between 92001 and 92099),
 		'metadata', (select count(*) from public.v2_metadata where dataset_id between 92001 and 92099),
+		'audits', (select count(*) from public.dataset_audit where dataset_id between 92001 and 92099),
 		'labels', (select count(*) from public.v2_labels where dataset_id between 92001 and 92099),
 		'deadwood_geometries', (
 			select count(*)
@@ -34,6 +35,7 @@ begin
 		or (counts->>'cogs')::int < 4
 		or (counts->>'thumbnails')::int < 4
 		or (counts->>'metadata')::int < 4
+		or (counts->>'audits')::int < 1
 		or (counts->>'labels')::int < 4
 		or (counts->>'deadwood_geometries')::int < 1
 		or (counts->>'forest_cover_geometries')::int < 1

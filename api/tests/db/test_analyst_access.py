@@ -36,6 +36,10 @@ def test_private_archived_ownership_audit_and_notification_reads(db):
 		(owner,),
 	).fetchone()[0]
 	db.execute(
+		"INSERT INTO public.dataset_audit_legacy (dataset_id,notes,audited_by) VALUES (%s,'Review detail',%s)",
+		(dataset, owner),
+	)
+	db.execute(
 		'INSERT INTO public.processing_notification_events '
 		'(queue_task_id,dataset_id,event_type,recipient_user_id,recipient_email,delivery_error,provider_message_id) '
 		"VALUES (987654321,%s,'processing_failed',%s,'analyst@example.invalid','Provider rejected','test-message')",
@@ -47,6 +51,9 @@ def test_private_archived_ownership_audit_and_notification_reads(db):
 		'JOIN analyst_access.accounts a ON a.id=d.user_id WHERE d.id=%s',
 		(dataset,),
 	).fetchone() == (owner, 'analyst@example.invalid', True)
+	assert db.execute(
+		'SELECT notes,audited_by FROM public.dataset_audit WHERE dataset_id=%s', (dataset,)
+	).fetchone() == ('Review detail', owner)
 	assert db.execute(
 		'SELECT recipient_email,delivery_error,provider_message_id FROM public.processing_notification_events WHERE dataset_id=%s',
 		(dataset,),
@@ -125,8 +132,8 @@ def test_role_inventory_reads_and_effective_privileges(db):
 	# + v2_acquisition_date_estimates, acquisition_date_decisions
 	# + dataset_access_grants, dataset_access_events, v2_georef_checks, processor_hosts, processor_heartbeats
 	# + the twelve tables of the audit schema (audit.labeling_queue since DT-1644), v2_evaluation_gates
-	# - dataset_audit_legacy, moved to the archive, and audit.legacy_decisions, dropped (DT-1659)
-	assert len(tables) == 72
+	# - audit.legacy_decisions, dropped (DT-1659)
+	assert len(tables) == 73
 	for schema, table, command in tables:
 		assert command == 'SELECT'
 		for privilege in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'TRIGGER', 'REFERENCES'):

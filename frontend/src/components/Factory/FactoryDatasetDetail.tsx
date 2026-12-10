@@ -341,7 +341,7 @@ export default function FactoryDatasetDetail() {
 				</SectionCard>
 			</div>
 
-			<div className="grid gap-6">
+			<div className="grid gap-6 xl:grid-cols-2">
 				<SectionCard title="Reports" count={detail.record_totals.reports ?? detail.reports.length} testId="factory-detail-reports">
 					<FactoryRecordTable
 						records={detail.reports as unknown as FactoryRecord[]}
@@ -351,6 +351,9 @@ export default function FactoryDatasetDetail() {
 						maxTextLength={220}
 						emptyText="No issue reports for this dataset."
 					/>
+				</SectionCard>
+				<SectionCard title="Audit records" count={detail.record_totals.audits ?? detail.audits.length} testId="factory-detail-audits">
+					<FactoryRecordTable records={detail.audits} emptyText="No audit record. An audit record is a review entry, not a trust verdict." />
 				</SectionCard>
 			</div>
 

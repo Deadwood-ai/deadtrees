@@ -211,6 +211,36 @@ const flagsList = () =>
     description,
   }));
 
+const audits = [
+  {
+    dataset_id: auditedDataset.id,
+    audit_date: "2026-01-03T03:04:05Z",
+    is_georeferenced: true,
+    has_valid_acquisition_date: true,
+    acquisition_date_notes: "Date is plausible",
+    has_valid_phenology: false,
+    phenology_notes: "Outside expected season",
+    deadwood_quality: "sentinel_ok",
+    deadwood_notes: "Some model noise",
+    forest_cover_quality: "great",
+    forest_cover_notes: "Tree cover looks good",
+    aoi_done: false,
+    has_cog_issue: false,
+    cog_issue_notes: null,
+    has_thumbnail_issue: false,
+    thumbnail_issue_notes: null,
+    audited_by: auditor.id,
+    notes: "Needs minor cleanup",
+    has_major_issue: null,
+    final_assessment: "fixable_issues",
+    reviewed_at: null,
+    reviewed_by: null,
+    audited_by_email: auditor.email,
+    uploaded_by_email: reporter.email,
+    reviewed_by_email: null,
+  },
+];
+
 const flags = [
   {
     id: 81,
@@ -279,6 +309,7 @@ const tileCalls = () =>
 
 let savedAnswerPayloads: Array<Record<string, unknown>> = [];
 let savedTileReviews: Array<Record<string, unknown>> = [];
+let legacyAuditWrites = 0;
 let auditLeaseCalls: Array<{ rpc: string; body: Record<string, unknown> }> = [];
 let auditWriteLeaseHeaders: Array<string | undefined> = [];
 let savedAoiPayloads: Array<Record<string, unknown>> = [];
@@ -498,6 +529,11 @@ const fulfillSupabaseRequest = async (
     return;
   }
 
+  // the legacy audit is read-only history: nothing may write it
+  if (resource === "dataset_audit" && method !== "GET" && method !== "HEAD") {
+    legacyAuditWrites += 1;
+  }
+
   await fulfillJson(route, wantsObject ? null : []);
 };
 
@@ -536,6 +572,22 @@ const fulfillRpc = async (route: Route, rpcName: string | undefined) => {
       rpcName === "claim_dataset_audit_lock"
         ? { acquired: true, expires_at: "2026-01-06T00:10:00Z" }
         : null,
+    );
+    return;
+  }
+
+  if (rpcName === "get_dataset_audits_with_emails") {
+    await fulfillJson(route, audits);
+    return;
+  }
+
+  if (rpcName === "get_dataset_audit_with_emails") {
+    const body = route.request().postDataJSON() as
+      | { p_dataset_id?: number }
+      | undefined;
+    await fulfillJson(
+      route,
+      audits.filter((audit) => audit.dataset_id === body?.p_dataset_id),
     );
     return;
   }
@@ -583,6 +635,7 @@ test.describe("auditor local e2e", () => {
   test.beforeEach(() => {
     savedAnswerPayloads = [];
     savedTileReviews = [];
+    legacyAuditWrites = 0;
     savedAoiPayloads = [];
     auditLeaseCalls = [];
     auditWriteLeaseHeaders = [];
@@ -669,6 +722,11 @@ test.describe("auditor local e2e", () => {
     await expect(flagRows.getByText(reporter.email.split("@")[0])).toBeVisible();
     await other.getByText("Segmentation Benchmark").click();
     await expect(page.getByRole("button", { name: "Generate patches" })).toBeVisible();
+
+    await other.getByText("Legacy Manual Audits").click();
+    await expect(page).toHaveURL(/view=legacy/);
+    await expect(page.getByTestId("legacy-audit-list").getByText("Fixable issues")).toBeVisible();
+    await expect(page.getByTestId("legacy-audit-list").getByText(auditor.email)).toBeVisible();
 
     await expect(page.getByText("⚙️ Processing")).toHaveCount(0);
   });
@@ -1004,6 +1062,7 @@ test.describe("auditor local e2e", () => {
       },
       { dataset_id: completeDataset.id, check_key: "georef", georef_status: "passed", note: null },
     ]);
+    expect(legacyAuditWrites).toBe(0);
   });
 });
 

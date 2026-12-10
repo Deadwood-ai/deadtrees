@@ -68,6 +68,7 @@ TABLES = [
 	('public', 'v2_evaluation_gates', IDS),
 	('public', 'v2_acquisition_date_estimates', IDS),
 	('public', 'acquisition_date_decisions', IDS),
+	('public', 'dataset_audit_legacy', IDS),
 	('audit', 'runs', PQ_RUNS),
 	('audit', 'tiles', PQ_TILES),
 	('audit', 'images', PQ_IMAGES),

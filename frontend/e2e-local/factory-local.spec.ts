@@ -190,6 +190,7 @@ const detailFor = (id: number) => {
     reports: failed
       ? [{ id: 81, flag_type: "prediction", status: "open", created_at: "2026-01-05T09:00:00Z", updated_at: null, description: "Prediction looks wrong in the north", auditor_comment: null }]
       : [],
+    audits: [],
     corrections: [],
     correction_total: 0,
   };
@@ -839,6 +840,7 @@ test.describe("factory local e2e", () => {
     await expect(page.getByTestId("factory-detail-publications")).toContainText("No publication record links to this dataset.");
     await expect(page.getByTestId("factory-detail-reports")).toContainText("Prediction looks wrong in the north");
     await expect(page.getByTestId("factory-detail-outputs")).toContainText("No map image record.");
+    await expect(page.getByTestId("factory-detail-audits")).toContainText("No audit record");
 
     await page.getByTestId("factory-detail-select").click();
     await expect(page.getByTestId("factory-selection-tray")).toContainText("1 selected");

@@ -1,14 +1,14 @@
--- The old manual audit goes (DT-1659): the dataset evaluation is a person's review, else the
--- evaluation gate.
+-- The old manual audit no longer decides (DT-1659): the dataset evaluation is a person's
+-- review, else the evaluation gate.
 --
--- - audit.evaluation_decisions no longer reads the old manual audit's keep or exclude
---   (audit.legacy_decisions, copied once from public.dataset_audit_legacy), and that table
---   goes. A dataset nobody reviewed in the Audit Review takes the gate's call: keep, or
---   review by a person. Every live dataset the old audit excluded has a reviewer's answer
---   since, which still counts; only archived datasets lose an old exclude.
--- - The saved manual audits move to the archive schema, which no API role can read: the
---   public.dataset_audit view over them, the legacy list's RPCs and the Factory's audit
---   records go. Reviews marked for the benchmark are audit.dataset_human_reviews and stay.
+-- audit.evaluation_decisions no longer reads the old manual audit's keep or exclude
+-- (audit.legacy_decisions, copied once from public.dataset_audit_legacy), and that table
+-- goes. A dataset nobody reviewed in the Audit Review takes the gate's call: keep, or review
+-- by a person. Every live dataset the old audit excluded has a reviewer's answer since, which
+-- still counts; only archived datasets lose an old exclude. public.factory_dataset, which
+-- listed them among a dataset's audit records, no longer reads them. The saved manual audits stay as
+-- read-only history (public.dataset_audit_legacy, the view public.dataset_audit and the
+-- Legacy Manual Audits list).
 set local lock_timeout = '5s';
 
 -- ---------------------------------------------------------------------------
@@ -40,18 +40,15 @@ from (
 ) d
 order by d.dataset_id, d.priority;
 
-drop table audit.legacy_decisions;
-
--- ---------------------------------------------------------------------------
--- The saved manual audits move to the archive
--- ---------------------------------------------------------------------------
-
-drop function public.get_dataset_audits_with_emails();
-drop function public.get_dataset_audit_with_emails(integer);
-
--- As 20260924100000_factory_retained_outcomes.sql wrote it, without the audit records.
-create or replace function public.factory_dataset(p_dataset_id bigint)
-returns jsonb language plpgsql stable security definer set search_path = '' set jit=off as $$
+-- The Factory's dataset page lists a dataset's evaluation reviews; the old audit's decisions
+-- leave it. As 20261126120400_detach_legacy_audit_writes.sql wrote it otherwise.
+CREATE OR REPLACE FUNCTION public.factory_dataset(p_dataset_id bigint)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+ SET jit TO 'off'
+AS $function$
 declare dataset jsonb; result jsonb;
 begin
   if not public.can_operate() then raise exception 'Factory operator permission required' using errcode='42501'; end if;
@@ -89,6 +86,11 @@ begin
       select id,concat_ws(', ',case when is_ortho_mosaic_issue then 'orthomosaic' end,case when is_prediction_issue then 'prediction' end) as flag_type,
       status,created_at,updated_at,left(description,4000) as description,left(auditor_comment,2000) as auditor_comment
       from public.dataset_flags where dataset_id=p_dataset_id order by created_at desc,id desc limit 200) f),'[]'::jsonb),
+    'audit_decision',(select to_jsonb(e) from audit.evaluation_decisions e where e.dataset_id=p_dataset_id),
+    'audits',coalesce((select jsonb_agg(to_jsonb(a)) from (
+      select created_at,decision,'reviewer' as source,left(coalesce(exclude_reason||': ','')||coalesce(note,''),4000) as notes
+      from audit.dataset_human_reviews where dataset_id=p_dataset_id and check_key='dataset_evaluation'
+      order by created_at desc,id desc limit 200) a),'[]'::jsonb),
     'corrections',coalesce((select jsonb_agg(to_jsonb(c)) from (select id,layer_type,operation,created_at,review_status,reviewed_at
       from public.v2_geometry_corrections where dataset_id=p_dataset_id order by created_at desc,id desc limit 200) c),'[]'::jsonb),
     'record_totals',jsonb_build_object('queue',(select count(*) from public.v2_queue where dataset_id=p_dataset_id),
@@ -98,22 +100,12 @@ begin
       'raw_images',(select count(*) from public.v2_raw_images where dataset_id=p_dataset_id),
       'notifications',(select count(*) from public.processing_notification_events where dataset_id=p_dataset_id),
       'reports',(select count(*) from public.dataset_flags where dataset_id=p_dataset_id),
+      'audits',(select count(*) from audit.dataset_human_reviews where dataset_id=p_dataset_id and check_key='dataset_evaluation'),
       'publications',(select count(*) from public.jt_data_publication_datasets where dataset_id=p_dataset_id)),
     'correction_total',(select count(*) from public.v2_geometry_corrections where dataset_id=p_dataset_id)
   ) into result;
   return result;
 end;
-$$;
+$function$;
 
-drop view public.dataset_audit;
-
-create schema archive;
-revoke all on schema archive from public, anon, authenticated, service_role;
-comment on schema archive is 'Records kept for reference that nothing reads; not exposed through the API';
-
-alter table public.dataset_audit_legacy set schema archive;
-drop policy analyst_select on archive.dataset_audit_legacy;
-drop policy "Dataset audit select for auditors" on archive.dataset_audit_legacy;
-revoke all on archive.dataset_audit_legacy from public, anon, authenticated, service_role, analyst;
-comment on table archive.dataset_audit_legacy is
-	'The manual audits saved before the Audit Review (until November 2026); their keep or exclude no longer counts';
+drop table audit.legacy_decisions;

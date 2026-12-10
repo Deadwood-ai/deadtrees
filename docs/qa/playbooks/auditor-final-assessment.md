@@ -22,7 +22,7 @@ or confirm AOI state where required, and persist final assessment locally.
 - `qa-full` fixtures are seeded.
 - Sign in as `qa-auditor-local@example.com`.
 - Dataset `91001` is complete and not yet audited.
-- This playbook owns local mutations for `audit.dataset_human_reviews`, `v2_statuses`, and
+- This playbook owns local mutations for `dataset_audit`, `v2_statuses`, and
   related audit side effects.
 
 ## Steps
@@ -37,7 +37,7 @@ or confirm AOI state where required, and persist final assessment locally.
 5. Draw an AOI if the UI requires it.
 6. Save the audit.
 7. Verify the UI reports a successful save.
-8. Query local DB to confirm `audit.dataset_human_reviews` and status/audit fields changed.
+8. Query local DB to confirm `dataset_audit` and status/audit fields changed.
 
 ## Expected Observations
 

@@ -258,9 +258,11 @@ Local QA: `scripts/qa/seed-audit-checks.py` seeds datasets with the checks
 
 ## The saved audits
 
-The manual audits saved before the Audit Review (until November 2026) live in
-`archive.dataset_audit_legacy`, which no API role can read. Their keep or exclude no longer
-counts (`20261210120000_drop_the_old_manual_audit.sql`): a dataset nobody reviewed in the
-Audit Review takes the evaluation gate's call. The old date decisions
+The saved manual audits live in `dataset_audit_legacy`; `dataset_audit` is a view over
+it. They are read-only history: no role but the database owner writes them, no trigger
+runs on them, and only the legacy list page's RPCs (`get_dataset_audits_with_emails`,
+`get_dataset_audit_with_emails`) and the analyst role read them. Their keep or exclude no
+longer counts (`20261210120000_old_manual_audit_no_longer_decides.sql`): a dataset nobody
+reviewed in the Audit Review takes the evaluation gate's call. The old date decisions
 (`acquisition_date_decisions`) are history too; `dataset_audit_suggestions` and
 `public.audit_review_queue` are gone.

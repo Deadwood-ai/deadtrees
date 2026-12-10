@@ -105,6 +105,7 @@ def fetch(db_url: str, ids: list[int]) -> dict[str, list[dict[str, Any]]]:
                    s.is_ortho_done, s.is_cog_done, s.is_thumbnail_done,
                    s.is_deadwood_done, s.is_forest_cover_done, s.is_metadata_done,
                    s.is_combined_model_done,
+                   exists(select 1 from dataset_audit a where a.dataset_id = d.id) as is_audited,
                    s.has_error,
                    s.is_in_audit, o.ortho_file_size, o.bbox::text as bbox,
                    c.cog_path, c.cog_file_size,
@@ -168,6 +169,19 @@ def fetch(db_url: str, ids: list[int]) -> dict[str, list[dict[str, Any]]]:
             order by dataset_id, created_at, id
             """,
         ),
+        "audits": psql_json(
+            db_url,
+            f"""
+            select dataset_id as source_dataset_id, is_georeferenced,
+                   has_valid_acquisition_date, has_valid_phenology,
+                   deadwood_quality::text, forest_cover_quality::text,
+                   aoi_done, has_cog_issue, has_thumbnail_issue,
+                   has_major_issue, final_assessment, reviewed_at
+            from dataset_audit
+            where dataset_id in ({id_sql})
+            order by dataset_id
+            """,
+        ),
         "flags": psql_json(
             db_url,
             f"""
@@ -221,6 +235,7 @@ def render_sql(data: dict[str, list[dict[str, Any]]], id_map: dict[int, int], as
         "",
         "delete from public.dataset_flag_status_history where flag_id in (select id from public.dataset_flags where dataset_id between 92001 and 92099);",
         "delete from public.dataset_flags where dataset_id between 92001 and 92099;",
+        "delete from public.dataset_audit where dataset_id between 92001 and 92099;",
         "delete from public.v2_geometry_corrections where dataset_id between 92001 and 92099;",
         "delete from public.v2_deadwood_geometries where label_id in (select id from public.v2_labels where dataset_id between 92001 and 92099);",
         "delete from public.v2_forest_cover_geometries where label_id in (select id from public.v2_labels where dataset_id between 92001 and 92099);",
@@ -360,6 +375,23 @@ def render_sql(data: dict[str, list[dict[str, Any]]], id_map: dict[int, int], as
     if correction_rows:
         lines += ["insert into public.v2_geometry_corrections (id, geometry_id, layer_type, label_id, dataset_id, operation, original_geometry_id, user_id, session_id, review_status, reviewed_by, reviewed_at)", "values", ",\n".join(correction_rows) + ";", ""]
 
+    audit_rows = []
+    for audit in data["audits"]:
+        local_dataset = id_map[int(audit["source_dataset_id"])]
+        audit_rows.append("(" + ", ".join([
+            str(local_dataset), qb(audit.get("is_georeferenced")),
+            qb(audit.get("has_valid_acquisition_date")), q("Sanitized QA audit from public production sample."),
+            qb(audit.get("has_valid_phenology")), q("Sanitized QA audit from public production sample."),
+            q(audit.get("deadwood_quality") or "sentinel_ok"), q("Sanitized QA audit from public production sample."),
+            q(audit.get("forest_cover_quality") or "sentinel_ok"), q("Sanitized QA audit from public production sample."),
+            qb(audit.get("aoi_done")), qb(audit.get("has_cog_issue")), qb(audit.get("has_thumbnail_issue")),
+            q(AUDITOR_ID), q(f"QA realistic audit based on production dataset {audit['source_dataset_id']}."),
+            qb(audit.get("has_major_issue")), q(audit.get("final_assessment") or "no_major_issues"),
+            q(audit.get("reviewed_at")) if audit.get("reviewed_at") else "null", q(AUDITOR_ID),
+        ]) + ")")
+    if audit_rows:
+        lines += ["insert into public.dataset_audit (dataset_id, is_georeferenced, has_valid_acquisition_date, acquisition_date_notes, has_valid_phenology, phenology_notes, deadwood_quality, deadwood_notes, forest_cover_quality, forest_cover_notes, aoi_done, has_cog_issue, has_thumbnail_issue, audited_by, notes, has_major_issue, final_assessment, reviewed_at, reviewed_by)", "values", ",\n".join(audit_rows) + ";", ""]
+
     flag_rows = []
     for index, flag in enumerate(data["flags"], start=1):
         flag_rows.append("(" + ", ".join([
@@ -448,6 +480,7 @@ def main() -> int:
         "label_count": len(data["labels"]),
         "geometry_count": len(data["geometries"]),
         "correction_count": len(data["corrections"]),
+        "audit_count": len(data["audits"]),
         "flag_count": len(data["flags"]),
     }, indent=2) + "\n", encoding="utf-8")
     print(f"Wrote {seed_file}")
