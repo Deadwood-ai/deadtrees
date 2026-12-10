@@ -1,6 +1,6 @@
 import type { IGeorefCheck, IGeorefReferenceEvidence } from "../types/georefCheck";
 
-// Readable names for the registry (processor/src/georef_check_v1/providers.json);
+// Readable names for the registry (processor/src/georef_check/providers.json);
 // georefCheck.test.ts checks that every registry entry has one.
 export const PROVIDER_NAMES: Record<string, string> = {
   maptiler: "MapTiler satellite",

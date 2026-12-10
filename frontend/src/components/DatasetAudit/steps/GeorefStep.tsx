@@ -61,7 +61,7 @@ export default function GeorefStep({ check, result }: GeorefStepProps) {
 	return (
 		<div className="flex flex-col gap-2" data-testid="audit-georef-step">
 			{sentence && <div className="text-xs text-gray-700">{sentence}</div>}
-			{check ? <GeorefFacts check={check} /> : <div className="text-xs text-gray-500">No georeferencing check yet (processing stage georef_check_v1).</div>}
+			{check ? <GeorefFacts check={check} /> : <div className="text-xs text-gray-500">No georeferencing check yet (processing stage georef_check_v2).</div>}
 			<div>
 				<StepHeading>Your answer (optional)</StepHeading>
 				<Form.Item name="georefStatus" className="mb-1">

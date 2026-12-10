@@ -53,6 +53,7 @@ STAGE_KEY_ALIASES = {
 	'embeddings_v1': 'embedding_processing',
 	'doy_estimation_v1': 'doy_estimation',
 	'georef_check_v1': 'georef_check',
+	'georef_check_v2': 'georef_check',
 	'evaluation_gate_v1': 'evaluation_gate',
 	'processing': 'unknown',
 }

@@ -3,6 +3,7 @@ import signal
 import sys
 import docker
 import socket
+from functools import partial
 from pathlib import Path
 from processor.src.process_geotiff import process_geotiff
 from processor.src.process_odm import process_odm
@@ -25,6 +26,7 @@ from .process_aoi_segmentation import process_aoi_segmentation
 from .process_embeddings import process_embeddings
 from .process_doy_estimation import process_doy_estimation
 from .process_evaluation_gate import process_evaluation_gate
+from .georef_check.versions import V1, V2
 from .process_georef_check import process_georef_check
 from .process_metadata import process_metadata
 from .exceptions import AuthenticationError, ProcessingError
@@ -206,6 +208,7 @@ PIPELINE_STAGE_MAP = [
 	(TaskTypeEnum.embeddings_v1, 'is_embeddings_done', 'embedding_processing'),
 	(TaskTypeEnum.doy_estimation_v1, 'is_doy_estimation_done', 'doy_estimation'),
 	(TaskTypeEnum.georef_check_v1, 'is_georef_check_done', 'georef_check'),
+	(TaskTypeEnum.georef_check_v2, 'is_georef_check_done', 'georef_check'),
 	(TaskTypeEnum.evaluation_gate_v1, 'is_evaluation_gate_done', 'evaluation_gate'),
 ]
 
@@ -412,7 +415,8 @@ def _finalize_failure(token: str, task: QueueTask, stage: str | None, message: s
 # standardized ortho), so it can be rerun on its own for every dataset.
 EVIDENCE_STAGES = (
 	(TaskTypeEnum.doy_estimation_v1, process_doy_estimation, LogCategory.DOY, 'acquisition-date estimation', 'doy_estimation'),
-	(TaskTypeEnum.georef_check_v1, process_georef_check, LogCategory.GEOREF, 'georeferencing check', 'georef_check'),
+	(TaskTypeEnum.georef_check_v1, partial(process_georef_check, V1), LogCategory.GEOREF, 'georeferencing check', 'georef_check'),
+	(TaskTypeEnum.georef_check_v2, partial(process_georef_check, V2), LogCategory.GEOREF, 'georeferencing check', 'georef_check'),
 	(TaskTypeEnum.evaluation_gate_v1, process_evaluation_gate, LogCategory.EVALUATION_GATE, 'evaluation gate', 'evaluation_gate'),
 )  # fmt: skip
 

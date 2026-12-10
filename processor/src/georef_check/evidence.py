@@ -25,8 +25,6 @@ import numpy as np
 from pyproj import Geod, Transformer
 from scipy.spatial import cKDTree
 
-RULES_VERSION = 'georef-rules-v1'
-
 
 @dataclass(frozen=True)
 class Rules:

@@ -176,8 +176,8 @@ class Settings(BaseSettings):
 	SENTINEL2_S3_ACCESS_KEY_ID: str = ''
 	SENTINEL2_S3_SECRET_ACCESS_KEY: str = ''
 
-	# Optional satellite references of the georeferencing check (georef_check_v1)
-	# besides the keyless ones in processor/src/georef_check_v1/providers.py.
+	# Optional satellite references of the georeferencing check (every version)
+	# besides the keyless ones in processor/src/georef_check/providers.py.
 	MAPTILER_API_KEY: str = ''
 	MAPBOX_ACCESS_TOKEN: str = ''
 	AZURE_MAPS_KEY: str = ''

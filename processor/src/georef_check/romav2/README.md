@@ -1,6 +1,6 @@
 # RoMa v2 (vendored)
 
-Dense image matcher used by the georeferencing check (`georef_check_v1`).
+Dense image matcher used by the georeferencing check (`georef_check_v1`, `georef_check_v2`).
 Source: https://github.com/Parskatt/RoMaV2 at commit `95c9968` (v2.0.1), MIT
 license (see `LICENSE`). Only the inference modules are copied; benchmarks,
 visualisation and the package logger setup are left out.
@@ -24,4 +24,5 @@ Changes from upstream:
   is unchanged.
 
 Both the checkpoint and the DINOv3 repository copy ship as the
-`models/georef_check_v1` processor asset (`scripts/package_georef_check_model.py`).
+`models/georef_check_v1` and `models/georef_check_v2` (fine-tuned weights) processor assets
+(`scripts/package_georef_check_model.py`).
