@@ -224,13 +224,16 @@ def test_authorization_visibility_and_aoi(replacement):
 	assert ranked(r) and ranked(r, r['auditor']) and ranked(r, r['user'])
 	# Audit-excluded datasets leave the public surface; the owner still sees them.
 	r['db'].execute(
-		"INSERT INTO audit.legacy_decisions(dataset_id,decision,decided_at) VALUES (%s,'exclude',now())",
+		"INSERT INTO audit.dataset_human_reviews(dataset_id,check_key,decision) VALUES (%s,'dataset_evaluation','exclude')",
 		(r['dataset'],),
 	)
 	assert search_anonymous(r) == [] and search(r) == []
 	assert not ranked(r) and not ranked(r, r['auditor'])
 	assert len(search(r, r['user'])) == 1 and ranked(r, r['user'])
-	r['db'].execute("DELETE FROM audit.legacy_decisions WHERE dataset_id=%s", (r['dataset'],))
+	r['db'].execute(
+		"INSERT INTO audit.dataset_human_reviews(dataset_id,check_key,decision) VALUES (%s,'dataset_evaluation','keep')",
+		(r['dataset'],),
+	)
 	assert ranked(r)
 	r['db'].execute("UPDATE public.v2_datasets SET data_access='private' WHERE id=%s", (r['dataset'],))
 	assert search(r) == [] and not ranked(r, r['auditor'])

@@ -118,16 +118,16 @@ describe("the list's Evaluation cell", () => {
 		expect(evaluationCell(empty)).toMatchObject({ label: "Review", score: "empty" });
 	});
 
-	it("puts the gate's score beside a person's or the old audit's decision", () => {
+	it("puts the gate's score beside a person's decision", () => {
 		const cell = evaluationCell(result({ evaluation_decision: "keep", evaluation_source: "reviewer", evaluation_score: 0.93, evaluation_gate: review }));
 		expect(cell).toMatchObject({ label: "OK", tone: "keep", score: "0.93", scoreAside: true });
 		expect(cell?.tooltip).toBe("Decided by a reviewer. Evaluation gate: review, score 0.93, review at ≥ 0.41");
-		expect(evaluationCell(result({ evaluation_decision: "exclude", evaluation_source: "legacy", evaluation_score: null, evaluation_gate: null }))).toEqual({
+		expect(evaluationCell(result({ evaluation_decision: "exclude", evaluation_source: "reviewer", evaluation_score: null, evaluation_gate: null }))).toEqual({
 			label: "Exclude",
 			tone: "exclude",
 			score: null,
 			scoreAside: true,
-			tooltip: "Decided by an earlier manual audit",
+			tooltip: "Decided by a reviewer",
 		});
 	});
 

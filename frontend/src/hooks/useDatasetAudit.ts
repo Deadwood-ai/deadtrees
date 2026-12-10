@@ -31,57 +31,6 @@ export interface CogMetadata {
   cog_info: Record<string, unknown> | null;
 }
 
-type LegacyQuality = "great" | "sentinel_ok" | "bad";
-
-/** A saved manual audit (dataset_audit_legacy, read through the dataset_audit view). Nothing
- * writes these any more; the Audit Review page lists them as read-only history. */
-export interface DatasetAuditUserInfo {
-  dataset_id: number;
-  audit_date: string | null;
-  is_georeferenced: boolean | null;
-  has_valid_acquisition_date: boolean | null;
-  acquisition_date_notes: string | null;
-  has_valid_phenology: boolean | null;
-  phenology_notes: string | null;
-  deadwood_quality: LegacyQuality | null;
-  deadwood_notes: string | null;
-  forest_cover_quality: LegacyQuality | null;
-  forest_cover_notes: string | null;
-  aoi_done: boolean | null;
-  has_cog_issue: boolean | null;
-  cog_issue_notes: string | null;
-  has_thumbnail_issue: boolean | null;
-  thumbnail_issue_notes: string | null;
-  audited_by: string | null;
-  audited_by_email: string | null;
-  uploaded_by_email: string | null;
-  has_major_issue: boolean | null;
-  final_assessment: "no_issues" | "fixable_issues" | "exclude_completely" | null;
-  notes: string | null;
-  // Review workflow fields
-  reviewed_at: string | null;
-  reviewed_by: string | null;
-  reviewed_by_email: string | null;
-  accept_suggested_acquisition_date?: boolean | null;
-}
-
-/** Every saved manual audit with emails (auditors only), read-only history. */
-export function useLegacyDatasetAudits() {
-  const { user } = useAuth();
-  const { canAudit } = useCanAudit();
-
-  return useQuery({
-    queryKey: ["legacy-dataset-audits"],
-    queryFn: async () => {
-      const { data, error } = await supabase.rpc("get_dataset_audits_with_emails");
-
-      if (error) throw error;
-      return (data || []) as DatasetAuditUserInfo[];
-    },
-    enabled: !!user?.id && canAudit,
-  });
-}
-
 // Auditor-only: get contributor emails for all datasets
 export function useDatasetContributors() {
   const { user } = useAuth();

@@ -8,7 +8,6 @@ delete from public.dataset_flag_status_history where flag_id in (
 	select id from public.dataset_flags where dataset_id between 91001 and 91099
 );
 delete from public.dataset_flags where dataset_id between 91001 and 91099;
-delete from public.dataset_audit where dataset_id between 91001 and 91099;
 delete from public.v2_geometry_corrections where dataset_id between 91001 and 91099;
 delete from public.v2_deadwood_geometries where label_id in (
 	select id from public.v2_labels where dataset_id between 91001 and 91099
@@ -312,45 +311,6 @@ values
 	(91002, '{"qa": true, "gadm": {"admin_level_1": "Germany", "admin_level_2": "Hesse", "admin_level_3": "QA Audited Forest"}, "biome": {"biome_name": "Temperate Broadleaf and Mixed Forests"}}'::jsonb, 1, 0.1),
 	(91003, '{"qa": true, "gadm": {"admin_level_1": "Germany", "admin_level_2": "Private QA", "admin_level_3": "QA Contributor Forest"}, "biome": {"biome_name": "Temperate Broadleaf and Mixed Forests"}}'::jsonb, 1, 0.1),
 	(91004, '{"qa": true, "gadm": {"admin_level_1": "Germany", "admin_level_2": "Error QA", "admin_level_3": "QA Processing Forest"}, "biome": {"biome_name": "Temperate Broadleaf and Mixed Forests"}}'::jsonb, 1, 0.1);
-
-insert into public.dataset_audit (
-	dataset_id,
-	is_georeferenced,
-	has_valid_acquisition_date,
-	acquisition_date_notes,
-	has_valid_phenology,
-	phenology_notes,
-	deadwood_quality,
-	deadwood_notes,
-	forest_cover_quality,
-	forest_cover_notes,
-	aoi_done,
-	has_cog_issue,
-	has_thumbnail_issue,
-	audited_by,
-	notes,
-	has_major_issue,
-	final_assessment
-)
-values (
-	91002,
-	true,
-	true,
-	'QA acquisition date looks plausible.',
-	true,
-	'QA phenology accepted.',
-	'sentinel_ok',
-	'QA deadwood prediction is usable.',
-	'great',
-	'QA forest cover is good.',
-	false,
-	false,
-	false,
-	'00000000-0000-4000-8000-00000000a002',
-	'QA audited fixture.',
-	false,
-	'no_major_issues'
-);
 
 insert into public.dataset_flags (
 	dataset_id,

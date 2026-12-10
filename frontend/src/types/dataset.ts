@@ -88,8 +88,7 @@ export interface IDataset {
   // Computed server-side in v2_full_dataset_view (see phenology_probability_at).
   phenology_probability?: number | null;
 
-  // The dataset evaluation's decision (Audit Review): a reviewer's, an earlier manual audit's or
-  // the check's. Only "exclude" hides a dataset; predictions are never hidden by the audit.
+  // The dataset evaluation's decision (Audit Review): a reviewer's or the evaluation gate's. Only "exclude" hides a dataset; predictions are never hidden by the audit.
   audit_decision?: EvaluationDecision | null;
 }
 

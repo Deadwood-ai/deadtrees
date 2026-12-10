@@ -30,7 +30,7 @@ export const REVIEW_ITEM_LABELS: Record<ReviewItem, string> = {
 export const DECISION_LABELS: Record<EvaluationDecision, string> = { keep: "OK", exclude: "Exclude" };
 const DECISION_TONE: Record<EvaluationDecision, AuditTone> = { keep: "ok", exclude: "bad" };
 
-export const SOURCE_LABELS: Record<string, string> = { reviewer: "a reviewer", legacy: "an earlier manual audit", check: "the evaluation gate" };
+export const SOURCE_LABELS: Record<string, string> = { reviewer: "a reviewer", check: "the evaluation gate" };
 
 const GATE_WHY_LABELS: Partial<Record<GateWhy, string>> = {
   empty: "empty",

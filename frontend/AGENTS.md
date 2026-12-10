@@ -125,7 +125,7 @@ Supabase responses and must stay production-write safe.
 Use `npm --prefix frontend run test:e2e:local:audit:write` only when the local
 Supabase/API/nginx stack is running and the change needs real auditor write
 side-effect coverage for flag acknowledgement, AOI save, audit lock release, or
-`dataset_audit` persistence.
+saved reviews (`audit.dataset_human_reviews`).
 
 Use `npm --prefix frontend run test:e2e:local:sharing:write` for named dataset
 sharing and access changes, and `npm --prefix frontend run test:e2e:local:priwa:write`

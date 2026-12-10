@@ -1019,7 +1019,7 @@ async function expectFlagStatus(status: string) {
 }
 
 async function expectAuditSideEffects() {
-  // Save stores the reviewer's answer as a dataset review; nothing writes the legacy audit
+  // Save stores the reviewer's answer as a dataset review
   expect(await readDatasetReviews()).toEqual([
     {
       check_key: "dataset_evaluation",
@@ -1032,13 +1032,6 @@ async function expectAuditSideEffects() {
       reviewed_by: auditorUser.id,
     },
   ]);
-  const { count: legacyAudits, error: legacyError } = await adminClient
-    .from("dataset_audit")
-    .select("dataset_id", { count: "exact", head: true })
-    .eq("dataset_id", datasetId);
-  expect(legacyError).toBeNull();
-  expect(legacyAudits).toBe(0);
-
   const { data: aois, error: aoiError } = await adminClient
     .from("v2_aois")
     .select("id,dataset_id,user_id,is_whole_image,source,corrected_from_aoi_id,geometry,notes")

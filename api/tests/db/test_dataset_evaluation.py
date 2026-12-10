@@ -178,35 +178,27 @@ def test_the_gate_keeps_under_the_threshold_and_sends_everything_else_to_review(
 
 
 def test_people_decide_every_exclusion_and_the_gate_only_keeps(db):
-	"""A person's review of the present ortho, then the old manual audit's keep or exclude, then the gate."""
+	"""A person's review of the present ortho, then the gate."""
 	auditor, owner = create_user(db, can_audit=True), create_user(db)
-	gate_keeps, legacy_excluded, legacy_kept, reviewed, nothing = (create_dataset(db, owner) for _ in range(5))
+	gate_keeps, gate_reviews, reviewed, nothing = (create_dataset(db, owner) for _ in range(4))
 	write_gate(db, gate_keeps, 0.1)
-	write_gate(db, legacy_excluded, 0.1)
-	write_gate(db, legacy_kept, 0.9)
+	write_gate(db, gate_reviews, 0.9)
 	write_gate(db, reviewed, 0.1)
-	as_admin(db)
-	for dataset, kept in ((legacy_excluded, 'exclude'), (legacy_kept, 'keep')):
-		db.execute(
-			"INSERT INTO audit.legacy_decisions(dataset_id,decision,decided_at) VALUES (%s,%s,now() - interval '1 year')",
-			(dataset, kept),
-		)
 	act_as(db, auditor)
 	db.execute(REVIEW, (reviewed, 'dataset_evaluation', 'exclude', auditor, False))
-	assert [decision(db, d) for d in (gate_keeps, legacy_excluded, legacy_kept, reviewed, nothing)] == [
+	assert [decision(db, d) for d in (gate_keeps, gate_reviews, reviewed, nothing)] == [
 		('keep', 'check'),
-		# the gate's keep never puts back a dataset people excluded
-		('exclude', 'legacy'),
-		('keep', 'legacy'),
+		# the gate's review decides nothing: a person does
+		(None, None),
+		# the gate's keep never puts back a dataset a person excluded
 		('exclude', 'reviewer'),
 		None,
 	]
-	# the gate's review asks a person even where the old audit kept the dataset
-	assert outcome(db, legacy_kept, 'review_required') == (['evaluation'],)
-	ids = [gate_keeps, legacy_excluded, legacy_kept, reviewed, nothing]
+	assert outcome(db, gate_reviews, 'review_required') == (['evaluation'],)
+	ids = [gate_keeps, gate_reviews, reviewed, nothing]
 	assert db.execute(
 		'SELECT array_agg(i ORDER BY i) FROM audit.excluded_dataset_ids() i WHERE i = ANY(%s)', (ids,)
-	).fetchone() == (sorted([legacy_excluded, reviewed]),)
+	).fetchone() == ([reviewed],)
 	# nothing the gate stores ever excludes
 	assert db.execute(
 		"SELECT count(*) FROM audit.evaluation_decisions WHERE source='check' AND decision IS DISTINCT FROM 'keep'"

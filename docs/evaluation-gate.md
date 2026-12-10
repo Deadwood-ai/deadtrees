@@ -93,7 +93,7 @@ top (evaluation-gate-rules-v1: target 90 %; the threshold is the model's for tha
   earlier ortho was scored and the stage has not run on the new one) or `no_threshold`.
 
 The evaluation decision (`audit.evaluation_decisions`) is a person's review of the present
-ortho, else the old manual audit's keep or exclude, else the gate's keep. A gate review
+ortho, else the gate's keep. A gate review
 puts the dataset in the review list (`review_required` `evaluation`) until a person
 answers. Exclude is the only reason a dataset leaves the public surface, and only a person
 gives it. COG and thumbnail issues are a reviewer's answers.

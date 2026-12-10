@@ -224,7 +224,7 @@ export interface IAuditDatasetResult {
   current_status: string | null;
   is_processing_done: boolean;
   evaluation_decision: EvaluationDecision | null;
-  evaluation_source: "reviewer" | "legacy" | "check" | null;
+  evaluation_source: "reviewer" | "check" | null;
   /** the evaluation gate's score of the dataset */
   evaluation_score: number | null;
   /** the evaluation gate's call; null before the stage ran */

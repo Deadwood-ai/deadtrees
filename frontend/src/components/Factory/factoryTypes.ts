@@ -256,7 +256,6 @@ export interface FactoryDatasetDetail {
 	notifications: FactoryNotification[];
 	publications: FactoryPublication[];
 	reports: FactoryReport[];
-	audits: FactoryRecord[];
 	/** Newest entries only; `correction_total` says how many exist. */
 	corrections: FactoryRecord[];
 	correction_total: number | null;

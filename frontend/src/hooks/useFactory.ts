@@ -93,7 +93,6 @@ function normalizeDetail(raw: unknown): FactoryDatasetDetail | null {
 		notifications: asArray(record.notifications),
 		publications: asArray(record.publications),
 		reports: asArray(record.reports),
-		audits: asArray(record.audits),
 		corrections: asArray(record.corrections),
 		failures: asArray(record.failures),
 		correction_total: typeof record.correction_total === "number" ? record.correction_total : null,
