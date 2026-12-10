@@ -286,8 +286,13 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
       const overlaySource = editor.getOverlayLayer()?.getSource();
       if (overlaySource) {
         hasLoadedFeatures.current = true;
+        // Polygons drawn while the list was still loading are kept; they are saved as additions.
+        const drawnWhileLoading = overlaySource
+          .getFeatures()
+          .filter((f) => f.get("is_new") === true && f.get("dt_role") !== "bbox");
         overlaySource.clear();
         loadedGeometries.forEach((f) => overlaySource.addFeature(f));
+        drawnWhileLoading.forEach((f) => overlaySource.addFeature(f));
         emitDebugEvent("load-geometries:overlay-populated", {
           loadedCount: loadedGeometries.length,
           overlayCount: overlaySource.getFeatures().length,

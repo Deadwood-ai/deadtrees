@@ -78,6 +78,22 @@ describe("useDatasetEditing", () => {
     expect(source.getFeatures().map((f) => f.get("geometry_id"))).toEqual([2]);
   });
 
+  it("keeps polygons drawn while the fresh list was still loading", () => {
+    vi.useFakeTimers({ now: new Date("2026-12-09T19:44:13Z") });
+    state.loaded = { data: [polygon(1)], dataUpdatedAt: Date.parse("2026-12-09T19:18:05Z") };
+    const { hook, source } = setup();
+
+    act(() => hook.result.current.handleStartEditing("deadwood"));
+    const drawn = new Feature(new Polygon([[[2, 2], [3, 2], [3, 3], [2, 2]]]));
+    drawn.set("is_new", true);
+    source.addFeature(drawn);
+
+    state.loaded = { data: [polygon(2)], dataUpdatedAt: Date.now() };
+    hook.rerender();
+    expect(source.getFeatures()).toContain(drawn);
+    expect(source.getFeatures().map((f) => f.get("geometry_id") ?? "drawn")).toEqual([2, "drawn"]);
+  });
+
   it("loads polygons fetched for this session", () => {
     vi.useFakeTimers({ now: new Date("2026-12-09T19:18:04Z") });
     const { hook, source } = setup();
