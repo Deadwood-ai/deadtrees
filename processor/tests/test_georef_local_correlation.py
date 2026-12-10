@@ -8,7 +8,7 @@ def test_local_correlation_in_row_chunks_equals_the_whole_image_at_once():
 	local correlation is computed in row chunks; chunking must not change it."""
 	import torch
 
-	from processor.src.georef_check_v1.romav2 import local_correlation as lc
+	from processor.src.georef_check.romav2 import local_correlation as lc
 
 	torch.manual_seed(0)
 	B, c, h, w, r = 2, 8, 13, 11, 1
@@ -30,7 +30,7 @@ def test_local_correlation_in_row_chunks_equals_the_whole_image_at_once():
 
 
 def test_the_stride_4_refiner_at_1280_px_is_split_into_chunks_of_at_most_256_mib():
-	from processor.src.georef_check_v1.romav2.local_correlation import CHUNK_ELEMENTS
+	from processor.src.georef_check.romav2.local_correlation import CHUNK_ELEMENTS
 
 	c, h, w, K = 192, 320, 320, 49  # the tensor that failed: 3.59 GiB
 	rows = CHUNK_ELEMENTS // (c * w * K)
