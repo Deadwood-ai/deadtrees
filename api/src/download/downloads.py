@@ -491,6 +491,18 @@ def get_exportable_labels(scope: ExportScope) -> List[Label]:
 	return filter_exportable_dataset_labels(scope.labels, get_model_preferences())
 
 
+# CITATION.cff expects SPDX license identifiers
+SPDX_LICENSE_IDS = {
+	LicenseEnum.cc_by: 'CC-BY-4.0',
+	LicenseEnum.cc_by_sa: 'CC-BY-SA-4.0',
+	LicenseEnum.cc_by_nc_sa: 'CC-BY-NC-SA-4.0',
+	LicenseEnum.mit: 'MIT',
+	LicenseEnum.cc_by_nc: 'CC-BY-NC-4.0',
+	LicenseEnum.odc_by: 'ODC-By-1.0',
+	LicenseEnum.odbl: 'ODbL-1.0',
+}
+
+
 def create_citation_file(datasets: Union[Dataset, List[Dataset]], filestream=None) -> str:
 	"""Write CITATION.cff; a multi-dataset bundle cites every dataset's authors, DOI and license."""
 	datasets = [datasets] if isinstance(datasets, Dataset) else datasets
@@ -516,7 +528,7 @@ def create_citation_file(datasets: Union[Dataset, List[Dataset]], filestream=Non
 	if identifiers:
 		template['identifiers'] = identifiers
 
-	licenses = list(dict.fromkeys(f'{dataset.license.value}-4.0'.upper() for dataset in datasets))
+	licenses = list(dict.fromkeys(SPDX_LICENSE_IDS[dataset.license] for dataset in datasets))
 	template['license'] = licenses[0] if len(licenses) == 1 else licenses
 
 	# create a buffer to write to

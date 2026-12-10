@@ -31,6 +31,7 @@ from shared.models import (
 )
 from api.src.download.cleanup import cleanup_downloads_directory
 from api.src.download.downloads import (
+	SPDX_LICENSE_IDS,
 	get_unique_archive_name,
 	get_ortho_base_filename,
 	build_dataset_metadata_row,
@@ -1773,6 +1774,8 @@ def test_download_datasets_with_different_licenses(auth_token, data_directory, t
 		(LicenseEnum.cc_by_sa, 'Attribution-ShareAlike 4.0 International'),
 		(LicenseEnum.cc_by_nc, 'Attribution-NonCommercial 4.0 International'),
 		(LicenseEnum.cc_by_nc_sa, 'Attribution-NonCommercial-ShareAlike 4.0 International'),
+		(LicenseEnum.odc_by, 'Open Data Commons Attribution License (ODC-By) v1.0'),
+		(LicenseEnum.odbl, 'Open Data Commons Open Database License (ODbL) v1.0'),
 	]
 
 	try:
@@ -1859,7 +1862,7 @@ def test_download_datasets_with_different_licenses(auth_token, data_directory, t
 
 					# Verify CITATION.cff has license info
 					citation_content = zf.read('CITATION.cff').decode('utf-8')
-					assert f'license: {license_enum.value}' in citation_content
+					assert f'license: {SPDX_LICENSE_IDS[license_enum]}' in citation_content
 
 					# Verify basic content inclusion
 					assert any(f.startswith('ortho_') and f.endswith('.tif') for f in files)
