@@ -76,6 +76,10 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
   const mapRef = useRef<OLMap | null>(null);
   const orthoLayerRef = useRef<TileLayerWebGL | null>(null);
   const hasLoadedFeatures = useRef(false);
+  // When the current editing session started. Polygons loaded before it are not used: the cache can
+  // still hold the polygons from before the last save, or polygons a cancelled session changed in
+  // place, and saving against those reports conflicts or stores polygons twice.
+  const editStartedAt = useRef(0);
   // A second save while one runs (double click, or Save plus Ctrl/Cmd+S) would store the
   // same polygons twice, so it is ignored.
   const saveInFlight = useRef(false);
@@ -87,7 +91,10 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
   });
 
   const { data: predictionLabel } = usePredictionLabel(datasetId, editingLayerType);
-  const { data: loadedGeometries } = useLoadGeometriesForEditing(predictionLabel?.id, editingLayerType);
+  const { data: loadedGeometries, dataUpdatedAt: geometriesLoadedAt } = useLoadGeometriesForEditing(
+    predictionLabel?.id,
+    editingLayerType,
+  );
   const saveCorrections = useSaveCorrections();
 
   // Editor hooks
@@ -128,6 +135,7 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
         navigate("/sign-in");
         return;
       }
+      editStartedAt.current = Date.now();
       setEditingLayerType(layerType);
       setIsEditing(true);
       if (datasetId) {
@@ -248,7 +256,14 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
 
   // Load geometries into editor when editing starts
   useEffect(() => {
-    if (isEditing && loadedGeometries && editingLayerType && mapRef.current && !hasLoadedFeatures.current) {
+    if (
+      isEditing &&
+      loadedGeometries &&
+      geometriesLoadedAt >= editStartedAt.current &&
+      editingLayerType &&
+      mapRef.current &&
+      !hasLoadedFeatures.current
+    ) {
       emitDebugEvent("load-geometries:effect-enter", {
         layerType: editingLayerType,
         loadedCount: loadedGeometries.length,
@@ -288,7 +303,7 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
       hasLoadedFeatures.current = false;
       emitDebugEvent("load-geometries:editing-stopped");
     }
-  }, [isEditing, loadedGeometries, editingLayerType, editor, emitDebugEvent]);
+  }, [isEditing, loadedGeometries, geometriesLoadedAt, editingLayerType, editor, emitDebugEvent]);
 
   // Keyboard shortcuts
   useEffect(() => {
