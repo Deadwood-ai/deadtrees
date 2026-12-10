@@ -19,6 +19,9 @@ Changes from upstream:
   License) with `pretrained=False`; its weights are part of the RoMa v2
   checkpoint;
 - the VGG19 refiner features are built with `weights=None` for the same reason.
+- `native_torch_local_corr` works through the image in row chunks of at most
+  256 MiB, so the stride-4 refiner fits on an 11 GB GPU (DT-1665); the result
+  is unchanged.
 
 Both the checkpoint and the DINOv3 repository copy ship as the
 `models/georef_check_v1` processor asset (`scripts/package_georef_check_model.py`).

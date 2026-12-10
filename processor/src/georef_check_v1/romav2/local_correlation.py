@@ -40,6 +40,14 @@ def local_corr_wrapper(
     return corr
 
 
+# Deadtrees change: the sampled window features and their product with feature0
+# are each c*h*w*K floats, 3.6 GiB for the stride-4 refiner at 1280 px, so the
+# unchunked version needed about 10.7 GiB and failed on 11 GB GPUs (DT-1665).
+# Rows are now processed in chunks of at most this many elements; every output
+# pixel depends only on its own row, so the result is unchanged.
+CHUNK_ELEMENTS = 2**26  # 256 MiB of float32 per chunk tensor
+
+
 def native_torch_local_corr(
     feature0,
     feature1,
@@ -55,26 +63,31 @@ def native_torch_local_corr(
     padding_mode="zeros",
     sample_mode="bilinear",
     dtype=torch.float32,
+    chunk_elements=CHUNK_ELEMENTS,
 ):
     corr = torch.empty((B, K, h, w), device=device, dtype=dtype)
+    rows = max(1, chunk_elements // (c * w * K))
     for _ in range(B):
-        with torch.no_grad():
-            local_window_coords = (
-                warp[_, :, :, None] + local_window[:, None, None]
-            ).reshape(1, h, w * K, 2)
-            window_feature = F.grid_sample(
-                feature1[_ : _ + 1],
-                local_window_coords,
-                padding_mode=padding_mode,
-                align_corners=False,
-                mode=sample_mode,  #
+        for top in range(0, h, rows):
+            bottom = min(h, top + rows)
+            n = bottom - top
+            with torch.no_grad():
+                local_window_coords = (
+                    warp[_, top:bottom, :, None] + local_window[:, None, None]
+                ).reshape(1, n, w * K, 2)
+                window_feature = F.grid_sample(
+                    feature1[_ : _ + 1],
+                    local_window_coords,
+                    padding_mode=padding_mode,
+                    align_corners=False,
+                    mode=sample_mode,  #
+                )
+                window_feature = window_feature.reshape(c, n, w, K)
+            corr[_, :, top:bottom] = (
+                (feature0[_, :, top:bottom, :, None] / (c**0.5) * window_feature)
+                .sum(dim=0)
+                .permute(2, 0, 1)
             )
-            window_feature = window_feature.reshape(c, h, w, K)
-        corr[_] = (
-            (feature0[_, ..., None] / (c**0.5) * window_feature)
-            .sum(dim=0)
-            .permute(2, 0, 1)
-        )
     return corr
 
 
