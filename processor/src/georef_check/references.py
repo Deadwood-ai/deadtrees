@@ -5,6 +5,13 @@ EPSG:3857 bounds are mosaicked at the coarsest zoom that still resolves the grid
 (capped by a tile budget) and resampled onto the grid; WMS and ArcGIS export
 services render the grid extent directly. Dated Esri Wayback captures are added
 per site. Keyed providers are used only when their key is set.
+
+A provider either answers (with imagery, or with nothing for this place: a 404, a
+placeholder tile or a blank picture, which every run sees the same) or is
+unavailable this time: a timeout, a lost connection, a 429 or a gateway error,
+after one more try. A check with an unavailable provider would rest on fewer
+references than the next run's, so fetch_references raises ReferencesUnavailable
+and the stage tries again later.
 """
 
 from __future__ import annotations
@@ -28,7 +35,7 @@ from .providers import ESRI, REGISTRY, Provider
 
 WORLD = 40075016.68557849
 TILE_BUDGET = 45
-# Yandex, Esri Clarity, older Wayback releases and others have no tiles above z18
+# Esri Clarity, older Wayback releases and others have no tiles above z18
 # in many rural areas and answer 404; the mosaic and the Wayback date lookup then
 # retry this many zoom levels lower
 MISSING_TILE_FALLBACK = 2
@@ -42,8 +49,10 @@ WAYBACK_TILES = (
 # own empty tile and the header X-VE-Tile-Info: no-tile. Both are missing tiles.
 ESRI_PLACEHOLDER_BYTES = 2521
 ESRI_PLACEHOLDER_SHA256 = '9eafd300d61393184a4abc1d458564cfd1cd9b6f9c4e9c74687045c0a0e5b858'
-# a request that times out, loses its connection or meets a gateway error is tried once more
-RETRY_STATUS = frozenset({502, 503, 504})
+# answers that say "not now": the request is tried once more, and a second one leaves the
+# provider unavailable for this run. A 500 is not among them: services answer it for the
+# same requests again and again, so it counts like any other failed provider.
+TRANSIENT_STATUS = frozenset({429, 502, 503, 504})
 
 
 @dataclass
@@ -62,11 +71,27 @@ def _session() -> requests.Session:
 	return s
 
 
+class Unavailable(RuntimeError):
+	"""The provider did not answer this time (TRANSIENT_STATUS twice)."""
+
+
+class ReferencesUnavailable(Exception):
+	"""A provider was unavailable, so the references are not complete."""
+
+	def __init__(self, errors: dict[str, str]):
+		super().__init__(', '.join(f'{k}: {v}' for k, v in errors.items()))
+		self.errors = errors  # {provider: error} of the unavailable providers
+
+
+def _transient(e: Exception) -> bool:
+	return isinstance(e, (requests.Timeout, requests.ConnectionError, Unavailable))
+
+
 def _get(session: requests.Session, url: str, **kwargs) -> requests.Response:
-	"""GET, once more after a timeout, a lost connection or a gateway error."""
+	"""GET, once more after a timeout, a lost connection or a TRANSIENT_STATUS."""
 	try:
 		r = session.get(url, **kwargs)
-		if r.status_code not in RETRY_STATUS:
+		if r.status_code not in TRANSIENT_STATUS:
 			return r
 	except (requests.ConnectionError, requests.Timeout):
 		pass
@@ -86,23 +111,8 @@ def _service_exception(r: requests.Response) -> str:
 	return f' {found.group(1)}' if found else ''
 
 
-def _ellipsoidal_bounds(grid: Grid) -> tuple[float, float, float, float]:
-	"""The grid's bounds in EPSG:3395 (ellipsoidal Mercator), whose tiles differ
-	from Web Mercator only in y. Within a footprint the y mapping is linear far
-	below a pixel, so the tile extent can be resampled like a 3857 one."""
-	e = 0.0818191908426  # WGS84 eccentricity
+def _zoom_and_tiles(grid: Grid, max_zoom: int):
 	left, bottom, right, top = grid.bounds
-
-	def y3395(y3857: float) -> float:
-		lat = math.atan(math.sinh(y3857 / 6378137.0))
-		s = e * math.sin(lat)
-		return 6378137.0 * math.log(math.tan(math.pi / 4 + lat / 2) * ((1 - s) / (1 + s)) ** (e / 2))
-
-	return left, y3395(bottom), right, y3395(top)
-
-
-def _zoom_and_tiles(grid: Grid, max_zoom: int, bounds: tuple[float, float, float, float] | None = None):
-	left, bottom, right, top = bounds or grid.bounds
 	half = WORLD / 2
 	z = max(0, min(max_zoom, math.floor(math.log2(WORLD / (256 * grid.res)))))
 	while True:
@@ -118,27 +128,24 @@ class MissingTile(RuntimeError):
 	"""The provider has no tile here at this zoom (HTTP 404)."""
 
 
-def mosaic(
-	grid: Grid, url_for, max_zoom: int = 19, session: requests.Session | None = None, tile_crs: str = 'EPSG:3857'
-):
+def mosaic(grid: Grid, url_for, max_zoom: int = 19, session: requests.Session | None = None):
 	"""Fetch the tiles covering `grid` (url_for(z, x, y) -> (url, params)) and
 	resample them onto it. Returns (image, zoom); raises on any failed tile.
 	Missing tiles retry the whole mosaic up to MISSING_TILE_FALLBACK zooms lower."""
 	session = session or _session()
-	bounds = _ellipsoidal_bounds(grid) if tile_crs == 'EPSG:3395' else grid.bounds
-	zoom = _zoom_and_tiles(grid, max_zoom, bounds)[0]
+	zoom = _zoom_and_tiles(grid, max_zoom)[0]
 	lowest = max(zoom - MISSING_TILE_FALLBACK, 0)
 	while True:
 		try:
-			return _mosaic_at(grid, url_for, zoom, session, bounds)
+			return _mosaic_at(grid, url_for, zoom, session)
 		except MissingTile:
 			if zoom == lowest:
 				raise
 			zoom -= 1
 
 
-def _mosaic_at(grid: Grid, url_for, max_zoom: int, session: requests.Session, bounds):
-	z, step, x0, x1, y0, y1 = _zoom_and_tiles(grid, max_zoom, bounds)
+def _mosaic_at(grid: Grid, url_for, max_zoom: int, session: requests.Session):
+	z, step, x0, x1, y0, y1 = _zoom_and_tiles(grid, max_zoom)
 
 	def fetch(xy):
 		x, y = xy
@@ -149,6 +156,8 @@ def _mosaic_at(grid: Grid, url_for, max_zoom: int, session: requests.Session, bo
 			raise MissingTile('tile HTTP 404')
 		if r.status_code == 200 and _placeholder(r):
 			raise MissingTile('placeholder tile')
+		if r.status_code in TRANSIENT_STATUS:
+			raise Unavailable(f'tile HTTP {r.status_code}')
 		if r.status_code != 200:
 			raise RuntimeError(f'tile HTTP {r.status_code}')
 		return x, y, Image.open(io.BytesIO(r.content)).convert('RGB').resize((256, 256))
@@ -157,7 +166,7 @@ def _mosaic_at(grid: Grid, url_for, max_zoom: int, session: requests.Session, bo
 	with ThreadPoolExecutor(max_workers=4) as pool:
 		for x, y, tile in pool.map(fetch, [(x, y) for y in range(y0, y1 + 1) for x in range(x0, x1 + 1)]):
 			canvas.paste(tile, ((x - x0) * 256, (y - y0) * 256))
-	left, bottom, right, top = bounds
+	left, bottom, right, top = grid.bounds
 	half = WORLD / 2
 	box = (
 		(left + half) / step * 256 - x0 * 256,
@@ -188,7 +197,7 @@ def wayback_captures(lon: float, lat: float, zoom: int, session: requests.Sessio
 	imagery at the drone image's zoom (z19 outside cities): their metadata layer
 	answers nothing there, so the lookup asks up to MISSING_TILE_FALLBACK zooms
 	lower, as the mosaic does for missing tiles. A year whose lookup still fails after
-	one retry carries the error and no date; the other years still count."""
+	one retry carries the error and no date."""
 	catalog = _get(session, WAYBACK_CONFIG, timeout=30).json()
 	yearly: dict[str, dict] = {}
 	for release, item in catalog.items():
@@ -217,7 +226,6 @@ def wayback_captures(lon: float, lat: float, zoom: int, session: requests.Sessio
 		return datetime.fromtimestamp(ms / 1000, timezone.utc).date().isoformat() if ms else None
 
 	def capture(item):
-		# a year whose lookup fails is left out; the other years still count
 		try:
 			for z in range(zoom, max(zoom - MISSING_TILE_FALLBACK, 0) - 1, -1):
 				captured = captured_at(item, z)
@@ -261,7 +269,7 @@ def _render(grid: Grid, provider: Provider, session: requests.Session) -> tuple[
 			url = provider.url.replace('{-y}', str(2**z - 1 - y)).replace('{zz}', f'{z:02d}')
 			return url.replace('{q}', quadkey(x, y, z)).format(z=z, x=x, y=y), params
 
-		return mosaic(grid, url_for, provider.max_zoom, session, provider.tile_crs)
+		return mosaic(grid, url_for, provider.max_zoom, session)
 	left, bottom, right, top = grid.bounds
 	if provider.kind == 'wms':
 		crs = 'CRS' if provider.wms_version == '1.3.0' else 'SRS'
@@ -297,6 +305,8 @@ def _render(grid: Grid, provider: Provider, session: requests.Session) -> tuple[
 	else:
 		raise ValueError(f'unknown provider kind {provider.kind}')
 	r = _get(session, provider.url, params={**query, **(params or {})}, timeout=60)
+	if r.status_code in TRANSIENT_STATUS:
+		raise Unavailable(f'render HTTP {r.status_code}')
 	if r.status_code != 200 or not r.headers.get('content-type', '').startswith('image/'):
 		# never include the URL: it can carry an API key
 		kind = f'{r.headers.get("content-type", "")}{_service_exception(r)}'
@@ -313,8 +323,6 @@ def _viewer(provider: Provider) -> dict | None:
 		return None
 	if provider.kind == 'xyz':
 		# the viewer fills {-y} (TMS rows), {zz} (two-digit zoom) and {q} (Bing quadkey) too
-		if provider.tile_crs != 'EPSG:3857':
-			return None
 		return {'kind': 'xyz', 'url': provider.url, 'max_zoom': provider.max_zoom, 'attribution': provider.attribution}
 	return {
 		'kind': 'wms',
@@ -341,15 +349,17 @@ def applicable(lon: float, lat: float) -> list[Provider]:
 def fetch_references(
 	grid: Grid, centre_lonlat: tuple[float, float], flight: date | None
 ) -> tuple[list[Reference], dict]:
-	"""All available references, plus {provider: error} for the ones that failed."""
+	"""All references, plus {provider: error} for the ones that have none here or failed.
+	Raises ReferencesUnavailable when a provider (or a Wayback lookup) was unavailable."""
 	session = _session()
-	refs, errors = [], {}
+	refs, errors, unavailable = [], {}, {}
 
 	def add(provider: Provider, capture_date=None):
 		try:
 			image, z = _render(grid, provider, session)
 		except Exception as e:  # one provider failing must not fail the check
-			errors[provider.name] = type(e).__name__ + (f': {e}' if isinstance(e, RuntimeError) else '')
+			error = type(e).__name__ + (f': {e}' if isinstance(e, RuntimeError) else '')
+			(unavailable if _transient(e) else errors)[provider.name] = error
 			return
 		if _blank(image):
 			errors[provider.name] = 'blank imagery'
@@ -362,7 +372,9 @@ def fetch_references(
 			captures = wayback_captures(*centre_lonlat, zoom, session)
 			failed = [c['error'] for c in captures if c.get('error')]
 			if failed:
-				errors['wayback'] = f'{len(failed)} of {len(captures)} capture lookups failed: {failed[0]}'
+				# a failed year might hold the capture nearest the flight
+				unavailable['wayback'] = f'{len(failed)} of {len(captures)} capture lookups failed: {failed[0]}'
+				return
 			for c in pick_wayback(captures, flight):
 				add(
 					Provider(
@@ -378,7 +390,7 @@ def fetch_references(
 				)
 		except Exception as e:
 			# the release catalog: without it there are no captures
-			errors['wayback'] = f'catalog {type(e).__name__}'
+			unavailable['wayback'] = f'catalog {type(e).__name__}'
 
 	providers = applicable(*centre_lonlat)
 	# The Wayback lookup waits seconds per query on its archive host; it runs beside the
@@ -387,6 +399,8 @@ def fetch_references(
 		wayback_done = wayback.submit(add_wayback)
 		list(pool.map(add, providers))
 		wayback_done.result()
+	if unavailable:
+		raise ReferencesUnavailable(unavailable)
 	order = {p.name: i for i, p in enumerate(providers)}
 	refs.sort(key=lambda r: order.get(r.provider, len(order)))
 	return refs, errors

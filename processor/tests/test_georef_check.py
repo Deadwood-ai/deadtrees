@@ -330,7 +330,6 @@ def test_every_keyless_mercator_tile_template_reaches_the_viewer_and_keys_stay_o
 			'max_zoom': provider.max_zoom,
 			'attribution': provider.attribution,
 		}
-	assert _viewer(next(p for p in REGISTRY if p.name == 'yandex-sat')) is None  # EPSG:3395 tiles
 	assert all(_viewer(p) is None for p in REGISTRY if p.key_setting)
 	wms = next(p for p in REGISTRY if p.name == 'de-bw-dop20')
 	assert _viewer(wms)['kind'] == 'wms' and _viewer(wms)['layers'] == wms.wms_layers
@@ -436,14 +435,10 @@ def test_a_wayback_release_without_imagery_at_the_zoom_is_dated_up_to_two_zooms_
 
 
 @pytest.mark.unit
-def test_quadkeys_and_ellipsoidal_mercator_rows():
-	from processor.src.georef_check.references import _ellipsoidal_bounds, quadkey
+def test_quadkeys():
+	from processor.src.georef_check.references import quadkey
 
 	assert quadkey(3, 5, 3) == '213'  # Bing's documented example
-	# EPSG:3395 northings fall ~35 km short of 3857 ones at 55°N
-	y = 7361866.0  # ~55.0°N in EPSG:3857
-	_, south, _, north = _ellipsoidal_bounds(Grid((4.1e6, y - 100, 4.1e6 + 200, y + 100), 100, 100))
-	assert 30_000 < (y - 100) - south < 40_000 and abs((north - south) - 200) < 1
 
 
 @pytest.mark.unit
@@ -503,10 +498,9 @@ def test_storing_the_check_retries_a_dns_failure(monkeypatch):
 		yield _Client()
 
 	monkeypatch.setattr(module, 'use_client', fake_client)
-	monkeypatch.setattr(module, 'check_row', lambda dataset_id, check: {'dataset_id': dataset_id})
 	monkeypatch.setattr('shared.retry.time.sleep', delays.append)
 
-	module._store('token', SimpleNamespace(dataset_id=7), check=None)
+	module._store('token', SimpleNamespace(dataset_id=7), {'dataset_id': 7})
 
 	assert calls == ['store_georef_check'] * 2
 	assert delays == [1.0]
@@ -625,3 +619,151 @@ def test_a_failed_wayback_year_leaves_the_other_years():
 	assert captures[0] == {'release': 0, 'capture_date': None, 'zoom': None, 'error': 'ReadTimeout'}
 	assert captures[1]['capture_date'] is not None
 
+
+
+@pytest.mark.unit
+def test_an_unavailable_provider_leaves_the_references_incomplete_and_a_failed_one_does_not(monkeypatch):
+	import requests
+
+	from processor.src.georef_check import references
+	from processor.src.georef_check.providers import Provider
+
+	answers = {
+		'fine': lambda: (np.random.default_rng(0).integers(0, 255, (4, 4, 3), dtype=np.uint8), 17),
+		'broken': references.MissingTile,  # nothing here: the same every run
+		'erroring': lambda: (_ for _ in ()).throw(RuntimeError('render HTTP 500 text/html')),
+	}
+
+	def render(grid, provider, session):
+		answer = answers[provider.name]
+		if isinstance(answer, type):
+			raise answer('tile HTTP 404')
+		return answer()
+
+	monkeypatch.setattr(references, '_render', render)
+	monkeypatch.setattr(references, 'wayback_captures', lambda lon, lat, zoom, session: [])
+
+	def providers(*names):
+		chosen = [Provider(n, n, 'xyz', f'https://tiles.example/{n}/{{z}}/{{x}}/{{y}}') for n in names]
+		monkeypatch.setattr(references, 'applicable', lambda lon, lat: chosen)
+
+	providers('fine', 'broken', 'erroring')
+	refs, errors = references.fetch_references(GRID, (7.85, 47.99), None)
+	assert [r.provider for r in refs] == ['fine']
+	assert errors == {'broken': 'MissingTile: tile HTTP 404', 'erroring': 'RuntimeError: render HTTP 500 text/html'}
+
+	for unavailable, error in (
+		(lambda: (_ for _ in ()).throw(requests.ReadTimeout()), 'ReadTimeout'),
+		(lambda: (_ for _ in ()).throw(references.Unavailable('tile HTTP 429')), 'Unavailable: tile HTTP 429'),
+	):
+		answers['slow'] = unavailable
+		providers('fine', 'slow')
+		with pytest.raises(references.ReferencesUnavailable) as raised:
+			references.fetch_references(GRID, (7.85, 47.99), None)
+		assert raised.value.errors == {'slow': error}
+
+
+@pytest.mark.unit
+def test_a_gateway_error_or_429_after_the_retry_makes_the_provider_unavailable():
+	from processor.src.georef_check import references
+	from processor.src.georef_check.providers import Provider
+
+	class Session:
+		def __init__(self, status):
+			self.status = status
+
+		def get(self, url, params=None, timeout=None):
+			return SimpleNamespace(status_code=self.status, headers={'content-type': 'text/html'}, text='')
+
+	wms = Provider('de-bw-dop20', 'de-bw-dop20', 'wms', 'https://wms.example', wms_layers='x')
+	for status in (429, 503):
+		with pytest.raises(references.Unavailable, match=f'render HTTP {status}'):
+			references._render(GRID, wms, Session(status))
+	with pytest.raises(RuntimeError, match='render HTTP 500') as raised:
+		references._render(GRID, wms, Session(500))
+	assert not isinstance(raised.value, references.Unavailable)
+
+
+@pytest.mark.unit
+def test_a_failed_wayback_year_or_catalog_leaves_the_references_incomplete(monkeypatch):
+	from processor.src.georef_check import references
+
+	monkeypatch.setattr(references, 'applicable', lambda lon, lat: [])
+	monkeypatch.setattr(
+		references,
+		'wayback_captures',
+		lambda lon, lat, zoom, session: [
+			{'release': 1, 'capture_date': '2015-06-01', 'zoom': 18},
+			{'release': 2, 'capture_date': None, 'zoom': None, 'error': 'ReadTimeout'},
+		],
+	)
+	with pytest.raises(references.ReferencesUnavailable) as raised:
+		references.fetch_references(GRID, (7.85, 47.99), None)
+	assert raised.value.errors == {'wayback': '1 of 2 capture lookups failed: ReadTimeout'}
+
+	def no_catalog(lon, lat, zoom, session):
+		raise ValueError('not json')
+
+	monkeypatch.setattr(references, 'wayback_captures', no_catalog)
+	with pytest.raises(references.ReferencesUnavailable) as raised:
+		references.fetch_references(GRID, (7.85, 47.99), None)
+	assert raised.value.errors == {'wayback': 'catalog ValueError'}
+
+
+@pytest.fixture
+def stage_without_db(monkeypatch):
+	"""process_georef_check with its database and storage calls recorded instead of made."""
+	import processor.src.process_georef_check as stage
+
+	calls = []
+	monkeypatch.setattr(stage, 'login_verified', lambda *a: ('token', SimpleNamespace(id='processor')))
+	monkeypatch.setattr(stage, 'login', lambda *a: 'token')
+	monkeypatch.setattr(
+		stage, '_fetch_inputs', lambda token, dataset_id: (SimpleNamespace(aquisition_year=None), None, None)
+	)
+	monkeypatch.setattr(stage, '_local_cog', lambda *a: 'cog.tif')
+	monkeypatch.setattr(stage, 'update_status', lambda token, **kw: calls.append(('status', kw)))
+	monkeypatch.setattr(stage, '_store', lambda token, task, row: calls.append(('store', row)))
+	monkeypatch.setattr(
+		stage, '_queue_retry', lambda token, task, version, not_before: calls.append(('retry', task.attempt + 1, not_before))
+	)
+	monkeypatch.setattr(stage, 'logger', SimpleNamespace(info=lambda *a: None, warning=lambda *a: None, error=lambda *a: None))
+
+	def unavailable(*a):
+		from processor.src.georef_check.references import ReferencesUnavailable
+
+		raise ReferencesUnavailable({'wayback': 'catalog ReadTimeout'})
+
+	monkeypatch.setattr('processor.src.georef_check.check.run_georef_check', unavailable)
+	return stage, calls
+
+
+@pytest.mark.unit
+def test_an_incomplete_check_is_not_stored_but_queued_again_later(stage_without_db):
+	from datetime import datetime, timezone
+
+	stage, calls = stage_without_db
+	task = SimpleNamespace(id=1, dataset_id=7, attempt=1)
+	before = datetime.now(timezone.utc)
+
+	stage.process_georef_check(V2, task, 'token', '/tmp')
+
+	assert [c[0] for c in calls] == ['status', 'retry', 'status']
+	_, attempt, not_before = calls[1]
+	assert attempt == 2 and not_before - before >= stage.RETRY_DELAYS[1]
+	assert calls[2][1] == {'dataset_id': 7, 'current_status': stage.StatusEnum.idle}  # not done
+
+
+@pytest.mark.unit
+def test_after_the_last_retry_the_check_is_stored_as_unavailable(stage_without_db):
+	stage, calls = stage_without_db
+	task = SimpleNamespace(id=1, dataset_id=7, attempt=len(stage.RETRY_DELAYS))
+
+	stage.process_georef_check(V2, task, 'token', '/tmp')
+
+	assert [c[0] for c in calls] == ['status', 'store', 'status']
+	row = calls[1][1]
+	assert (row['decision'], row['evidence_level'], row['reason']) == ('unavailable', 'unavailable', 'references_unavailable')
+	assert (row['model_version'], row['rules_version']) == (V2.model_version, V2.rules_version)
+	assert row['reference_errors'] == {'wayback': 'catalog ReadTimeout'}
+	assert calls[2][1]['is_georef_check_done'] is True

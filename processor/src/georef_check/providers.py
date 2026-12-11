@@ -44,7 +44,6 @@ class Provider:
 	wms_layers: str = ''
 	wms_version: str = '1.3.0'
 	wms_crs: str = 'EPSG:3857'
-	tile_crs: str = 'EPSG:3857'  # xyz tile grid; EPSG:3395 for ellipsoidal-Mercator tiles
 	image_format: str = 'image/jpeg'
 	attribution: str = ''
 	licence: str = ''

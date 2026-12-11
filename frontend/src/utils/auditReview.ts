@@ -83,6 +83,7 @@ export const GEOREF_LABELS: Record<GeorefStatus, string> = {
   passed: `Passed (≤ ${GEOREF_PASS_M} m)`,
   not_passed: `Not passed (> ${GEOREF_PASS_M} m)`,
   no_reference: "No reference imagery",
+  unavailable: "Reference imagery unavailable",
 };
 
 /** The check's no_reference: reference imagery almost always exists there, none matched.
@@ -119,6 +120,8 @@ export function georefCheckSentence(result: Pick<IAuditDatasetResult, "georef_st
       return "The references do not support a reliable offset estimate: their matches are inconsistent or bunched in part of the image. Compare the drone image with them on the map.";
     case "no_reference":
       return "No reference imagery matched this dataset.";
+    case "unavailable":
+      return "Reference imagery providers did not answer through every retry, so the check did not run.";
     default:
       return null;
   }
@@ -194,7 +197,7 @@ export function sectionStatus(id: AuditSectionId, result: IAuditDatasetResult | 
           ? "bad"
           : status === "needs_review" || (status === "estimated" && (result.georef_offset_m ?? 0) > GEOREF_PASS_M)
             ? "warn"
-            : status === "no_reference"
+            : status === "no_reference" || status === "unavailable"
               ? "todo"
               : "ok";
       return { label: status === "estimated" ? georefText(result).replace(" offset", "") : georefStatusLabel(status, result.georef_source).split(" (")[0], tone };

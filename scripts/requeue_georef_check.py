@@ -9,7 +9,8 @@ and a georeferencing status that needs review shows up in its Pending audit revi
 A reviewer's answer is kept: it is stored apart from the check and does not go stale.
 
 Selection (default): every non-archived dataset with a COG whose check is
-missing or was made with other rules or another matcher, queued in this order:
+missing, unavailable (providers did not answer through the stage's own retries) or
+was made with other rules or another matcher, queued in this order: unavailable,
 uncertain calls, missing checks, Poor, then qualified Good. Strong Good calls of
 an older version are left out unless --strong-good (they gain least from a rerun).
 --audited restricts that to datasets with an audit evaluation decision
@@ -42,17 +43,19 @@ from requeue_datasets_via_api import (
 TASK_TYPE = 'georef_check_v2'
 TOKEN_REFRESH_EVERY = 500  # processor JWTs expire after an hour
 # keep in sync with V2 in processor/src/georef_check/versions.py
-RULES_VERSION = 'georef-rules-v2'
+RULES_VERSION = 'georef-rules-v3'
 MODEL_VERSION = 'romav2.0.1-ft1'
 # queue order of the reasons; a strong Good call is queued only on request
-ORDER = ('uncertain', 'missing', 'poor', 'good_qualified', 'good_strong')
+ORDER = ('unavailable', 'uncertain', 'missing', 'poor', 'good_qualified', 'good_strong')
 
 
 def needs_check(check: dict | None, rules_version: str, model_version: str) -> str | None:
-	"""Why a dataset should be (re)checked, or None: missing, or the call of a check made
-	with other rules or another matcher (uncertain, poor, good_qualified, good_strong)."""
+	"""Why a dataset should be (re)checked, or None: missing, unavailable, or the call of a
+	check made with other rules or another matcher (uncertain, poor, good_qualified, good_strong)."""
 	if check is None:
 		return 'missing'
+	if check['decision'] == 'unavailable':
+		return 'unavailable'
 	if check['rules_version'] == rules_version and check['model_version'] == model_version:
 		return None
 	if check['decision'] == 'good':

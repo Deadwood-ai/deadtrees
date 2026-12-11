@@ -99,7 +99,6 @@ services:
       SENTINEL2_S3_ACCESS_KEY_ID: ${SENTINEL2_S3_ACCESS_KEY_ID:-}
       SENTINEL2_S3_SECRET_ACCESS_KEY: ${SENTINEL2_S3_SECRET_ACCESS_KEY:-}
       # Georeferencing check: optional keyed satellite references
-      MAPTILER_API_KEY: ${MAPTILER_API_KEY:-}
       MAPBOX_ACCESS_TOKEN: ${MAPBOX_ACCESS_TOKEN:-}
       AZURE_MAPS_KEY: ${AZURE_MAPS_KEY:-}
       LINZ_API_KEY: ${LINZ_API_KEY:-}

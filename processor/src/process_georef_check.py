@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from shared.db import login, login_verified, use_client
@@ -10,9 +10,14 @@ from shared.settings import settings
 from shared.status import update_status
 
 from .exceptions import AuthenticationError, DatasetError, ProcessingError
+from .georef_check.references import ReferencesUnavailable
 from .georef_check.versions import CheckVersion
 from .utils.stored_inputs import local_cog as _local_cog
 from .utils.stored_inputs import select_aoi
+
+# When a reference provider is unavailable the check is not stored but queued again,
+# after these waits; after the last one it is stored as unavailable.
+RETRY_DELAYS = (timedelta(hours=1), timedelta(hours=6), timedelta(hours=24), timedelta(hours=24))
 
 
 def process_georef_check(version: CheckVersion, task: QueueTask, token: str, temp_dir: Path):
@@ -23,6 +28,12 @@ def process_georef_check(version: CheckVersion, task: QueueTask, token: str, tem
 	evidence and the Good/Poor/uncertain call in v2_georef_checks. The audit
 	reads its georeferencing output from that row; this stage writes nothing else.
 	Every version writes the same row, so the last check run replaces the earlier.
+
+	A check is stored only when every provider answered. When one was unavailable
+	(a timeout, a 429 or a gateway error), nothing is stored and the processor queues
+	this stage again at the lowest priority, not before RETRY_DELAYS[attempt] has passed;
+	the rest of the task carries on. When the retries are used up, the check is stored
+	as unavailable with the failing providers; it never replaces an earlier check.
 	"""
 	import torch
 
@@ -46,9 +57,25 @@ def process_georef_check(version: CheckVersion, task: QueueTask, token: str, tem
 	update_status(token, dataset_id=task.dataset_id, current_status=StatusEnum.georef_check, is_georef_check_done=False)
 	try:
 		cog_path = _local_cog(cog, Path(temp_dir), token, task.dataset_id, ctx())
-		check = run_georef_check(version, str(cog_path), aoi, flight_date(dataset))
+		try:
+			check = run_georef_check(version, str(cog_path), aoi, flight_date(dataset))
+		except ReferencesUnavailable as e:
+			token = login(settings.PROCESSOR_USERNAME, settings.PROCESSOR_PASSWORD)
+			if task.attempt < len(RETRY_DELAYS):
+				not_before = datetime.now(timezone.utc) + RETRY_DELAYS[task.attempt]
+				_queue_retry(token, task, version, not_before)
+				logger.info(
+					'Reference imagery unavailable; georeferencing check queued again',
+					ctx({'unavailable': e.errors, 'attempt': task.attempt + 1, 'not_before': not_before.isoformat()}),
+				)
+				update_status(token, dataset_id=task.dataset_id, current_status=StatusEnum.idle)
+				return
+			_store(token, task, unavailable_row(task.dataset_id, version, e.errors))
+			logger.warning('Reference imagery unavailable after every retry', ctx({'unavailable': e.errors}))
+			update_status(token, dataset_id=task.dataset_id, current_status=StatusEnum.idle, is_georef_check_done=True)
+			return
 		token = login(settings.PROCESSOR_USERNAME, settings.PROCESSOR_PASSWORD)
-		_store(token, task, check)
+		_store(token, task, check_row(task.dataset_id, check))
 		a = check.assessment
 		logger.info(
 			'Georeferencing check completed',
@@ -105,6 +132,20 @@ def _fetch_inputs(token: str, dataset_id: int):
 	return dataset, Cog(**cogs[0]), select_aoi(aois)
 
 
+def unavailable_row(dataset_id: int, version: CheckVersion, errors: dict) -> dict:
+	"""A check that could not run because providers stayed unavailable through every retry."""
+	return {
+		'dataset_id': dataset_id,
+		'model_version': version.model_version,
+		'rules_version': version.rules_version,
+		'decision': 'unavailable',
+		'evidence_level': 'unavailable',
+		'reason': 'references_unavailable',
+		'reference_errors': errors,
+		'updated_at': datetime.now(timezone.utc).isoformat(),
+	}
+
+
 def check_row(dataset_id: int, check) -> dict:
 	a = check.assessment
 	return {
@@ -127,10 +168,25 @@ def check_row(dataset_id: int, check) -> dict:
 
 
 @retry_on_transient_error
-def _store(token: str, task: QueueTask, check) -> None:
+def _store(token: str, task: QueueTask, row: dict) -> None:
 	"""Store the check, retrying a brief network or DNS failure (11908, 2535, 11101: DT-1636).
 
 	A repeat is safe: store_georef_check upserts the dataset's one row on dataset_id.
 	"""
 	with use_client(token) as client:
-		client.rpc('store_georef_check', {'p_check': check_row(task.dataset_id, check)}).execute()
+		client.rpc('store_georef_check', {'p_check': row}).execute()
+
+
+@retry_on_transient_error
+def _queue_retry(token: str, task: QueueTask, version: CheckVersion, not_before: datetime) -> None:
+	"""Queue this check again; a repeat is safe, a dataset has at most one waiting retry."""
+	with use_client(token) as client:
+		client.rpc(
+			'queue_georef_retry',
+			{
+				'p_dataset_id': task.dataset_id,
+				'p_task_type': version.name,
+				'p_attempt': task.attempt + 1,
+				'p_not_before': not_before.isoformat(),
+			},
+		).execute()
