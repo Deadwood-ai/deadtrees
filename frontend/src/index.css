@@ -683,3 +683,18 @@
     animation: none !important;
   }
 }
+
+/* Label editor: the active layer is filled in a strong colour, not white on grey. */
+.dt-editing-switch .ant-segmented-item-selected,
+.dt-editing-switch .ant-segmented-thumb {
+  color: #fff;
+  font-weight: 600;
+}
+.dt-editing-switch[data-layer="deadwood"] .ant-segmented-item-selected,
+.dt-editing-switch[data-layer="deadwood"] .ant-segmented-thumb {
+  background: #b45309;
+}
+.dt-editing-switch[data-layer="forest_cover"] .ant-segmented-item-selected,
+.dt-editing-switch[data-layer="forest_cover"] .ant-segmented-thumb {
+  background: #0e7490;
+}

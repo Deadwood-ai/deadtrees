@@ -71,14 +71,15 @@ export default function AreaToolsPanel({
           <Typography.Text className="text-xs">
             {preview.count} found{preview.total > preview.count ? ` (best of ${preview.total})` : ""}. Click one to drop it.
           </Typography.Text>
-          <Space size="small" className="mt-1">
-            <Button size="small" type="primary" onClick={onAcceptPreview} htmlType="button">
+          {/* Stacked: side by side they do not fit the toolbar's width. */}
+          <div className="mt-1 flex flex-col gap-1">
+            <Button size="small" type="primary" block onClick={onAcceptPreview} htmlType="button">
               Add (Enter)
             </Button>
-            <Button size="small" onClick={onDiscardPreview} htmlType="button">
+            <Button size="small" block onClick={onDiscardPreview} htmlType="button">
               Discard (Esc)
             </Button>
-          </Space>
+          </div>
         </div>
       )}
       <Button
