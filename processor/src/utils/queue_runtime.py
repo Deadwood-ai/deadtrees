@@ -50,6 +50,7 @@ def _queue_task_from_raw_row(task_data: dict, current_position: int = -1, estima
 		current_position=current_position,
 		estimated_time=estimated_time,
 		task_types=task_data['task_types'],
+		attempt=task_data.get('attempt', 0),
 	)
 
 

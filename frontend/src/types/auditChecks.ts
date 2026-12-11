@@ -214,8 +214,9 @@ export type ReviewItem = "evaluation" | "aoi" | "georef" | "date";
 /** A person's georeferencing answer: within 15 m, more than 15 m off, or nothing to compare with. */
 export type GeorefAnswer = "passed" | "not_passed" | "no_reference";
 /** The georeferencing status: the check's estimated offset, needs_review (the references do not
- * support a reliable estimate) or no_reference, unless a person's answer replaces it. */
-export type GeorefStatus = "estimated" | "needs_review" | GeorefAnswer;
+ * support a reliable estimate), no_reference or unavailable (reference providers did not answer
+ * through every retry), unless a person's answer replaces it. */
+export type GeorefStatus = "estimated" | "needs_review" | "unavailable" | GeorefAnswer;
 
 /** One row of audit.dataset_outcomes: every dataset with each check's output (a person's
  * correction included), whether a person still has to review it and where the values come from. */

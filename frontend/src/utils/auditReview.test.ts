@@ -143,6 +143,7 @@ describe("output words", () => {
 		expect(georefText(result({ georef_status: "needs_review", georef_offset_m: null }))).toBe("Needs review");
 		expect(georefText(result({ georef_status: "no_reference", georef_offset_m: null }))).toBe("No reference matched");
 		expect(georefText(result({ georef_status: "no_reference", georef_source: "reviewer" }))).toBe("No reference imagery");
+		expect(georefText(result({ georef_status: "unavailable", georef_offset_m: null }))).toBe("Reference imagery unavailable");
 		expect(georefText(result({ georef_status: "not_passed", georef_source: "reviewer" }))).toBe("Not passed (> 15 m)");
 		expect(georefText(null)).toBe("Not run yet");
 	});

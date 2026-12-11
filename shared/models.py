@@ -217,6 +217,7 @@ class QueueTask(BaseModel):
 	current_position: int
 	estimated_time: float | None = None
 	task_types: List[TaskTypeEnum]
+	attempt: int = 0  # retries of a stage queued by the processor itself (georef check)
 
 
 class Status(BaseModel):

@@ -178,7 +178,6 @@ class Settings(BaseSettings):
 
 	# Optional satellite references of the georeferencing check (every version)
 	# besides the keyless ones in processor/src/georef_check/providers.py.
-	MAPTILER_API_KEY: str = ''
 	MAPBOX_ACCESS_TOKEN: str = ''
 	AZURE_MAPS_KEY: str = ''
 	LINZ_API_KEY: str = ''  # New Zealand aerial basemap (free key)
