@@ -136,6 +136,10 @@ export const NO_FILTERS: IAuditListFilters = {
 	reviewedBy: null,
 };
 
+/** The list opens on finished datasets; the URL says stage=any for every stage. */
+export const DEFAULT_FILTERS: IAuditListFilters = { ...NO_FILTERS, stage: "finished" };
+const ANY_STAGE = "any";
+
 /** Each filter's URL parameter. */
 const PARAMS: Record<keyof IAuditListFilters, string> = {
 	id: "id",
@@ -166,10 +170,11 @@ export function filtersFromParams(params: URLSearchParams): IAuditListFilters {
 	const get = (key: keyof IAuditListFilters) => params.get(PARAMS[key]);
 	const major = Number(get("majorShare"));
 	const review = get("review");
+	const stage = get("stage") ?? DEFAULT_FILTERS.stage;
 	return {
 		id: get("id") ?? "",
 		country: get("country"),
-		stage: get("stage"),
+		stage: stage === ANY_STAGE ? null : stage,
 		decision: get("decision") as IAuditListFilters["decision"],
 		scoreMin: scoreOf(get("scoreMin")),
 		scoreMax: scoreOf(get("scoreMax")),
@@ -185,8 +190,9 @@ export function filtersFromParams(params: URLSearchParams): IAuditListFilters {
 /** The tab, the filters that are set and the sort unless newest first, as URL parameters. */
 export function listParams(tab: AuditListTab, filters: IAuditListFilters, sort: IListSort = NEWEST_FIRST): URLSearchParams {
 	const params = new URLSearchParams({ tab });
+	if (filters.stage === null) params.set(PARAMS.stage, ANY_STAGE);
 	for (const [key, value] of Object.entries(filters) as [keyof IAuditListFilters, IAuditListFilters[keyof IAuditListFilters]][]) {
-		if (value === null || value === "") continue;
+		if (value === null || value === "" || (key === "stage" && value === DEFAULT_FILTERS.stage)) continue;
 		params.set(PARAMS[key], String(value));
 	}
 	if (sort.key !== NEWEST_FIRST.key || sort.ascending !== NEWEST_FIRST.ascending) {
@@ -208,8 +214,9 @@ export function listOfPath(listPath: string): { tab: AuditListTab; filters: IAud
 	return { tab: tabOf(params.get("tab")), filters: filtersFromParams(params), sort: sortFromParams(params) };
 }
 
+/** The filters changed from the list's default. */
 export const activeFilterCount = (filters: IAuditListFilters) =>
-	(Object.keys(filters) as (keyof IAuditListFilters)[]).filter((key) => filters[key] !== NO_FILTERS[key]).length;
+	(Object.keys(filters) as (keyof IAuditListFilters)[]).filter((key) => filters[key] !== DEFAULT_FILTERS[key]).length;
 
 /** The processing filter's choices besides the statuses. Not finished leaves out the failed ones. */
 const STAGE_CONDITIONS: Record<string, ListCondition[]> = {
