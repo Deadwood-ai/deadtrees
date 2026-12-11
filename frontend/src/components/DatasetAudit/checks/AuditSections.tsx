@@ -2,7 +2,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { Form } from "antd";
 import type { IDataset } from "../../../types/dataset";
 import type { IAcquisitionDateEstimate } from "../../../types/acquisitionDate";
-import type { AuditCheckKey, IAuditChecks, IAuditDatasetResult, IAuditReviews, ReviewItem } from "../../../types/auditChecks";
+import type { IAuditChecks, IAuditDatasetResult, IAuditReviews, ReviewItem } from "../../../types/auditChecks";
 import type { IGeorefCheck } from "../../../types/georefCheck";
 import { AUDIT_SECTIONS, auditSection, type AuditSectionId, type IAuditSectionDef } from "../../../utils/auditChecks";
 import { layerProgress, openReviewItems, reviewAnswers, sectionStatus, withDraft, type IReviewDraft } from "../../../utils/auditReview";
@@ -62,7 +62,6 @@ export default function AuditSections({ dataset, checks, checksFailed, onRetryCh
 	const openItems = openReviewItems(result?.review_required, answered);
 	// the step badges show your answers on the page, and an AOI drawn here, before Save
 	const shown = result && withDraft({ ...result, aoi_exists: result.aoi_exists || hasAOI, aoi_empty: result.aoi_empty && !hasAOI }, draft);
-	const checksRun = Object.keys(checks?.checks ?? {}) as AuditCheckKey[];
 	const toggle = (id: AuditSectionId) => setView({ section: view.section === id ? null : id, cropId: null, mapOnly: false });
 	const predictionBody = (id: "forest" | "deadwood") => {
 		const layer = id === "deadwood" ? "deadwood" : "forest_cover";
@@ -75,7 +74,8 @@ export default function AuditSections({ dataset, checks, checksFailed, onRetryCh
 		evaluation: (
 			<EvaluationStep
 				datasetId={dataset.id}
-				checks={checks}
+				gate={checks?.gate}
+				call={result?.evaluation_gate}
 				cog={panels.cog}
 				thumbnailUrl={panels.thumbnailUrl}
 				active={view.section === "evaluation"}
@@ -106,7 +106,7 @@ export default function AuditSections({ dataset, checks, checksFailed, onRetryCh
 					key={s.id}
 					number={i + 1}
 					title={s.title}
-					status={sectionStatus(s.id, shown, openItems, checksRun)}
+					status={sectionStatus(s.id, shown, openItems)}
 					open={view.section === s.id}
 					onToggle={() => toggle(s.id)}
 				>

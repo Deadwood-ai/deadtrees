@@ -11,6 +11,7 @@ import { useDatasetLabelTypes } from "../../hooks/useDatasetLabelTypes";
 import { MAP_FLOATING_TOP_CLASS } from "../../theme/mapLayout";
 import { hasForestCoverPredictionOutput } from "../../utils/predictionAvailability";
 import AuditCheckMap, { type IAuditCheckMapProps } from "./checks/AuditCheckMap";
+import MapMeasure from "./MapMeasure";
 
 interface AuditMapWithControlsProps {
 	dataset: IDataset;
@@ -107,6 +108,17 @@ const AuditMapWithControls = forwardRef<AuditMapWithControlsHandle, AuditMapWith
 			setCheckLayersReady((n) => n + 1);
 		}, []);
 
+		// while measuring, a click on the map is a measure point, not a popover or a crop
+		const [measuring, setMeasuring] = useState(false);
+		const [aoiActive, setAoiActive] = useState(false);
+		const handleToolbarStateChange = useCallback(
+			(state: AOIToolbarState) => {
+				setAoiActive(state.isDrawing || state.isEditing);
+				onToolbarStateChange(state);
+			},
+			[onToolbarStateChange],
+		);
+
 		return (
 			<div className="relative h-full w-full flex-1">
 				<div className={`absolute right-4 ${MAP_FLOATING_TOP_CLASS} z-50 pointer-events-auto`}>
@@ -132,8 +144,15 @@ const AuditMapWithControls = forwardRef<AuditMapWithControlsHandle, AuditMapWith
 
 				{/* The open section's check on the map */}
 				{checkLayersReady > 0 && (
-					<AuditCheckMap key={`${dataset.id}:${checkMap.section?.id ?? "none"}`} map={olMapRef.current} orthoLayer={orthoLayerRef.current} {...checkMap} />
+					<AuditCheckMap
+						key={`${dataset.id}:${checkMap.section?.id ?? "none"}`}
+						map={olMapRef.current}
+						orthoLayer={orthoLayerRef.current}
+						measuring={measuring}
+						{...checkMap}
+					/>
 				)}
+				{checkLayersReady > 0 && <MapMeasure map={olMapRef.current} measuring={measuring} onMeasuringChange={setMeasuring} disabled={aoiActive} />}
 
 				<DatasetAuditMap
 					ref={mapRef}
@@ -142,7 +161,8 @@ const AuditMapWithControls = forwardRef<AuditMapWithControlsHandle, AuditMapWith
 					onOrthoLayerReady={handleOrthoLayerReady}
 					enableAOIEditing
 					onAOIChange={onAOIChange}
-					onToolbarStateChange={onToolbarStateChange}
+					onToolbarStateChange={handleToolbarStateChange}
+					isMeasuring={measuring}
 				/>
 			</div>
 		);

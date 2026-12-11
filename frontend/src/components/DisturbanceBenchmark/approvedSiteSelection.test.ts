@@ -17,10 +17,10 @@ const site = (id: string): IBenchmarkSiteSummary => ({
 });
 
 describe("Claudia's pinned approved-site selection", () => {
-  it("contains 104 unique approved IDs from the 18 November sheet snapshot", () => {
-    expect(selection.approvedSiteIds).toHaveLength(104);
-    expect(new Set(selection.approvedSiteIds).size).toBe(104);
-    expect(selection.acceptedStatus).toBe("ok");
+  it("contains 112 unique approved IDs from the December reference archives", () => {
+    expect(selection.approvedSiteIds).toHaveLength(112);
+    expect(new Set(selection.approvedSiteIds).size).toBe(112);
+    expect(selection.approvedSiteIds).toContain("Infestation_Sweden_2023");
   });
   it("excludes withdrawn and unknown sites without changing approved data or order", () => {
     const retained = [site("Mining_Laos_2024"), site("Dieback_Brazil5_2017")];

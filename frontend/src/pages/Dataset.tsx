@@ -253,14 +253,14 @@ export default function Dataset() {
           onChange={search.changeInput}
           onModeChange={search.changeMode}
           onSubmit={() => {
-            if (search.mode !== "ai" || !search.input.trim()) return;
+            if (search.mode !== "visual" || !search.input.trim()) return;
             semantic.run(search.input);
             track("dataset_semantic_search_used", {
               search_length: search.input.trim().length,
             });
           }}
         />
-        {search.mode === "ai" && (
+        {search.mode === "visual" && (
           <div
             className={`flex items-start gap-1.5 px-1 text-xs ${semantic.error ? "text-red-600" : "text-gray-500"}`}
             role="status"
@@ -281,7 +281,7 @@ export default function Dataset() {
                 {semantic.scores?.size === 1 ? "match" : "matches"}
               </span>
             ) : (
-              <span>Describe what you want to find, then press Enter.</span>
+              <span>Describe what is visible in the imagery, then press Enter.</span>
             )}
           </div>
         )}

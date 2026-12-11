@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 """
-Queue the georeferencing check (georef_check_v1) for datasets that need it.
+Queue the georeferencing check (georef_check_v2) for datasets that need it.
 
 The stage reads the stored COG and AOI, so it runs on its own (no geotiff) and
 is queued at the lowest priority behind real uploads. A rerun replaces the check;
 the Audit Review computes its output (audit.georef_output_v1) from the stored row,
 and a georeferencing status that needs review shows up in its Pending audit reviews.
+A reviewer's answer is kept: it is stored apart from the check and does not go stale.
 
 Selection (default): every non-archived dataset with a COG whose check is
-missing or was made with other rules or another matcher. --audited restricts
-that to datasets with an audit evaluation decision (audit.evaluation_decisions);
---all picks every dataset with a COG.
+missing or was made with other rules or another matcher, queued in this order:
+uncertain calls, missing checks, Poor, then qualified Good. Strong Good calls of
+an older version are left out unless --strong-good (they gain least from a rerun).
+--audited restricts that to datasets with an audit evaluation decision
+(audit.evaluation_decisions); --all picks every dataset with a COG.
 
 Example:
+	python3 scripts/requeue_georef_check.py --dry-run
 	python3 scripts/requeue_georef_check.py --audited --dry-run
 	python3 scripts/requeue_georef_check.py --audited --limit 500
 	python3 scripts/requeue_georef_check.py --dataset-ids 6924,10442
@@ -35,22 +39,25 @@ from requeue_datasets_via_api import (
 )
 
 
-TASK_TYPE = 'georef_check_v1'
+TASK_TYPE = 'georef_check_v2'
 TOKEN_REFRESH_EVERY = 500  # processor JWTs expire after an hour
-# keep in sync with processor/src/georef_check_v1 (evidence.RULES_VERSION, check.MODEL_VERSION)
-RULES_VERSION = 'georef-rules-v1'
-MODEL_VERSION = 'romav2.0.1'
+# keep in sync with V2 in processor/src/georef_check/versions.py
+RULES_VERSION = 'georef-rules-v2'
+MODEL_VERSION = 'romav2.0.1-ft1'
+# queue order of the reasons; a strong Good call is queued only on request
+ORDER = ('uncertain', 'missing', 'poor', 'good_qualified', 'good_strong')
 
 
 def needs_check(check: dict | None, rules_version: str, model_version: str) -> str | None:
-	"""Why a dataset should be (re)checked, or None."""
+	"""Why a dataset should be (re)checked, or None: missing, or the call of a check made
+	with other rules or another matcher (uncertain, poor, good_qualified, good_strong)."""
 	if check is None:
 		return 'missing'
-	if check['rules_version'] != rules_version:
-		return 'rules_version'
-	if check['model_version'] != model_version:
-		return 'model_version'
-	return None
+	if check['rules_version'] == rules_version and check['model_version'] == model_version:
+		return None
+	if check['decision'] == 'good':
+		return 'good_strong' if check['evidence_level'] == 'strong' else 'good_qualified'
+	return check['decision']
 
 
 def main() -> int:
@@ -61,6 +68,7 @@ def main() -> int:
 	group.add_argument('--all', action='store_true', help='every dataset with a COG')
 	group.add_argument('--dataset-ids', help='comma-separated dataset ids')
 	parser.add_argument('--audited', action='store_true', help='only datasets with an audit evaluation decision')
+	parser.add_argument('--strong-good', action='store_true', help='also strong Good calls of an older version')
 	parser.add_argument('--rules-version', default=RULES_VERSION)
 	parser.add_argument('--model-version', default=MODEL_VERSION)
 	parser.add_argument('--priority', type=int, default=1, help='5=highest, 1=lowest (default: 1)')
@@ -101,15 +109,18 @@ def main() -> int:
 		)
 		checks = {
 			r['dataset_id']: r
-			for r in _select_all(supabase_url, headers, 'v2_georef_checks', 'dataset_id,rules_version,model_version')
+			for r in _select_all(
+				supabase_url, headers, 'v2_georef_checks', 'dataset_id,rules_version,model_version,decision,evidence_level'
+			)
 		}
 		todo = []
 		for d in datasets:
 			if d['id'] not in with_cog or (audited is not None and d['id'] not in audited):
 				continue
 			reason = 'all' if args.all else needs_check(checks.get(d['id']), args.rules_version, args.model_version)
-			if reason:
+			if reason and (reason != 'good_strong' or args.strong_good):
 				todo.append((d['id'], reason))
+		todo.sort(key=lambda t: ORDER.index(t[1]) if t[1] in ORDER else -1)
 	if args.limit:
 		todo = todo[: args.limit]
 

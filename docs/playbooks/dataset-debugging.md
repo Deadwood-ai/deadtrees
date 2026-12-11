@@ -32,6 +32,7 @@ select
 	s.is_aoi_done,
 	s.is_doy_estimation_done,
 	s.is_georef_check_done,
+	s.is_evaluation_gate_done,
 	s.is_deadwood_done,
 	s.is_forest_cover_done
 from v2_datasets d

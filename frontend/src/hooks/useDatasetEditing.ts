@@ -78,6 +78,10 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
   const mapRef = useRef<OLMap | null>(null);
   const orthoLayerRef = useRef<TileLayerWebGL | null>(null);
   const hasLoadedFeatures = useRef(false);
+  // When the current editing session started. Polygons loaded before it are not used: the cache can
+  // still hold the polygons from before the last save, or polygons a cancelled session changed in
+  // place, and saving against those reports conflicts or stores polygons twice.
+  const editStartedAt = useRef(0);
   // A second save while one runs (double click, or Save plus Ctrl/Cmd+S) would store the
   // same polygons twice, so it is ignored.
   const saveInFlight = useRef(false);
@@ -89,7 +93,7 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
   });
 
   const { data: predictionLabel } = usePredictionLabel(datasetId, editingLayerType);
-  const { data: loadedGeometries, isFetching: isFetchingGeometries } = useLoadGeometriesForEditing(
+  const { data: loadedGeometries, dataUpdatedAt: geometriesLoadedAt } = useLoadGeometriesForEditing(
     predictionLabel?.id,
     editingLayerType,
   );
@@ -144,6 +148,7 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
         navigate("/sign-in");
         return;
       }
+      editStartedAt.current = Date.now();
       setEditingLayerType(layerType);
       setIsEditing(true);
       if (datasetId) {
@@ -296,6 +301,8 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
     stopTools();
     pendingCopyRef.current = copy;
     hasLoadedFeatures.current = false;
+    // The other layer counts as a new editing session: only a list fetched from now on is edited.
+    editStartedAt.current = Date.now();
     // Start the new layer clean: no features, selection or undo steps from the old one.
     editor.clearAll();
     setInitialFeatures([]);
@@ -315,7 +322,14 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
 
   // Load geometries into editor when editing starts
   useEffect(() => {
-    if (isEditing && loadedGeometries && !isFetchingGeometries && editingLayerType && mapRef.current && !hasLoadedFeatures.current) {
+    if (
+      isEditing &&
+      loadedGeometries &&
+      geometriesLoadedAt >= editStartedAt.current &&
+      editingLayerType &&
+      mapRef.current &&
+      !hasLoadedFeatures.current
+    ) {
       emitDebugEvent("load-geometries:effect-enter", {
         layerType: editingLayerType,
         loadedCount: loadedGeometries.length,
@@ -338,8 +352,13 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
       const overlaySource = editor.getOverlayLayer()?.getSource();
       if (overlaySource) {
         hasLoadedFeatures.current = true;
+        // Polygons drawn while the list was still loading are kept; they are saved as additions.
+        const drawnWhileLoading = overlaySource
+          .getFeatures()
+          .filter((f) => f.get("is_new") === true && f.get("dt_role") !== "bbox");
         overlaySource.clear();
         loadedGeometries.forEach((f) => overlaySource.addFeature(f));
+        drawnWhileLoading.forEach((f) => overlaySource.addFeature(f));
         const copies = pendingCopyRef.current;
         pendingCopyRef.current = [];
         if (copies.length > 0) {
@@ -366,7 +385,7 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
       hasLoadedFeatures.current = false;
       emitDebugEvent("load-geometries:editing-stopped");
     }
-  }, [isEditing, loadedGeometries, isFetchingGeometries, editingLayerType, editor, emitDebugEvent]);
+  }, [isEditing, loadedGeometries, geometriesLoadedAt, editingLayerType, editor, emitDebugEvent]);
 
   const findPromptText = findPrompt || (editingLayerType === "deadwood" ? "dead tree" : "tree");
 

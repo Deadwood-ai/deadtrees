@@ -41,6 +41,7 @@ const stages: Record<string, string> = {
   embedding_processing: "search indexing",
   doy_estimation: "acquisition date estimation",
   georef_check: "georeferencing check",
+  evaluation_gate: "image quality check",
 };
 
 export function stageLabel(stage: string | null | undefined): string | undefined {
@@ -146,9 +147,9 @@ export interface ImageCheck {
   color: string;
 }
 
-/** The automated image quality check (the dataset evaluation, audit_decision): an excluded
- * dataset stays in the owner's account but leaves the public map. Null while there is no
- * decision and no map image to check. */
+/** The image quality check (the dataset evaluation, audit_decision): checked automatically, and a
+ * person decides any exclusion. An excluded dataset stays in the owner's account but leaves the
+ * public map. Null while there is no decision and no map image to check. */
 export function imageCheck(dataset: ContributorDataset): ImageCheck | null {
   switch (dataset.audit_decision) {
     case "exclude":
@@ -179,7 +180,7 @@ export function statusSummary(dataset: ContributorDataset, queue: QueueState): S
   const contact = `If you need help with this dataset, contact the DeadTrees team and include dataset ${dataset.id}.`;
   const exclusion =
     dataset.audit_decision === "exclude"
-      ? " The image did not pass the quality check, so it is not on the public map. It stays in your account."
+      ? " The image was excluded after a review, so it is not on the public map. It stays in your account."
       : "";
 
   switch (processing.kind) {

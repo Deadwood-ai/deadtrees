@@ -90,6 +90,11 @@
   padding: 3px 5px;
 }
 
+/* The audit map's scale sits in a row with its ruler, not on its own. */
+.dt-map-measure .dt-map-scale-control {
+  position: static;
+}
+
 .dt-map-scale-control-inner {
   margin: 1px;
   border: 1px solid rgba(255, 255, 255, 0.94);

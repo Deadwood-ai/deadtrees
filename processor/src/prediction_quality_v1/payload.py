@@ -123,7 +123,6 @@ def build(run_id: int, result: CheckResult, *, inputs: dict, label_ids: dict, fo
 		'evidence': evidence(result),
 		'tiles': tiles,
 		'images': images,
-		'dataset_judgements': [],
 		'tile_judgements': judgements,
 	}
 	return payload, files

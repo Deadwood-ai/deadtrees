@@ -191,8 +191,8 @@ test("archive text search follows shared links, history and clearing", async ({
   await search.pressSequentially("isere", { delay: 0 });
   await expect(page).toHaveURL(/text=isere/);
   await page.getByRole("button", { name: "Search mode" }).click();
-  await page.getByRole("menuitem", { name: "AI search" }).click();
+  await page.getByRole("menuitem", { name: "Visual search" }).click();
   await expect(search).toHaveValue("");
-  await expect(page).toHaveURL(/search=ai/);
+  await expect(page).toHaveURL(/search=visual/);
   await expect(page).not.toHaveURL(/text=/);
 });

@@ -9,18 +9,20 @@ docs for the details. Plan and parent issue: DT-1470. Data model: DT-1606.
 Every dataset must be checked before its predictions feed the maps and the satellite
 products. Automated checks report what they measured (an offset, a date to replace, how
 many tiles of a layer are wrong) on the **Audit Review** page, and a person looks only
-where a check asks for it. Only the dataset evaluation decides something: keep (shown as
-OK) or exclude. Two checks use vision models ("judges") that look at images of the
-dataset. A judge is only useful if we know how often it is right, so each judged check has
-a **benchmark**: tiles or datasets that people labeled blind.
+where a check asks for it. Only the dataset evaluation decides something: the evaluation
+gate keeps an upload (shown as OK) or sends it to a person, and only a person excludes.
+Prediction quality uses vision models ("judges") that look at images of the dataset. A
+check is only useful if we know how often it is right, so the gate and the judged layers
+have a **benchmark**: datasets or tiles that people labeled blind.
 
 ## How it is stored
 
 Everything lives in the `audit` schema. Only answers are stored; every result is a view,
 worked out when it is read, so it is never out of date after a rerun or a new review.
 
-- **Answers.** The models' answers: `dataset_vlm_judgements` (a whole dataset) and
-  `tile_vlm_judgements` (one tile and layer). People's answers: `dataset_human_reviews`
+- **Answers.** The models' answers: `tile_vlm_judgements` (one tile and layer; the
+  dataset evaluation's old model answers in `dataset_vlm_judgements` are history). The
+  evaluation gate's score: `public.v2_evaluation_gates`. People's answers: `dataset_human_reviews`
   (one row per check answered: dataset evaluation, georeferencing, acquisition date) and
   `tile_human_reviews` (one tile and layer, on the prediction it showed). Answers are
   never changed; a new answer is a new row and the newest counts.
@@ -29,10 +31,9 @@ worked out when it is read, so it is never out of date after a rerun or a new re
   embedding grid) and `images` (the pictures a run judged, on the storage server).
 - **Results (views).** `current_runs` (the run that counts per dataset and check),
   `tile_calls` (per tile and layer: a person's review, else the deciding judge's answer),
-  `evaluation_calls` (the dataset check's keep, exclude or unsure),
   `current_dataset_human_reviews` (the newest review per check, marked stale once the
   ortho or the date advice changed), `evaluation_decisions` (the decision that counts:
-  a person's review, the old audit's keep, the check, the old audit's exclude) and
+  a person's review, the old audit's keep or exclude, the gate's keep) and
   `dataset_outcomes` (one row per dataset: every output, the counts and what needs a
   person).
 
@@ -47,8 +48,9 @@ of wrong sample tiles with the deciding model's reasoning.
 
 They run in this order; the review page shows them as steps.
 
-- **Dataset evaluation.** The only decision, plus COG and thumbnail issues. Judges look at
-  an overview, four tiles and the thumbnail. [dataset-evaluation.md](../dataset-evaluation.md)
+- **Dataset evaluation.** The only decision. The evaluation gate scores about 56 views of
+  the orthophoto and keeps the upload or asks a person, who decides keep or exclude and
+  notes COG and thumbnail issues. [evaluation-gate.md](../evaluation-gate.md)
 - **Area of interest.** Whether an AOI exists, when, by whom and with which model.
 - **Georeferencing.** The estimated offset in metres, or no reference imagery. It asks a
   person only when the references matched too poorly for an estimate. Passed (within 15 m)
@@ -59,19 +61,20 @@ They run in this order; the review page shows them as steps.
 - **Prediction quality.** Per layer (deadwood, tree cover): how many judged tiles are OK or
   have minor or major errors. [prediction-quality.md](../prediction-quality.md)
 
-The judged checks run in the audit worker (`processor/src/audit_worker`), one dataset at
-a time; its commands and safety rules are in [audit-checks.md](../audit-checks.md).
+Prediction quality runs in the audit worker (`processor/src/audit_worker`), one dataset at
+a time; its commands and safety rules are in [audit-checks.md](../audit-checks.md). The
+evaluation gate, georeferencing and the date estimate are processing stages.
 
 ## The review (for reviewers)
 
 Open the Audit Review. **All audits** lists every dataset, **Pending audit reviews** the
 ones a check asks about, **Benchmark** the three benchmarks. A check asks for a person
-when the dataset evaluation is unsure, the AOI step ran or failed without an AOI, the
+when the evaluation gate asks for a review, the AOI step ran or failed without an AOI, the
 references match too poorly for a georeferencing offset, or the date estimate's advice
 flipped after a reviewer's answer. The prediction layers never ask, and an excluded dataset asks nothing more; you
 can still answer them. The filters narrow either tab, e.g. to one review reason or to the
 excluded datasets, and Save & Next goes on to the next row of the table as you filtered
-it, ending back at the list after the last one.
+and sorted it, ending back at the list after the last one.
 
 Each dataset has 7 steps: dataset evaluation, area of interest, georeferencing,
 acquisition date, phenology, tree cover prediction, deadwood prediction. Save stores one
@@ -100,9 +103,9 @@ A target's label is its newest review, whoever gave it. Only operators add to a
 benchmark:
 
 - **Label new random** on the Benchmark tab draws one target at a time
-  (`audit.draw_target`): a dataset with a current dataset evaluation run, or a tile of a
+  (`audit.draw_target`): a dataset the evaluation gate scored, or a tile of a
   random kept dataset with a call on the layer, never one that is ticked already. The
-  models stay hidden until the target has a label. K or Skip draws another; skipped ones
+  models' answers and the gate's scores stay hidden until the target has a label. K or Skip draws another; skipped ones
   do not come back during the visit. The label is saved as a review with the tick, so it
   is also that dataset's or tile's review.
 - **B** in the Audit Review stores your answer on the dataset (step 1) or the tile with the
@@ -126,6 +129,12 @@ their labels stay.
 6. Reruns of datasets that already have a result need Janusch's go, with the count and the
    expected model calls.
 
+The evaluation gate changes the same way, as a processing stage: a new model is a new asset
+version (`scripts/package_evaluation_gate_model.py`), staged on every processor host and
+rerun with `scripts/requeue_evaluation_gate.py`; a new target or threshold is a change of
+`audit.evaluation_gate_output_v1` and applies to every dataset at once
+([evaluation-gate.md](../evaluation-gate.md)).
+
 ## For agents
 
 - Production is read-only for you. Read audit tables as `team_analyst`
@@ -145,6 +154,6 @@ against reference polygons. It has nothing to do with the audit judges; see
 ## Read next
 
 - [audit-checks.md](../audit-checks.md): the tables, views and functions in detail.
-- [dataset-evaluation.md](../dataset-evaluation.md) and
-  [prediction-quality.md](../prediction-quality.md): what each judged check sees.
+- [evaluation-gate.md](../evaluation-gate.md) and
+  [prediction-quality.md](../prediction-quality.md): what each check sees.
 - `docs/qa/playbooks/auditor-check-review.md`: local QA of the review page.

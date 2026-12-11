@@ -8,7 +8,7 @@ never out of date. Everything lives in the `audit` schema; the model is built by
 `supabase/migrations/20261126120000_audit_answers.sql` to
 `20261126120400_detach_legacy_audit_writes.sql` (DT-1606) on top of the base
 `20261029103000_audit_checks_base.sql`. Checks built on it:
-[dataset evaluation](dataset-evaluation.md), [prediction quality](prediction-quality.md),
+[evaluation gate](evaluation-gate.md), [prediction quality](prediction-quality.md),
 [georeferencing](georef-check.md), [acquisition date](doy-estimation.md).
 For the whole loop in plain words (review, benchmarks, how a change goes live), start with
 [the audit and benchmarks playbook](playbooks/audit-and-benchmarks.md).
@@ -22,12 +22,11 @@ For the whole loop in plain words (review, benchmarks, how a change goes live), 
 | `check_rules` | how a version's answers turn into results: the deciding judge (`decider`, a model name prefix) and thresholds; one active per version | worker registers (switched off); operators switch on |
 | `runs` | one execution of a version on a dataset: `status` (`queued`, `running`, `done`, `failed`), `queue` (`upload`, `backfill`, `manual`, `prepare`), `inputs` (ortho sha256, AOI, prediction label ids), `evidence` (coverage, cost, check-specific evidence) | worker |
 | `tiles` | square patch of the dataset's ortho on the 10 cm CLIP grid (`pixel_x0..y1`) with its footprint, or a footprint alone off the grid (the DT-1272 gold crops). Identified by window and footprint, no ortho fingerprint: a rerun on an ortho that did not move finds its tiles (and their reviews) again; a rewrite that moves the image gives new tiles | `finish_run` |
-| `images` | picture a run cut and judged (`raw`, `deadwood_overlay`, `forest_cover_overlay`, `overview`, `thumbnail`), stored on the storage server under `audit/`; `run_id` null only for the gold crops' images | `finish_run` |
-| `dataset_vlm_judgements` | a model's answer about a dataset in a run: `verdict`, `likelihood`, `cog_issue`, `thumbnail_issue`, `exclude_reason`, `summary`, `raw` | `finish_run`; never changed |
+| `images` | picture a run cut and judged (`raw`, `deadwood_overlay`, `forest_cover_overlay`; `overview` and `thumbnail` only in the dataset evaluation's old runs), stored on the storage server under `audit/`; `run_id` null only for the gold crops' images | `finish_run` |
+| `dataset_vlm_judgements` | history: the vision models' answers of the dataset evaluation's runs until December 2026 (`verdict`, `likelihood`, `cog_issue`, `thumbnail_issue`, `exclude_reason`, `summary`, `raw`); nothing writes or reads it | no one |
 | `tile_vlm_judgements` | a model's answer about one tile and layer (`deadwood`, `forest_cover`) in a run: `verdict`, `likelihood`, `problems` (`{"m1_dead_missed": {"likelihood": 80, "area_pct": 12}}`), `summary`, `raw` (keeps the error sentences as `raw.errors`) | `finish_run`; never changed |
 | `dataset_human_reviews` | a person's answer about a dataset for one check: `decision` and `exclude_reason`, `cog_issue`, `thumbnail_issue` (dataset evaluation); `georef_status` `passed`/`not_passed`/`no_reference` (georef); `date_replace` (acquisition date); `note`; `in_benchmark` | auditors, insert only |
 | `tile_human_reviews` | a person's answer about one tile and layer, on the prediction it showed (`prediction_label_id`): `verdict`, `problems` (`{"m1_dead_missed": true, "m2_dw_on_live_vegetation": "unsure"}`), `note`, `in_benchmark` | auditors, insert only |
-| `legacy_decisions` | keep or exclude of the old manual audit (`no_issues` and `ready` keep, `exclude_completely` excludes; `fixable_issues` stays out) | the rewrite migration, once |
 
 `verdict` is one vocabulary: `ok`, `minor`, `major`, `ambiguous` (no one can reliably tell
 what is right, a tile answer only) and `not_assessable` (a model could not assess it, a
@@ -44,23 +43,24 @@ review counts while the run judged the same prediction label.
 
 | View | Per | What |
 |---|---|---|
-| `current_runs` | dataset and check | the run that counts and the rules to read it with: the latest done run of the active version; while a dataset waits for its rerun, its latest done run of an older version, read with that version's active rules |
+| `current_runs` | dataset and check | the run that counts and the rules to read it with: the latest done run of the active version; while a dataset waits for its rerun, its latest done run of an older version, read with that version's active rules. Its `dataset_evaluation` rows are the old model runs, history that nothing reads |
 | `tile_calls` | tile and layer of the current prediction quality run | the newest person's review on that tile, layer and prediction label; else the deciding judge's answer (`not_assessable` gives no call, `ambiguous` counts for no side) |
-| `evaluation_calls` | dataset | the current dataset evaluation run under its rules: an empty COG (`evidence.empty`) and a band check at or over `band_major_at` exclude without a model; else the deciding judge (`judgement_id`): `ok` and `minor` keep, `major` excludes, anything else is unsure (decision null). Rules with `"call": "recorded"` read the call each run recorded in `evidence.rule` instead; the migrated v1 and v2 had them until 20261126190000 switched them to the deciding judge (DT-1610) |
 | `current_dataset_human_reviews` | dataset and check | the newest review and whether it is `stale` |
-| `evaluation_decisions` | dataset | the keep or exclude that counts, first that exists: a non-stale review, the old audit's keep, the check's call, the old audit's exclude (an old exclusion holds only until the check decides). Columns `decision`, `source` (`reviewer`, `legacy`, `check`), `verdict`, `output`, `decided_at` |
-| `dataset_outcomes` | dataset (any processing stage) | what the Audit Review and the dataset page show: the decision and its source, COG and thumbnail issues, the AOI, the georeferencing status (the check's `estimated`, `needs_review` or `no_reference`; a non-stale review's `passed`, `not_passed` or `no_reference` replaces it) and offset, the date (`date_replace`, `date_new`, a non-stale reviewer's answer included), phenology (read at `date_new` where the date is replaced, else at the reported date), Major/Minor/OK tile counts per layer, `in_benchmark`, and `review_required` |
+| `evaluation_decisions` | dataset | the keep or exclude that counts, first that exists: a non-stale review, the evaluation gate's keep (`audit.evaluation_gate_output_v1`); decision null where the gate asks for review and no person decided. Columns `decision`, `source` (`reviewer`, `check`), `output` (a review's issues and reason, or the gate's output), `decided_at` |
+| `dataset_outcomes` | dataset (any processing stage) | what the Audit Review and the dataset page show: the decision and its source, the evaluation gate's score, COG and thumbnail issues (a reviewer's), the AOI, the georeferencing status (the check's `estimated`, `needs_review` or `no_reference`; a non-stale review's `passed`, `not_passed` or `no_reference` replaces it) and offset, the date (`date_replace`, `date_new`, a non-stale reviewer's answer included), phenology (read at `date_new` where the date is replaced, else at the reported date), Major/Minor/OK tile counts per layer, `in_benchmark`, and `review_required` |
 | `review_list` | dataset that is not archived | the Audit Review list: `outcome` (the dataset's `dataset_outcomes` row), the columns its tabs and filters use, the processing stages (`failed_stage` named as the factory does), user reports, pending edits, the segmentation benchmark selection and the reviewers |
 
-`review_required`, in step order: `evaluation` (the check is unsure and no review
-counts), `aoi` (the AOI step failed or left no AOI; not while it has not run. A model that finds no usable area stores an empty AOI, which is a result and needs no review), `georef` (`needs_review`: the references matched too poorly for an offset estimate, and no review counts),
+`review_required`, in step order: `evaluation` (the evaluation gate asks for review and
+no review counts), `aoi` (the AOI step failed or left no AOI; not while it has not run. A model that finds no usable area stores an empty AOI, which is a result and needs no review), `georef` (`needs_review`: the references matched too poorly for an offset estimate, and no review counts),
 `date` (the date review is stale: the estimate's advice flipped since; a new estimate
 with the same advice keeps it). The prediction layers never need review, and an excluded
 dataset needs none at all: once the evaluation excludes it, its other checks do not matter.
 
+`audit.evaluation_gate_output_v1(v2_evaluation_gates, ortho_sha256)`,
 `audit.georef_output_v1(v2_georef_checks)` and
-`audit.acquisition_date_output_v1(v2_acquisition_date_estimates)` turn the measured
-checks into outputs; those checks keep their v2 tables and have no runs. Nothing in the
+`audit.acquisition_date_output_v1(v2_acquisition_date_estimates)` turn the processing
+stages' rows into outputs; those checks keep their v2 tables and have no runs. Only
+prediction quality runs in the audit worker. Nothing in the
 audit changes `v2_datasets`.
 
 ### Exclusion
@@ -113,17 +113,16 @@ whoever gave it.
 
 - `audit.draw_target(benchmark, skipped)` (operators; `dataset_evaluation`, `deadwood` or
   `forest_cover`) draws the next random target not yet ticked and not in `skipped`: a
-  dataset with a current dataset evaluation run, or a random dataset first (not excluded,
+  dataset the evaluation gate scored, or a random dataset first (not excluded,
   with a current prediction quality run) and then a random tile of that run with a call
   on the layer. No row when nothing is left.
 - Labeling is a plain insert into `dataset_human_reviews` or `tile_human_reviews` with
   `in_benchmark = true`. An operator's dataset label is also that dataset's review.
 - `audit.remove_benchmark_target(benchmark, dataset_id, tile_id)` (operators) clears the
   tick on the target's reviews; the reviews stay. It returns how many lost the tick.
-- A dataset ticked into the dataset evaluation benchmark gets a prepare run of the active
-  version (trigger `queue_benchmark_evaluation`) unless it has a run of that version, so
-  every benchmark dataset has its images. Benchmark tiles always come from a run that
-  stored their images.
+- The dataset evaluation benchmark shows the images the evaluation gate stored (its
+  overview and native views). Benchmark tiles always come from a run that stored their
+  images.
 
 The rewrite ticked the newest review of every labeled member of the open benchmark
 versions (the DT-1272 gold labels included); members without a label, such as the 250
@@ -131,8 +130,8 @@ picked datasets of `dataset-evaluation-gold`, were dropped.
 
 ## Audit worker
 
-`processor/src/audit_worker` runs the model checks (dataset evaluation, prediction
-quality) on the processing server, as one process under Janusch's account, so the model
+`processor/src/audit_worker` runs the model check (prediction quality) on the processing
+server, as one process under Janusch's account, so the model
 calls use his subscription logins: Claude models through `claude -p`, OpenAI models
 (Luna, Sol) through the Codex login's app-server. Every call runs in an empty temporary
 folder with no project instructions, settings, plugins or tools: the images travel inline
@@ -143,13 +142,13 @@ in the request, so a model cannot read files of the account.
   the `finish_run` payload), optional `ready(status)` and `inputs(client, dataset_id)`
   (what a run judges: ortho sha256, AOI, prediction label ids).
 - The worker creates a run, marks it running, and on success calls
-  `audit.finish_run(run_id, result)`, which stores the run's tiles, images and
+  `audit.finish_run(run_id, result)`, which stores the run's tiles, images and tile
   judgements and marks it done in one transaction:
   `{inputs, evidence, tiles: [{pixel_window | null, geometry, mpp, size_px}],
   images: [{tile_index | null, prediction_label_id, kind, storage_path, content_type,
-  width, height, mpp, bytes, sha256}], dataset_judgements: [{judge, verdict, likelihood,
-  cog_issue, thumbnail_issue, exclude_reason, summary, raw}], tile_judgements:
-  [{tile_index, layer, judge, verdict, likelihood, problems, summary, raw}]}`. Image files
+  width, height, mpp, bytes, sha256}], tile_judgements:
+  [{tile_index, layer, judge, verdict, likelihood, problems, summary, raw}]}` (a result
+  with `dataset_judgements` is refused). Image files
   are uploaded before the call. Which run counts is `audit.current_runs`: the worker
   points nothing.
 - Queues: uploads first, then manual runs, then the backfill, then prepare runs. The worker queues nothing
@@ -231,7 +230,7 @@ Its `outcome` column is the dataset's `dataset_outcomes` row, worked out only fo
 the page; the columns the filters use (`review_required`, `major_share`, the processing
 stages, user reports, edits, reviewers) cost only when a filter uses them.
 `audit.review_list_options()` gives the filters' choices. Save & Next asks the same list,
-with the tab and filters it was opened from, for the next older dataset. The detail page
+with the tab, filters and sort it was opened from, for the row after the current dataset. The detail page
 (`/dataset-audit/<id>`, `frontend/src/components/DatasetAudit/`) reads the current runs,
 their images and judgements, `tile_calls` and `current_dataset_human_reviews`, and saves
 reviews into the two human review tables. Images come from
@@ -262,7 +261,8 @@ Local QA: `scripts/qa/seed-audit-checks.py` seeds datasets with the checks
 The saved manual audits live in `dataset_audit_legacy`; `dataset_audit` is a view over
 it. They are read-only history: no role but the database owner writes them, no trigger
 runs on them, and only the legacy list page's RPCs (`get_dataset_audits_with_emails`,
-`get_dataset_audit_with_emails`) and the analyst role read them. Their keep or exclude was
-copied once into `audit.legacy_decisions`. The old date decisions
+`get_dataset_audit_with_emails`) and the analyst role read them. Their keep or exclude no
+longer counts (`20261210120000_old_manual_audit_no_longer_decides.sql`): a dataset nobody
+reviewed in the Audit Review takes the evaluation gate's call. The old date decisions
 (`acquisition_date_decisions`) are history too; `dataset_audit_suggestions` and
 `public.audit_review_queue` are gone.

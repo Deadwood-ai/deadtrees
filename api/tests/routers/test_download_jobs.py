@@ -254,7 +254,7 @@ def test_dataset_bundle_key_changes_with_original_filename_and_content(auth_toke
 
 def _labels_version(dataset_id: int, token: str) -> str:
 	with use_client(token) as db_client:
-		return labels_content_version(read_export_scope(db_client, dataset_id), token)
+		return labels_content_version(read_export_scope(db_client, dataset_id))
 
 
 def test_labels_content_version_changes_when_a_geometry_is_edited(auth_token, private_test_dataset_for_download, test_user):
@@ -274,6 +274,19 @@ def test_labels_content_version_changes_when_a_geometry_is_edited(auth_token, pr
 				'id', geometry['id']
 			).execute()
 		assert _labels_version(dataset_id, auth_token) != with_label
+	finally:
+		_delete_labels(auth_token, dataset_id)
+
+
+def test_labels_content_version_ignores_labels_that_are_not_exported(auth_token, private_test_dataset_for_download, test_user):
+	"""An inactive label is not in the file, so it must not cost a geometry read or change the version."""
+	dataset_id = private_test_dataset_for_download
+	before = _labels_version(dataset_id, auth_token)
+	label = create_label_with_geometries(_label_payload(dataset_id), test_user, auth_token)
+	try:
+		with use_service_client() as db_client:
+			db_client.table(settings.labels_table).update({'is_active': False}).eq('id', label.id).execute()
+		assert _labels_version(dataset_id, auth_token) == before
 	finally:
 		_delete_labels(auth_token, dataset_id)
 
@@ -331,7 +344,7 @@ def test_mixed_license_bundle_contains_every_license(auth_token, multi_test_data
 	assert 'Attribution 4.0 International' in license_text
 	assert 'Attribution-NonCommercial 4.0 International' in license_text
 	assert f'CC BY-NC: datasets {nc_dataset}' in license_text
-	assert 'CC BY-4.0' in citation and 'CC BY-NC-4.0' in citation
+	assert 'CC-BY-4.0' in citation and 'CC-BY-NC-4.0' in citation
 	licenses = dict(zip(metadata['deadtrees_id'], metadata['license']))
 	assert licenses[nc_dataset] == LicenseEnum.cc_by_nc.value
 	assert {licenses[d] for d in multi_test_datasets if d != nc_dataset} == {LicenseEnum.cc_by.value}

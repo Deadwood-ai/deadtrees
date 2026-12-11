@@ -10,21 +10,23 @@ from shared.settings import settings
 from shared.status import update_status
 
 from .exceptions import AuthenticationError, DatasetError, ProcessingError
+from .georef_check.versions import CheckVersion
 from .utils.stored_inputs import local_cog as _local_cog
 from .utils.stored_inputs import select_aoi
 
 
-def process_georef_check(task: QueueTask, token: str, temp_dir: Path):
+def process_georef_check(version: CheckVersion, task: QueueTask, token: str, temp_dir: Path):
 	"""Measure the georeferencing offset for the audit's georeferencing check.
 
 	Matches the dataset's COG (inside its AOI) against Esri World Imagery, its
 	dated Wayback captures and any keyed provider, and stores the per-reference
 	evidence and the Good/Poor/uncertain call in v2_georef_checks. The audit
 	reads its georeferencing output from that row; this stage writes nothing else.
+	Every version writes the same row, so the last check run replaces the earlier.
 	"""
 	import torch
 
-	from .georef_check_v1.check import run_georef_check
+	from .georef_check.check import run_georef_check
 
 	token, user = login_verified(settings.PROCESSOR_USERNAME, settings.PROCESSOR_PASSWORD)
 	if not user:
@@ -44,7 +46,7 @@ def process_georef_check(task: QueueTask, token: str, temp_dir: Path):
 	update_status(token, dataset_id=task.dataset_id, current_status=StatusEnum.georef_check, is_georef_check_done=False)
 	try:
 		cog_path = _local_cog(cog, Path(temp_dir), token, task.dataset_id, ctx())
-		check = run_georef_check(str(cog_path), aoi, flight_date(dataset))
+		check = run_georef_check(version, str(cog_path), aoi, flight_date(dataset))
 		token = login(settings.PROCESSOR_USERNAME, settings.PROCESSOR_PASSWORD)
 		_store(token, task, check)
 		a = check.assessment
@@ -52,6 +54,7 @@ def process_georef_check(task: QueueTask, token: str, temp_dir: Path):
 			'Georeferencing check completed',
 			ctx(
 				{
+					'version': version.name,
 					'decision': a.decision,
 					'evidence_level': a.evidence_level,
 					'p90_m': a.p90_m,

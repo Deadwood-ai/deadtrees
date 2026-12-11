@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import type { IAuditImage } from "../../../types/auditChecks";
+import type { ICheckImage } from "../../../types/auditChecks";
 import CropImage from "./CropImage";
 
 interface CropImagesProps {
-	raw: IAuditImage | null;
-	prediction: IAuditImage | null;
+	raw: ICheckImage | null;
+	prediction: ICheckImage | null;
 	/** what the prediction shows, e.g. "Deadwood prediction" */
 	predictionLabel: string;
 	/** both images next to each other (V), or one at a time */

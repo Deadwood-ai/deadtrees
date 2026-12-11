@@ -362,7 +362,7 @@ def test_a_run_of_audit_checks_only_sends_no_email(monkeypatch, event_type):
 			task_types=list(task_types),
 		)
 
-	for checks in ([TaskTypeEnum.georef_check_v1], [TaskTypeEnum.doy_estimation_v1, TaskTypeEnum.georef_check_v1]):
+	for checks in ([TaskTypeEnum.georef_check_v1], [TaskTypeEnum.georef_check_v2], [TaskTypeEnum.doy_estimation_v1, TaskTypeEnum.georef_check_v2]):
 		assert processing_notifications.notify_processing_result(task(*checks), event_type) == []
 	# with a stage the uploader sees, the run is announced as before
 	assert not processing_notifications.is_audit_only(task(TaskTypeEnum.georef_check_v1, TaskTypeEnum.cog))

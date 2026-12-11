@@ -1,4 +1,4 @@
-import type { IAuditCheckEvidence, IAuditImage } from "../../../types/auditChecks";
+import type { IAuditCheckEvidence, ICheckImage } from "../../../types/auditChecks";
 import { AUDIT_SECTIONS, type AuditSectionId, type CropImageKind, type IAuditSectionDef } from "../../../utils/auditChecks";
 
 /** What the reviewer looks at: the open section and, where it shows crops, the selected one. A
@@ -20,13 +20,13 @@ export const cropReviewOpen = (view: Pick<IAuditCheckView, "mapOnly">, section: 
 export const canReviewCrops = (section: IAuditSectionDef | null, evidence: IAuditCheckEvidence | undefined) =>
 	!!section?.layer && !!evidence?.tiles.length;
 
-/** The stored image the model saw: the selected crop's (falling back to its raw image), else the dataset overview. */
-export function modelViewImage(evidence: IAuditCheckEvidence | undefined, cropId: number | null, kind: CropImageKind): IAuditImage | null {
+/** The stored image the model saw: the selected crop's (falling back to its raw image), else the dataset overview (the evaluation gate's). */
+export function modelViewImage(evidence: IAuditCheckEvidence | undefined, cropId: number | null, kind: CropImageKind): ICheckImage | null {
 	const images = evidence?.images ?? [];
 	if (cropId !== null) {
 		return images.find((i) => i.tile_id === cropId && i.kind === kind) ?? images.find((i) => i.tile_id === cropId && i.kind === "raw") ?? null;
 	}
-	return images.find((i) => i.kind === "overview") ?? images.find((i) => i.kind === "thumbnail") ?? null;
+	return images.find((i) => i.kind === "overview") ?? null;
 }
 
 /** The audit's steps in order. */

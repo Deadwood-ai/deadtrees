@@ -114,6 +114,9 @@ class Settings(BaseSettings):
 	RAW_IMAGES_DIR: str = 'raw_images'
 	# Current internal disturbance benchmark export, served only to the core team.
 	DISTURBANCE_BENCHMARK_DIR: str = 'releases/disturbance-benchmark/current'
+	# Hash of the shared reviewer password for the benchmark, written by
+	# scripts/disturbance_benchmark_publish.py. Kept outside the served folder; no file, no reviewer access.
+	DISTURBANCE_BENCHMARK_REVIEWER_FILE: str = 'releases/disturbance-benchmark-access/reviewer.json'
 	# Signing key for private file paths. When empty, a key is derived from the
 	# service-role key so deployments need no new secret.
 	ASSET_TICKET_SECRET: str = ''
@@ -173,8 +176,8 @@ class Settings(BaseSettings):
 	SENTINEL2_S3_ACCESS_KEY_ID: str = ''
 	SENTINEL2_S3_SECRET_ACCESS_KEY: str = ''
 
-	# Optional satellite references of the georeferencing check (georef_check_v1)
-	# besides the keyless ones in processor/src/georef_check_v1/providers.py.
+	# Optional satellite references of the georeferencing check (every version)
+	# besides the keyless ones in processor/src/georef_check/providers.py.
 	MAPTILER_API_KEY: str = ''
 	MAPBOX_ACCESS_TOKEN: str = ''
 	AZURE_MAPS_KEY: str = ''

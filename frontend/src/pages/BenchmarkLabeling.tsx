@@ -1,11 +1,12 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { Segmented, Spin, message } from "antd";
+import { Button, Segmented, Spin, message } from "antd";
 import { useAuth } from "../hooks/useAuthProvider";
 import { useCanAudit, useCanOperate } from "../hooks/useUserPrivileges";
 import { useBenchmark, useBenchmarkCandidate, useSaveBenchmarkLabel } from "../hooks/useAuditBenchmarks";
 import type { DatasetReviewInput, TileReviewInput } from "../types/auditChecks";
 import { stepCrop } from "../utils/auditChecks";
+import { filterParams, filterTargets, filtersFromParams, isFiltered, withoutFilters } from "../utils/benchmarkFilters";
 import { BENCHMARKS, targetKey, targetNoun, type BenchmarkMode, type IBenchmarkTarget, type ITileTarget } from "../utils/benchmarkLabels";
 import StatusPage from "../components/StatusPage";
 import { useAuditShortcuts } from "../components/DatasetAudit/checks/useAuditShortcuts";
@@ -15,7 +16,8 @@ import RemoveFromBenchmark from "../components/DatasetAudit/benchmark/RemoveFrom
 
 /** Full-screen labeling of one benchmark, across datasets (Benchmark tab of the audit): label new
  * random targets one after the other (operators; each joins the benchmark with its label, then
- * the next one is drawn), or review the existing labels. */
+ * the next one is drawn), or review the existing labels: those the Benchmark tab's filters kept,
+ * which come along in the URL. */
 export default function BenchmarkLabeling() {
 	const { benchmark: key } = useParams();
 	const { user, status } = useAuth();
@@ -37,7 +39,11 @@ function Labeler({ definition }: { definition: (typeof BENCHMARKS)[number] }) {
 	const { data: labeled = [], isLoading, isError } = useBenchmark(key);
 	const candidate = useBenchmarkCandidate(key, mode === "new" && canOperate);
 	const { save, isPending } = useSaveBenchmarkLabel(key);
-	const targets = useMemo(() => (mode === "new" ? (candidate.data ? [candidate.data] : []) : labeled), [mode, candidate.data, labeled]);
+	const subset = useReviewSubset(labeled, params, mode === "review" && !isLoading);
+	const targets = useMemo(
+		() => (mode === "new" ? (candidate.data ? [candidate.data] : []) : subset ? labeled.filter((t) => subset.has(targetKey(t))) : labeled),
+		[mode, candidate.data, labeled, subset],
+	);
 	const requested = params.get("target");
 	const current = targets.find((t) => targetKey(t) === requested) ?? targets[0] ?? null;
 	const noun = targetNoun(!!layer);
@@ -106,7 +112,13 @@ function Labeler({ definition }: { definition: (typeof BENCHMARKS)[number] }) {
 				{mode === "review" && (
 					<span className="text-sm text-gray-600" data-testid="benchmark-position">
 						{current ? `${index + 1} / ${targets.length}` : `0 / ${targets.length}`}
+						{subset && " filtered"}
 					</span>
+				)}
+				{mode === "review" && subset && (
+					<Button size="small" type="link" className="px-0" onClick={() => setParams(withoutFilters(params), { replace: true })} data-testid="benchmark-clear-filters">
+						Review all
+					</Button>
 				)}
 				{current && (
 					<a href={`/dataset/${current.dataset_id}`} target="_blank" rel="noopener noreferrer" className="text-sm">
@@ -136,7 +148,7 @@ function Labeler({ definition }: { definition: (typeof BENCHMARKS)[number] }) {
 					Could not draw a random {noun}: {(candidate.error as { message?: string }).message ?? String(candidate.error)}
 				</div>
 			) : !current ? (
-				<div className="p-8 text-sm text-gray-600">{mode === "new" ? `No ${noun} left that are not in the benchmark yet.` : `The benchmark has no labeled ${noun} yet.`}</div>
+				<div className="p-8 text-sm text-gray-600">{mode === "new" ? `No ${noun} left that are not in the benchmark yet.` : subset ? `No labeled ${noun} match the filters.` : `The benchmark has no labeled ${noun} yet.`}</div>
 			) : layer ? (
 				// the crop review fits the screen: the images shrink, the answer panel scrolls
 				<div className="min-h-0 flex-1">
@@ -155,9 +167,9 @@ function Labeler({ definition }: { definition: (typeof BENCHMARKS)[number] }) {
 						<EvaluationReviewer
 							key={targetKey(current)}
 							datasetId={current.dataset_id}
-							images={current.images}
+							gate={current.gate}
 							label={current.label}
-							models={current.models}
+							call={current.call}
 							blind
 							onSave={(review) => onSave(current, review, true)}
 							saving={isPending}
@@ -169,4 +181,23 @@ function Labeler({ definition }: { definition: (typeof BENCHMARKS)[number] }) {
 			)}
 		</div>
 	);
+}
+
+/** The labels a review steps through when the URL carries the Benchmark tab's filters: those that
+ * matched when the review started (or the filters changed), so a label that no longer matches after
+ * an edit stays in the review. Null without filters, or while not reviewing. */
+function useReviewSubset(labeled: IBenchmarkTarget[], params: URLSearchParams, reviewing: boolean): Set<string> | null {
+	const filters = filtersFromParams(params);
+	const key = reviewing && isFiltered(filters) ? filterParams(filters).toString() : null;
+	const [subset, setSubset] = useState<{ key: string; targets: Set<string> } | null>(null);
+	if (key !== null && subset?.key !== key) {
+		const next = { key, targets: new Set(filterTargets(labeled, filters).map(targetKey)) };
+		setSubset(next);
+		return next.targets;
+	}
+	if (key === null) {
+		if (subset) setSubset(null);
+		return null;
+	}
+	return subset?.targets ?? null;
 }

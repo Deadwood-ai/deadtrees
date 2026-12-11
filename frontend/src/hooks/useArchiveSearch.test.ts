@@ -102,16 +102,16 @@ describe("useArchiveSearch", () => {
     const { result } = renderSearch();
 
     act(() => result.current.search.changeInput("frei"));
-    act(() => result.current.search.changeMode("ai"));
+    act(() => result.current.search.changeMode("visual"));
     waitForDebounce();
-    expect(result.current.search.mode).toBe("ai");
+    expect(result.current.search.mode).toBe("visual");
     expect(result.current.search.input).toBe("");
-    expect(result.current.location.search).toBe("?search=ai");
+    expect(result.current.location.search).toBe("?search=visual");
 
     act(() => result.current.search.changeInput("standing dead trees"));
     waitForDebounce();
     expect(result.current.search.input).toBe("standing dead trees");
-    expect(result.current.location.search).toBe("?search=ai");
+    expect(result.current.location.search).toBe("?search=visual");
 
     act(() => result.current.search.changeMode("text"));
     expect(result.current.search.input).toBe("");

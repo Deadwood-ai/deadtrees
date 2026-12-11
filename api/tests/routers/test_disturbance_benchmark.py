@@ -1,3 +1,5 @@
+import hashlib
+import json
 import shutil
 import uuid
 
@@ -7,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from api.src.access import privileges
 from api.src.access.tickets import sign_ticket
+from api.src.routers import disturbance_benchmark
 from api.src.server import app
 from shared.db import use_service_client
 from shared.settings import settings
@@ -17,7 +20,7 @@ IMAGE = bytes(range(256)) * 64
 
 
 def _bearer(account: dict) -> dict:
-	return {'Authorization': f"Bearer {account['token']}"}
+	return {'Authorization': f'Bearer {account["token"]}'}
 
 
 def _set_core_team(account: dict, member: bool) -> None:
@@ -101,6 +104,113 @@ def test_invalid_requests_look_like_missing_files(benchmark_export, core_member,
 
 
 def test_benchmark_files_are_never_statically_reachable(benchmark_export):
-	relative = f"{settings.DISTURBANCE_BENCHMARK_DIR}/{benchmark_export['folder']}/catalog.json"
+	relative = f'{settings.DISTURBANCE_BENCHMARK_DIR}/{benchmark_export["folder"]}/catalog.json'
 	for path in [f'/_protected_cacheable/{relative}', f'/_protected_data/{relative}', f'/assets/v1/../{relative}']:
 		assert requests.get('http://nginx' + path, timeout=10).status_code in (403, 404), path
+
+
+REVIEWER_PASSWORD = 'mossy-larch-bright-stone'
+
+
+def _write_reviewer_record(password: str) -> str:
+	"""Store a password hash the way the publisher does (cheap scrypt cost for tests)."""
+	salt = uuid.uuid4().bytes
+	record = {
+		'id': uuid.uuid4().hex[:16],
+		'scheme': 'scrypt',
+		'n': 16,
+		'r': 8,
+		'p': 1,
+		'salt': salt.hex(),
+		'hash': hashlib.scrypt(password.encode(), salt=salt, n=16, r=8, p=1, dklen=32).hex(),
+	}
+	path = settings.base_path / settings.DISTURBANCE_BENCHMARK_REVIEWER_FILE
+	path.parent.mkdir(parents=True, exist_ok=True)
+	path.write_text(json.dumps(record))
+	return record['id']
+
+
+@pytest.fixture
+def reviewer_file():
+	"""A reviewer password hash in place for the test; any earlier file comes back afterwards."""
+	path = settings.base_path / settings.DISTURBANCE_BENCHMARK_REVIEWER_FILE
+	saved = path.read_bytes() if path.is_file() else None
+	disturbance_benchmark._reviewer_limiter.clear()
+	_write_reviewer_record(REVIEWER_PASSWORD)
+	yield path
+	disturbance_benchmark._reviewer_limiter.clear()
+	if saved is None:
+		path.unlink(missing_ok=True)
+	else:
+		path.write_bytes(saved)
+
+
+def _reviewer_access(password: str):
+	return client.post('/api/v1/disturbance-benchmark/reviewer-access', json={'password': password})
+
+
+def test_reviewers_need_the_current_password(benchmark_export, reviewer_file):
+	assert _reviewer_access('wrong').status_code == 401
+	response = _reviewer_access(REVIEWER_PASSWORD)
+	assert response.status_code == 200
+	files_url = response.json()['files_url']
+	folder = benchmark_export['folder']
+	catalog = requests.get(f'http://nginx/api/v1{files_url}/{folder}/catalog.json', timeout=10)
+	assert catalog.status_code == 200 and catalog.content == CATALOG
+
+	# A new password replaces the old one: earlier links stop at once.
+	_write_reviewer_record('another-password-entirely')
+	assert client.get(f'/api/v1{files_url}/{folder}/catalog.json').status_code == 404
+	assert _reviewer_access(REVIEWER_PASSWORD).status_code == 401
+
+	files_url = _reviewer_access('another-password-entirely').json()['files_url']
+	assert client.get(f'/api/v1{files_url}/{folder}/catalog.json').status_code == 200
+	reviewer_file.unlink()  # revoke
+	assert client.get(f'/api/v1{files_url}/{folder}/catalog.json').status_code == 404
+	assert _reviewer_access('another-password-entirely').status_code == 401
+
+
+def test_reviewer_links_stay_inside_the_served_folder(benchmark_export, reviewer_file):
+	files_url = _reviewer_access(REVIEWER_PASSWORD).json()['files_url']
+	access_file = settings.DISTURBANCE_BENCHMARK_REVIEWER_FILE.rsplit('/', 2)
+	escape = '%2E%2E%2F%2E%2E%2F' + '%2F'.join(access_file[-2:])
+	assert client.get(f'/api/v1{files_url}/{escape}').status_code == 404
+	assert client.get(f'/api/v1{files_url}/%2E%2E%2F{benchmark_export["outside"]}').status_code == 404
+
+
+def test_a_forged_reviewer_subject_reads_nothing(benchmark_export, reviewer_file):
+	ticket, _ = sign_ticket('reviewer:not-the-current-id', 'disturbance-benchmark')
+	folder = benchmark_export['folder']
+	assert client.get(f'/api/v1/disturbance-benchmark/files/{ticket}/{folder}/catalog.json').status_code == 404
+
+
+def test_without_a_password_file_nobody_gets_in(reviewer_file):
+	reviewer_file.unlink()
+	assert _reviewer_access(REVIEWER_PASSWORD).status_code == 401
+
+
+def test_password_attempts_are_rate_limited(reviewer_file):
+	for _ in range(10):
+		assert _reviewer_access('guess').status_code == 401
+	limited = _reviewer_access(REVIEWER_PASSWORD)
+	assert limited.status_code == 429 and 'Retry-After' in limited.headers
+
+
+def test_ipv6_clients_share_one_attempt_bucket_per_64():
+	key = disturbance_benchmark.attempt_key
+	assert key('2001:db8:1:2:aaaa::1') == key('2001:db8:1:2:ffff::9') == '2001:db8:1:2::/64'
+	assert key('2001:db8:1:3::1') != key('2001:db8:1:2::1')
+	assert key('203.0.113.7') == '203.0.113.7'
+	assert key(None) == 'unknown'
+
+
+def test_busy_password_checks_answer_503(reviewer_file, monkeypatch):
+	from api.src.access import benchmark_reviewers
+
+	class NoFreeSlot:
+		def acquire(self, timeout=None):
+			return False
+
+	monkeypatch.setattr(benchmark_reviewers, '_hashing', NoFreeSlot())
+	busy = _reviewer_access(REVIEWER_PASSWORD)
+	assert busy.status_code == 503 and busy.headers['Retry-After'] == '5'

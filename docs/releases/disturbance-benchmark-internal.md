@@ -5,8 +5,9 @@
 `/releases/disturbance-benchmark` (optional `?site=<site-id>`) shows the forest
 disturbance benchmark: 114 drone reference sites, saved satellite-product
 predictions, Sentinel and Planet time series, and Planet, Google and Esri context
-imagery. It is for the **core team only** and is not listed in the public releases
-catalogue, sitemap or announcements.
+imagery. It is for the **core team and invited reviewers** (with the reviewer
+password) and is not listed in the public releases catalogue, sitemap or
+announcements; the page is `noindex`.
 
 The context imagery belongs to Planet, Google and Esri and may not be
 redistributed. A public launch needs a separate imagery-rights review.
@@ -14,8 +15,9 @@ redistributed. A public launch needs a separate imagery-rights review.
 ## Access
 
 - The page opens for signed-in users with the `can_audit` privilege, using the same
-  check as the other core-team features (`canUseCoreTeamAppFeature`). Everyone else
-  is sent to `/releases`.
+  check as the other core-team features (`canUseCoreTeamAppFeature`). Everyone else,
+  signed in or not, is asked for the shared **reviewer password**; without a correct
+  one they see nothing of the benchmark.
 - `POST /api/v1/disturbance-benchmark/access` returns a one-hour signed link prefix
   (`/disturbance-benchmark/files/<ticket>`) to `can_audit` users only (401 without
   a session, 403 outside the core team). The page refreshes it before it expires.
@@ -24,7 +26,39 @@ redistributed. A public launch needs a separate imagery-rights review.
   `/_protected_cacheable/`). Every failure is the same 404. Browsers may keep a file
   for the life of its link (`Cache-Control: private, max-age=3600`), so a user
   removed from the core team can still see already-loaded images for up to an hour.
-- Grant or revoke access by changing `privileged_users.can_audit`.
+- Grant or revoke core-team access by changing `privileged_users.can_audit`.
+
+### Reviewer password
+
+Reviewers outside the core team (for example a paper's reviewers) use one shared
+password instead of an account.
+
+- `POST /api/v1/disturbance-benchmark/reviewer-access` with `{"password": ...}` needs
+  no login. A correct password returns the same one-hour signed link prefix; a wrong
+  one is 401. Each client IP gets 10 attempts per 10 minutes (429 after that).
+- The publisher creates the password and stores only its scrypt hash, at
+  `/data/releases/disturbance-benchmark-access/reviewer.json`
+  (`DISTURBANCE_BENCHMARK_REVIEWER_FILE`), outside the served run folder. No file
+  means no reviewer access.
+- A reviewer link names that hash's id. Every file request checks that the id is
+  still the stored one, so `set` (a new password) or `revoke` ends all reviewer
+  links at once; files a browser already cached stay visible for up to an hour.
+- The page keeps the password in memory only, to renew the hourly link; a reload
+  asks for it again. Nothing is stored in the browser.
+
+```bash
+PY=~/.local/share/deadtrees/benchmark-venv/bin/python
+$PY scripts/disturbance_benchmark_publish.py reviewer-password set     # new password in ~/.config/deadtrees/benchmark-reviewer-password
+$PY scripts/disturbance_benchmark_publish.py reviewer-password revoke  # reviewers lose access
+$PY scripts/disturbance_benchmark_publish.py status                    # shows "reviewer password: set"
+```
+
+`set` writes the new password only to `~/.config/deadtrees/benchmark-reviewer-password`
+(mode 600) on the processing server, never to the terminal, so it stays out of
+scrollback, logs and agent transcripts; read it from there yourself. Setting or
+revoking the password is a production write, like publishing. Share the
+password with reviewers directly (not in public channels) and revoke it when the
+review ends. The context imagery terms above still apply to everyone who gets it.
 
 ## Data on the storage server
 
@@ -91,20 +125,30 @@ $PY scripts/disturbance_benchmark_publish.py status
   paths and fails if any referenced file is missing. Builds go to
   `~/data/disturbance-benchmark/builds/<run-id>`. Run `pylos-2026-10-15`:
   929 MB to 504 MB, about two minutes on 16 cores.
-- **publish** uploads the build to `/data/releases/disturbance-benchmark/<run-id>`
-  next to the earlier runs. Files identical to the
-  current run are hard-linked, so a new run only costs its changed files. It then
-  switches `current` and prints the rollback command. Old runs are not deleted.
+- **publish** uploads the build over SFTP to
+  `/data/releases/disturbance-benchmark/<run-id>` next to the earlier runs. Files
+  identical to the current run's local build (byte for byte, and the same size on
+  the server) are hard-linked there, so a new run only costs its changed files; if
+  that build is no longer in `~/data/disturbance-benchmark/builds/`, everything is
+  uploaded. Files already on the server with the right size are skipped, so an
+  interrupted publish can simply be run again. It then switches `current` in one
+  rename and prints the rollback command. Old runs are not deleted.
+- **publish --dry-run** only reads the server: it prints how many files it would
+  upload (and their size), link and skip, and which run `current` points at now.
+- **status** lists the published runs and the run `current` points at.
 - Publishing is a production write: run it only with approval for that run, then
   check the page as a core-team user (site switching, overlays, galleries, all
   context sources, time series).
 
 ### Upload access
 
-The script uploads with rsync over SSH as `dendro@data2.deadtrees.earth` (owner of `/data`) using the
-processing server's existing storage key, `~/.ssh/processing-to-storage` (the one
-the processors upload with). `BENCHMARK_REMOTE` and `BENCHMARK_SSH_KEY` override
-the destination and key.
+The script uses batch SFTP as `dendro@data2.deadtrees.earth` (owner of `/data`)
+with the processing server's existing storage key, `~/.ssh/processing-to-storage`
+(the one the processors upload with). That key allows SFTP only (DT-1589), so the
+script needs no shell or rsync on data2. Hard links and the atomic switch use the
+OpenSSH `hardlink@openssh.com` and `posix-rename@openssh.com` extensions, which
+data2 supports. `BENCHMARK_REMOTE` and `BENCHMARK_SSH_KEY` override the destination
+and key.
 
 ## Data limitations to keep visible
 

@@ -168,3 +168,23 @@ def test_only_the_processor_stores_checks(db):
 			'SELECT public.store_georef_check(%s::jsonb)',
 			(json.dumps(check_json(dataset, 'good', 'strong', 2.0)),),
 		)
+
+
+@pytest.mark.parametrize('task_type', ['georef_check_v1', 'georef_check_v2'])
+def test_each_check_version_is_a_known_stage_that_redoes_the_shared_done_flag(db, task_type):
+	as_admin(db)
+	assert db.execute(
+		'SELECT public.factory_stage_position(%s), public.factory_failure_stage(%s, null)', (task_type, task_type)
+	).fetchone() == (12, 'georef_check')
+	owner = create_user(db)
+	dataset = create_dataset(db, owner)
+	db.execute(
+		'INSERT INTO public.v2_statuses(dataset_id,has_error,is_georef_check_done,is_cog_done) VALUES (%s,true,true,true)',
+		(dataset,),
+	)
+	act_as(db, owner)
+	db.execute('SELECT public.requeue_dataset_processing(%s, %s)', (dataset, [task_type]))
+	as_admin(db)
+	assert db.execute(
+		'SELECT is_georef_check_done, is_cog_done FROM public.v2_statuses WHERE dataset_id=%s', (dataset,)
+	).fetchone() == (False, True)

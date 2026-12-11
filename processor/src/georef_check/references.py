@@ -9,8 +9,10 @@ per site. Keyed providers are used only when their key is set.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import math
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -35,6 +37,13 @@ WAYBACK_CONFIG = 'https://s3-us-west-2.amazonaws.com/config.maptiles.arcgis.com/
 WAYBACK_TILES = (
 	'https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{release}/{z}/{y}/{x}'
 )
+# Where Esri World Imagery has no picture at a zoom, it answers 200 with this grey "Map data
+# not yet available" JPEG (frontend/src/utils/imageryTileFallback.ts); Bing answers with its
+# own empty tile and the header X-VE-Tile-Info: no-tile. Both are missing tiles.
+ESRI_PLACEHOLDER_BYTES = 2521
+ESRI_PLACEHOLDER_SHA256 = '9eafd300d61393184a4abc1d458564cfd1cd9b6f9c4e9c74687045c0a0e5b858'
+# a request that times out, loses its connection or meets a gateway error is tried once more
+RETRY_STATUS = frozenset({502, 503, 504})
 
 
 @dataclass
@@ -51,6 +60,30 @@ def _session() -> requests.Session:
 	s = requests.Session()
 	s.headers['User-Agent'] = USER_AGENT
 	return s
+
+
+def _get(session: requests.Session, url: str, **kwargs) -> requests.Response:
+	"""GET, once more after a timeout, a lost connection or a gateway error."""
+	try:
+		r = session.get(url, **kwargs)
+		if r.status_code not in RETRY_STATUS:
+			return r
+	except (requests.ConnectionError, requests.Timeout):
+		pass
+	return session.get(url, **kwargs)
+
+
+def _placeholder(r: requests.Response) -> bool:
+	"""A 200 answer that only says the provider has no imagery here."""
+	if 'no-tile' in r.headers.get('X-VE-Tile-Info', ''):
+		return True
+	return len(r.content) == ESRI_PLACEHOLDER_BYTES and hashlib.sha256(r.content).hexdigest() == ESRI_PLACEHOLDER_SHA256
+
+
+def _service_exception(r: requests.Response) -> str:
+	"""The code of an OGC service exception (e.g. LayerNotDefined), which some WMS send with HTTP 200."""
+	found = re.search(r'<ServiceException[^>]*\bcode="([^"]+)"', r.text[:4000]) if 'xml' in r.headers.get('content-type', '') else None
+	return f' {found.group(1)}' if found else ''
 
 
 def _ellipsoidal_bounds(grid: Grid) -> tuple[float, float, float, float]:
@@ -110,10 +143,12 @@ def _mosaic_at(grid: Grid, url_for, max_zoom: int, session: requests.Session, bo
 	def fetch(xy):
 		x, y = xy
 		url, params = url_for(z, x, y)
-		r = session.get(url, params=params, timeout=40)
+		r = _get(session, url, params=params, timeout=40)
 		# never include the URL: it can carry an API key
 		if r.status_code == 404:
 			raise MissingTile('tile HTTP 404')
+		if r.status_code == 200 and _placeholder(r):
+			raise MissingTile('placeholder tile')
 		if r.status_code != 200:
 			raise RuntimeError(f'tile HTTP {r.status_code}')
 		return x, y, Image.open(io.BytesIO(r.content)).convert('RGB').resize((256, 256))
@@ -152,8 +187,9 @@ def wayback_captures(lon: float, lat: float, zoom: int, session: requests.Sessio
 	seconds and still finds each distinct capture. Older releases often have no
 	imagery at the drone image's zoom (z19 outside cities): their metadata layer
 	answers nothing there, so the lookup asks up to MISSING_TILE_FALLBACK zooms
-	lower, as the mosaic does for missing tiles."""
-	catalog = session.get(WAYBACK_CONFIG, timeout=30).json()
+	lower, as the mosaic does for missing tiles. A year whose lookup still fails after
+	one retry carries the error and no date; the other years still count."""
+	catalog = _get(session, WAYBACK_CONFIG, timeout=30).json()
 	yearly: dict[str, dict] = {}
 	for release, item in catalog.items():
 		released = item['itemTitle'].split('Wayback ')[-1].rstrip(')')
@@ -163,7 +199,8 @@ def wayback_captures(lon: float, lat: float, zoom: int, session: requests.Sessio
 
 	def captured_at(item, z: int) -> str | None:
 		# one metadata layer per zoom: layer 0 is z23
-		meta = session.get(
+		meta = _get(
+			session,
 			item['metadata'] + f'/{23 - z}/query',
 			params={
 				'f': 'json',
@@ -180,10 +217,14 @@ def wayback_captures(lon: float, lat: float, zoom: int, session: requests.Sessio
 		return datetime.fromtimestamp(ms / 1000, timezone.utc).date().isoformat() if ms else None
 
 	def capture(item):
-		for z in range(zoom, max(zoom - MISSING_TILE_FALLBACK, 0) - 1, -1):
-			captured = captured_at(item, z)
-			if captured:
-				return {'release': item['release'], 'capture_date': captured, 'zoom': z}
+		# a year whose lookup fails is left out; the other years still count
+		try:
+			for z in range(zoom, max(zoom - MISSING_TILE_FALLBACK, 0) - 1, -1):
+				captured = captured_at(item, z)
+				if captured:
+					return {'release': item['release'], 'capture_date': captured, 'zoom': z}
+		except (requests.RequestException, ValueError) as e:
+			return {'release': item['release'], 'capture_date': None, 'zoom': None, 'error': type(e).__name__}
 		return {'release': item['release'], 'capture_date': None, 'zoom': None}
 
 	with ThreadPoolExecutor(max_workers=6) as pool:
@@ -255,10 +296,11 @@ def _render(grid: Grid, provider: Provider, session: requests.Session) -> tuple[
 		}
 	else:
 		raise ValueError(f'unknown provider kind {provider.kind}')
-	r = session.get(provider.url, params={**query, **(params or {})}, timeout=60)
+	r = _get(session, provider.url, params={**query, **(params or {})}, timeout=60)
 	if r.status_code != 200 or not r.headers.get('content-type', '').startswith('image/'):
 		# never include the URL: it can carry an API key
-		raise RuntimeError(f'render HTTP {r.status_code} {r.headers.get("content-type", "")}'.strip())
+		kind = f'{r.headers.get("content-type", "")}{_service_exception(r)}'
+		raise RuntimeError(f'render HTTP {r.status_code} {kind}'.strip())
 	image = Image.open(io.BytesIO(r.content)).convert('RGB')
 	if image.size != (grid.width, grid.height):
 		image = image.resize((grid.width, grid.height), Image.Resampling.BICUBIC)
@@ -317,7 +359,11 @@ def fetch_references(
 	def add_wayback():
 		try:
 			zoom = _zoom_and_tiles(grid, 19)[0]
-			for c in pick_wayback(wayback_captures(*centre_lonlat, zoom, session), flight):
+			captures = wayback_captures(*centre_lonlat, zoom, session)
+			failed = [c['error'] for c in captures if c.get('error')]
+			if failed:
+				errors['wayback'] = f'{len(failed)} of {len(captures)} capture lookups failed: {failed[0]}'
+			for c in pick_wayback(captures, flight):
 				add(
 					Provider(
 						f'wayback-{c["release"]}',
@@ -331,7 +377,8 @@ def fetch_references(
 					c['capture_date'],
 				)
 		except Exception as e:
-			errors['wayback'] = type(e).__name__
+			# the release catalog: without it there are no captures
+			errors['wayback'] = f'catalog {type(e).__name__}'
 
 	providers = applicable(*centre_lonlat)
 	# The Wayback lookup waits seconds per query on its archive host; it runs beside the

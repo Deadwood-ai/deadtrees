@@ -8,15 +8,13 @@ from api.tests.db.test_acquisition_date_estimates import act_as, as_admin, creat
 from api.tests.db.test_audit_checks import (
 	add_labels,
 	create_operator,
-	create_run,
-	dataset_judgement,
-	finish,
 	pq_run,
 	raises,
 	register_version,
 	tile_ids,
 	tile_judgement,
 )
+from api.tests.db.test_dataset_evaluation import write_gate
 
 
 def draw(db, user, benchmark, skipped=()):
@@ -45,10 +43,10 @@ def label_dataset(db, operator, dataset, decision='keep'):
 	as_admin(db)
 
 
-def only(db, datasets, check):
-	"""Keep the draw to these datasets: every other dataset's current run of the check goes."""
+def only(db, datasets):
+	"""Keep the draw to these datasets: every other dataset's prediction quality run goes."""
 	as_admin(db)
-	db.execute('DELETE FROM audit.runs WHERE check_key=%s AND NOT dataset_id = ANY(%s)', (check, list(datasets)))
+	db.execute("DELETE FROM audit.runs WHERE check_key='prediction_quality' AND NOT dataset_id = ANY(%s)", (list(datasets),))
 
 
 def test_a_tile_benchmark_draws_unticked_tiles_with_a_call_on_its_layer(db):
@@ -69,8 +67,8 @@ def test_a_tile_benchmark_draws_unticked_tiles_with_a_call_on_its_layer(db):
 		],
 	)
 	pq_run(db, excluded, version, add_labels(db, excluded), [tile_judgement(1, 'deadwood', 'haiku-5.5', 'ok')])
-	db.execute("INSERT INTO audit.legacy_decisions(dataset_id,decision,decided_at) VALUES (%s,'exclude',now())", (excluded,))
-	only(db, (dataset, excluded), 'prediction_quality')
+	db.execute("INSERT INTO audit.dataset_human_reviews(dataset_id,check_key,decision) VALUES (%s,'dataset_evaluation','exclude')", (excluded,))
+	only(db, (dataset, excluded))
 	first, second, third = tile_ids(db, run)
 
 	assert {draw(db, operator, 'deadwood')[0] for _ in range(10)} <= {(dataset, first), (dataset, second)}
@@ -89,17 +87,12 @@ def test_a_tile_benchmark_draws_unticked_tiles_with_a_call_on_its_layer(db):
 	assert draw(db, operator, 'deadwood', [first]) == [(dataset, second)]
 
 
-def test_the_dataset_benchmark_draws_datasets_with_a_current_evaluation(db):
+def test_the_dataset_benchmark_draws_datasets_the_gate_scored(db):
 	operator, owner = create_operator(db), create_user(db)
 	first, second, unevaluated = (create_dataset(db, owner) for _ in range(3))
-	version = register_version(db, 'dataset_evaluation', 'de-draw')
 	for dataset in (first, second):
-		finish(
-			db,
-			create_run(db, dataset, version, check='dataset_evaluation'),
-			dataset_judgements=[dataset_judgement('haiku-5.5', 'ok')],
-		)
-	only(db, (first, second), 'dataset_evaluation')
+		write_gate(db, dataset, 0.2)
+	db.execute('DELETE FROM public.v2_evaluation_gates WHERE NOT dataset_id = ANY(%s)', ([first, second],))
 	assert {draw(db, operator, 'dataset_evaluation')[0] for _ in range(10)} <= {(first, None), (second, None)}
 	assert draw(db, operator, 'dataset_evaluation', [first]) == [(second, None)]
 	# the operator's label is also the dataset's review

@@ -1,13 +1,13 @@
 /** What the Audit Review page says about a dataset and what Save stores: each step's status from
  * audit.dataset_outcomes, the "Review required for …" line, and the reviewer's answers as dataset
  * reviews (docs/audit-checks.md). Checks report output values; only the dataset evaluation has a
- * decision (OK or Exclude). */
+ * decision (OK or Exclude): the evaluation gate keeps or sends to review, a person excludes. */
 
 import type {
-  AuditCheckKey,
   DatasetReviewInput,
   EvaluationDecision,
   GeorefAnswer,
+  GateWhy,
   GeorefStatus,
   IAuditDatasetResult,
   ITileCall,
@@ -30,7 +30,49 @@ export const REVIEW_ITEM_LABELS: Record<ReviewItem, string> = {
 export const DECISION_LABELS: Record<EvaluationDecision, string> = { keep: "OK", exclude: "Exclude" };
 const DECISION_TONE: Record<EvaluationDecision, AuditTone> = { keep: "ok", exclude: "bad" };
 
-export const SOURCE_LABELS: Record<string, string> = { reviewer: "a reviewer", legacy: "an earlier manual audit", check: "the check" };
+export const SOURCE_LABELS: Record<string, string> = { reviewer: "a reviewer", check: "the evaluation gate" };
+
+const GATE_WHY_LABELS: Partial<Record<GateWhy, string>> = {
+  empty: "empty",
+  unscored: "no score",
+  other_ortho: "other ortho",
+  no_threshold: "no threshold",
+};
+
+export interface IEvaluationCell {
+  /** the decision (a person's, the old audit's or the gate's keep), else "Review" while the gate waits for a person */
+  label: string;
+  tone: "keep" | "exclude" | "review";
+  /** the gate's score with two decimals, or why it has none ("empty"); null without a gate row */
+  score: string | null;
+  /** the decision came from a person or the old audit: the score is the gate's view next to it */
+  scoreAside: boolean;
+  tooltip: string;
+}
+
+/** The Audit Review list's Evaluation cell: the decision and the gate's score next to it. */
+export function evaluationCell(result: IAuditDatasetResult | null | undefined): IEvaluationCell | null {
+  const gate = result?.evaluation_gate ?? null;
+  const decision = result?.evaluation_decision ?? null;
+  if (!decision && !gate) return null;
+  const scoreValue = result?.evaluation_score ?? gate?.score ?? null;
+  const score = scoreValue != null ? scoreValue.toFixed(2) : gate ? (GATE_WHY_LABELS[gate.why] ?? null) : null;
+  const gateText = gate
+    ? `Evaluation gate: ${gate.status === "keep" ? "keep" : "review"}${scoreValue != null ? `, score ${scoreValue.toFixed(2)}` : score ? ` (${score})` : ""}${gate.threshold != null ? `, review at ≥ ${gate.threshold.toFixed(2)}` : ""}`
+    : null;
+  if (!decision)
+    return { label: "Review", tone: "review", score, scoreAside: false, tooltip: [gateText, "Waiting for a person's decision"].filter(Boolean).join(". ") };
+  const source = result?.evaluation_source ?? null;
+  return {
+    label: DECISION_LABELS[decision],
+    tone: decision,
+    score,
+    scoreAside: source !== "check",
+    tooltip: [source ? `Decided by ${SOURCE_LABELS[source] ?? source}` : null, source !== "check" ? gateText : gate?.threshold != null ? `Review at ≥ ${gate.threshold.toFixed(2)}` : null]
+      .filter(Boolean)
+      .join(". "),
+  };
+}
 
 /** Within this offset a reviewer calls the georeferencing passed. */
 export const GEOREF_PASS_M = 15;
@@ -43,18 +85,26 @@ export const GEOREF_LABELS: Record<GeorefStatus, string> = {
   no_reference: "No reference imagery",
 };
 
+/** The check's no_reference: reference imagery almost always exists there, none matched.
+ * A person's no_reference answer keeps GEOREF_LABELS' "No reference imagery". */
+export const GEOREF_CHECK_NO_REFERENCE = "No reference matched";
+
+/** The label of a georeferencing status, worded for who set it. */
+const georefStatusLabel = (status: GeorefStatus, source: IAuditDatasetResult["georef_source"] | undefined) =>
+  status === "no_reference" && source === "check" ? GEOREF_CHECK_NO_REFERENCE : GEOREF_LABELS[status];
+
 /** A person's answers in the georeferencing step, in order. */
 export const GEOREF_ANSWERS: GeorefAnswer[] = ["passed", "not_passed", "no_reference"];
 
 const metres = (m: number) => `${m < 10 ? m.toFixed(1) : Math.round(m)} m`;
 
-/** The georeferencing output in a few words: "8.2 m offset", "Needs review", "No reference imagery". */
-export function georefText(result: Pick<IAuditDatasetResult, "georef_status" | "georef_offset_m"> | null | undefined): string {
+/** The georeferencing output in a few words: "8.2 m offset", "Needs review", "No reference matched". */
+export function georefText(result: Pick<IAuditDatasetResult, "georef_status" | "georef_offset_m" | "georef_source"> | null | undefined): string {
   const status = result?.georef_status;
   if (!status) return "Not run yet";
   const offset = result?.georef_offset_m;
   if (status === "estimated") return offset == null ? "Estimated" : `${metres(offset)} offset`;
-  return GEOREF_LABELS[status];
+  return georefStatusLabel(status, result?.georef_source);
 }
 
 /** What the check found, for the georeferencing step; null when it has not run or a person's
@@ -124,14 +174,15 @@ const REVIEW: IAuditSectionStatus = { label: "Review required", tone: "warn" };
 const NOT_RUN: IAuditSectionStatus = { label: "Not run yet", tone: "todo" };
 
 /** A step's badge: "Review required" while it is open for review, else the check's output. */
-export function sectionStatus(id: AuditSectionId, result: IAuditDatasetResult | null | undefined, open: ReviewItem[], checksRun: AuditCheckKey[]): IAuditSectionStatus {
+export function sectionStatus(id: AuditSectionId, result: IAuditDatasetResult | null | undefined, open: ReviewItem[]): IAuditSectionStatus {
   const item = auditSection(id).reviewItem;
   if (item && open.includes(item)) return REVIEW;
   if (!result) return NOT_RUN;
   switch (id) {
     case "evaluation":
       if (result.evaluation_decision) return { label: DECISION_LABELS[result.evaluation_decision], tone: DECISION_TONE[result.evaluation_decision] };
-      return checksRun.includes("dataset_evaluation") ? { label: "Undecided", tone: "warn" } : NOT_RUN;
+      // the gate never decides on its own: until a person answers, a dataset it sends to review is undecided
+      return result.evaluation_gate ? { label: "Undecided", tone: "warn" } : NOT_RUN;
     case "aoi":
       if (!result.aoi_exists) return { label: "Missing", tone: "todo" };
       return result.aoi_empty ? { label: "Empty", tone: "warn" } : { label: "Set", tone: "ok" };
@@ -146,7 +197,7 @@ export function sectionStatus(id: AuditSectionId, result: IAuditDatasetResult | 
             : status === "no_reference"
               ? "todo"
               : "ok";
-      return { label: status === "estimated" ? georefText(result).replace(" offset", "") : GEOREF_LABELS[status].split(" (")[0], tone };
+      return { label: status === "estimated" ? georefText(result).replace(" offset", "") : georefStatusLabel(status, result.georef_source).split(" (")[0], tone };
     }
     case "date":
       if (result.date_replace === null) return NOT_RUN;

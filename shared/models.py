@@ -85,6 +85,8 @@ class LicenseEnum(str, Enum):
 	cc_by_nc_sa = 'CC BY-NC-SA'
 	mit = 'MIT'
 	cc_by_nc = 'CC BY-NC'
+	odc_by = 'ODC-BY'
+	odbl = 'ODbL'
 
 
 class StatusEnum(str, Enum):
@@ -102,6 +104,7 @@ class StatusEnum(str, Enum):
 	embedding_processing = 'embedding_processing'
 	doy_estimation = 'doy_estimation'
 	georef_check = 'georef_check'
+	evaluation_gate = 'evaluation_gate'
 	audit_in_progress = 'audit_in_progress'
 
 
@@ -141,6 +144,8 @@ class TaskTypeEnum(str, Enum):
 	embeddings_v1 = 'embeddings_v1'  # Compute per-tile CLIP embeddings for open-vocab search
 	doy_estimation_v1 = 'doy_estimation_v1'  # Estimate the acquisition date (day-of-year distribution)
 	georef_check_v1 = 'georef_check_v1'  # Measure the georeferencing offset against satellite imagery
+	georef_check_v2 = 'georef_check_v2'  # The same with fine-tuned matcher weights
+	evaluation_gate_v1 = 'evaluation_gate_v1'  # Score the upload: auto-keep, or a person reviews it
 	geotiff = 'geotiff'  # Convert to geotiff
 	metadata = 'metadata'  # Extract metadata
 	odm_processing = 'odm_processing'  # ODM raw image processing
@@ -167,7 +172,9 @@ class TaskTypeEnum(str, Enum):
 			'aoi_v1': 'AOI',
 			'embeddings_v1': 'Embeddings',
 			'doy_estimation_v1': 'Acquisition date',
-			'georef_check_v1': 'Georeferencing check',
+			'georef_check_v1': 'Georeferencing check (v1)',
+			'georef_check_v2': 'Georeferencing check',
+			'evaluation_gate_v1': 'Evaluation gate',
 			'geotiff': 'GeoTIFF',
 			'metadata': 'Metadata',
 			'odm_processing': 'ODM',
@@ -232,6 +239,7 @@ class Status(BaseModel):
 	is_embeddings_done: bool = False
 	is_doy_estimation_done: bool = False
 	is_georef_check_done: bool = False
+	is_evaluation_gate_done: bool = False
 	is_metadata_done: bool = False
 	is_odm_done: bool = False
 	has_error: bool = False

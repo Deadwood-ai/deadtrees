@@ -1,5 +1,5 @@
 /** Rows of the automated audit (audit schema, docs/audit-checks.md), with the columns the pages read.
- * Models' and people's answers are stored; every result is a view. */
+ * Models' and people's answers are stored, and the evaluation gate's scores; every result is a view. */
 
 /** not_assessable: a model's "can't assess" or a person's "can't tell what the tile shows";
  * ambiguous: a person's answer when no one can reliably tell (shrub or tree, an unusual dieback) */
@@ -12,48 +12,90 @@ export type PredictionLayer = "deadwood" | "forest_cover";
  * (audit.evaluation_decisions, and audit_decision on the public side). */
 export type EvaluationDecision = "keep" | "exclude";
 
-/** One row of audit.current_runs: the run that counts for a dataset and check. */
+/** One row of audit.current_runs: the run that counts for a dataset and check (prediction quality). */
 export interface ICurrentRun {
   dataset_id: number;
   check_key: AuditCheckKey;
   run_id: number;
 }
 
-/** One row of audit.tiles: a square of the ortho a run judged. */
+/** One row of audit.tiles: a square of the ortho a run judged (the evaluation gate's native views take the same shape). */
 export interface IAuditTile {
   id: number;
   dataset_id: number;
   geometry: GeoJSON.Polygon;
 }
 
-export type AuditImageKind = "raw" | "deadwood_overlay" | "forest_cover_overlay" | "overview" | "thumbnail";
+/** raw and the overlays: the prediction check's crops; raw and overview: the evaluation gate's views and overview. */
+export type AuditImageKind = "raw" | "deadwood_overlay" | "forest_cover_overlay" | "overview";
+
+/** A stored picture a step shows: a run's image (audit.images) or one of the evaluation gate's. */
+export interface ICheckImage {
+  kind: AuditImageKind;
+  /** below the data directory, starting with audit/ */
+  storage_path: string;
+  /** the crop it shows; null for the dataset overview */
+  tile_id: number | null;
+  /** the prediction an overlay shows; null for a raw image */
+  prediction_label_id: number | null;
+  width?: number;
+  height?: number;
+}
 
 /** One row of audit.images: a picture a run cut and judged. */
-export interface IAuditImage {
+export interface IAuditImage extends ICheckImage {
   id: number;
   run_id: number;
   dataset_id: number;
-  /** null for the dataset overview and thumbnail */
-  tile_id: number | null;
-  /** the prediction an overlay shows */
-  prediction_label_id: number | null;
-  kind: AuditImageKind;
-  storage_path: string;
   width: number;
   height: number;
 }
 
-/** One model's answer about a whole dataset (audit.dataset_vlm_judgements). */
-export interface IDatasetJudgement {
-  id: number;
-  run_id: number;
+/** A view the evaluation gate scored (public.v2_evaluation_gates.views). */
+export interface IGateView {
+  /** a 24 m patch on the footprint grid, or a window at native resolution */
+  kind: "patch" | "native";
+  /** the view's review score, 0 to 1 */
+  score: number;
+  /** 0 at the footprint's edge, 1 in its centre */
+  depth: number;
+  /** the COG window: col, row, width, height */
+  window: [number, number, number, number];
+  footprint: GeoJSON.Polygon;
+  /** the stored image of a native view; null for a patch */
+  image: string | null;
+}
+
+/** One row of public.v2_evaluation_gates: the evaluation gate's score of a dataset. */
+export interface IEvaluationGate {
   dataset_id: number;
-  judge: string;
-  verdict: AuditVerdict;
-  cog_issue: boolean | null;
-  thumbnail_issue: boolean | null;
-  exclude_reason: string | null;
-  summary: string | null;
+  model_version: string;
+  /** the ortho the gate scored */
+  ortho_sha256: string;
+  /** the mean of the view scores; null when the COG is empty or no view could be read */
+  score: number | null;
+  /** the score from which a dataset is reviewed, per target (share of the benchmark's exclusions sent to review) */
+  thresholds: Record<string, number>;
+  empty: boolean;
+  overview_path: string;
+  views: IGateView[];
+  updated_at: string;
+}
+
+/** Why the gate keeps or sends to review (audit.evaluation_gate_output_v1). */
+export type GateWhy = "below_threshold" | "at_or_above_threshold" | "empty" | "unscored" | "other_ortho" | "no_threshold";
+
+/** The gate's call under its rules (audit.dataset_outcomes.evaluation_gate): keep below the
+ * threshold of the target on the present ortho, else review. The gate never excludes. */
+export interface IGateOutput {
+  status: "keep" | "review";
+  why: GateWhy;
+  score: number | null;
+  threshold: number | null;
+  /** the share of the benchmark's exclusions the threshold sends to review, in percent */
+  target: number;
+  model_version: string;
+  scored_at: string;
 }
 
 /** A model's score for one error type. */
@@ -139,24 +181,21 @@ export type DatasetReviewInput = Pick<IDatasetReview, "dataset_id" | "check_key"
 export type TileReviewInput = Pick<ITileReview, "dataset_id" | "tile_id" | "layer" | "prediction_label_id" | "verdict" | "problems"> &
   Partial<Pick<ITileReview, "note" | "in_benchmark">>;
 
-/** What one check's current run judged on a dataset: its tiles and images. */
+/** What a check looked at on a dataset: the crops it shows on the map and their images (the
+ * prediction quality run's tiles, or the evaluation gate's native views). */
 export interface IAuditCheckEvidence {
-  run: ICurrentRun;
   /** in the order the page numbers them */
   tiles: IAuditTile[];
-  images: IAuditImage[];
+  images: ICheckImage[];
 }
 
-/** The dataset's automated checks: what each current run judged and what the models said. */
+/** The dataset's automated checks: what each looked at and what the models said. */
 export interface IAuditChecks {
   /** false while the audit schema cannot be read (not exposed on this server) */
   available: boolean;
   checks: Partial<Record<AuditCheckKey, IAuditCheckEvidence>>;
-  /** each model's answer of the current dataset evaluation run */
-  datasetJudgements: IDatasetJudgement[];
-  /** the answer the evaluation's call rests on (audit.evaluation_calls.judgement_id); null for
-   * a recorded call, an empty COG or a band exclusion */
-  evaluationJudgementId: number | null;
+  /** the evaluation gate's row, when the stage has run */
+  gate: IEvaluationGate | null;
   /** each model's answer per tile and layer of the current prediction quality run */
   tileJudgements: ITileJudgement[];
 }
@@ -185,7 +224,11 @@ export interface IAuditDatasetResult {
   current_status: string | null;
   is_processing_done: boolean;
   evaluation_decision: EvaluationDecision | null;
-  evaluation_source: "reviewer" | "legacy" | "check" | null;
+  evaluation_source: "reviewer" | "check" | null;
+  /** the evaluation gate's score of the dataset */
+  evaluation_score: number | null;
+  /** the evaluation gate's call; null before the stage ran */
+  evaluation_gate: IGateOutput | null;
   cog_issue: boolean | null;
   thumbnail_issue: boolean | null;
   aoi_exists: boolean;

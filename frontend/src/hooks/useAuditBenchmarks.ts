@@ -3,11 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "./useAuthProvider";
 import { useCanAudit } from "./useUserPrivileges";
 import { allRows, unwrap, type Rows } from "../utils/allRows";
+import { supabase } from "./useSupabase";
 import {
   AUDIT_RESULTS_KEY,
   CURRENT_REVIEW_COLUMNS,
-  CURRENT_RUN_COLUMNS,
-  DATASET_JUDGEMENT_COLUMNS,
+  GATE_COLUMNS,
   IMAGE_COLUMNS,
   TILE_JUDGEMENT_COLUMNS,
   TILE_REVIEW_COLUMNS,
@@ -20,9 +20,9 @@ import {
 import type {
   DatasetReviewInput,
   IAuditImage,
-  ICurrentRun,
-  IDatasetJudgement,
   IDatasetReview,
+  IEvaluationGate,
+  IGateOutput,
   ITileJudgement,
   ITileReview,
   PredictionLayer,
@@ -52,35 +52,28 @@ async function excludedDatasets(datasetIds: number[]): Promise<Set<number>> {
   return new Set(rows.map((r) => r.dataset_id));
 }
 
-/** Datasets with their newest dataset evaluation review as label, and the current dataset
- * evaluation run's images and model answers. */
+/** Datasets with their newest dataset evaluation review as label, the evaluation gate's row (its
+ * overview and native views are what the labeler sees) and the gate's call. */
 async function loadDatasetTargets(datasetIds: number[]): Promise<IDatasetTarget[]> {
   if (!datasetIds.length) return [];
-  const [labels, runs] = await Promise.all([
+  const [labels, gates, calls] = await Promise.all([
     byIds<IDatasetReview>(datasetIds, (chunk, from, to) =>
       audit().from("current_dataset_human_reviews").select(CURRENT_REVIEW_COLUMNS).eq("check_key", "dataset_evaluation").in("dataset_id", chunk).order("dataset_id").range(from, to),
     ),
-    byIds<ICurrentRun>(datasetIds, (chunk, from, to) =>
-      audit().from("current_runs").select(CURRENT_RUN_COLUMNS).eq("check_key", "dataset_evaluation").in("dataset_id", chunk).order("dataset_id").range(from, to),
+    byIds<IEvaluationGate>(datasetIds, (chunk, from, to) => supabase.from("v2_evaluation_gates").select(GATE_COLUMNS).in("dataset_id", chunk).order("dataset_id").range(from, to)),
+    byIds<{ dataset_id: number; evaluation_gate: IGateOutput | null }>(datasetIds, (chunk, from, to) =>
+      audit().from("dataset_outcomes").select("dataset_id, evaluation_gate").in("dataset_id", chunk).order("dataset_id").range(from, to),
     ),
   ]);
-  const runIds = runs.map((r) => r.run_id);
-  const [images, models, named] = await Promise.all([
-    byIds<IAuditImage>(runIds, (chunk, from, to) => audit().from("images").select(IMAGE_COLUMNS).in("run_id", chunk).order("id").range(from, to)),
-    byIds<IDatasetJudgement>(runIds, (chunk, from, to) => audit().from("dataset_vlm_judgements").select(DATASET_JUDGEMENT_COLUMNS).in("run_id", chunk).order("id").range(from, to)),
-    withEmails(labels),
-  ]);
-  return datasetIds.map((id) => {
-    const run = runs.find((r) => r.dataset_id === id)?.run_id;
-    return {
-      id,
-      dataset_id: id,
-      tile_id: null,
-      label: named.find((l) => l.dataset_id === id) ?? null,
-      images: images.filter((i) => i.run_id === run),
-      models: models.filter((m) => m.run_id === run),
-    };
-  });
+  const named = await withEmails(labels);
+  return datasetIds.map((id) => ({
+    id,
+    dataset_id: id,
+    tile_id: null,
+    label: named.find((l) => l.dataset_id === id) ?? null,
+    gate: gates.find((g) => g.dataset_id === id) ?? null,
+    call: calls.find((c) => c.dataset_id === id)?.evaluation_gate ?? null,
+  }));
 }
 
 /** Tiles with their newest review on the layer as label, the images of the newest run that judged
@@ -151,7 +144,7 @@ async function drawTarget(key: BenchmarkKey, skipped: number[]): Promise<IBenchm
 export const benchmarkKey = (key: BenchmarkKey) => ["audit-benchmark", key];
 const candidateKey = (key: BenchmarkKey) => ["audit-benchmark-candidate", key];
 
-/** One benchmark's targets with their labels, images and the models' answers (auditors only). */
+/** One benchmark's targets with their labels, images and the checks' answers (auditors only). */
 export function useBenchmark(key: BenchmarkKey) {
   const { user } = useAuth();
   const { canAudit } = useCanAudit();

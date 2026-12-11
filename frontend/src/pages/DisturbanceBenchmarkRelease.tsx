@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { ArrowLeftOutlined, LockOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Tag } from "antd";
@@ -12,6 +13,7 @@ import BenchmarkMethods from "../components/DisturbanceBenchmark/BenchmarkMethod
 import { approvedBenchmarkSites } from "../components/DisturbanceBenchmark/approvedSiteSelection";
 import { useBenchmarkAsset } from "../components/DisturbanceBenchmark/BenchmarkAccess";
 import type {
+  BenchmarkResampling,
   IBenchmarkCatalog,
   IBenchmarkSite,
 } from "../components/DisturbanceBenchmark/types";
@@ -27,6 +29,7 @@ async function loadBenchmark<T>(url: string, signal: AbortSignal): Promise<T> {
 
 export default function DisturbanceBenchmarkRelease() {
   const navigate = useNavigate();
+  const [resampling, setResampling] = useState<BenchmarkResampling>("bilinear");
   const [searchParams, setSearchParams] = useSearchParams();
   const benchmarkAsset = useBenchmarkAsset();
   const catalog = useQuery({
@@ -36,7 +39,9 @@ export default function DisturbanceBenchmarkRelease() {
     staleTime: Infinity,
   });
   const entries = approvedBenchmarkSites(catalog.data?.sites || []);
-  const products = catalog.data?.products || [];
+  const products = (catalog.data?.products || []).filter(
+    (product) => product.id !== "lam",
+  );
   const requested = searchParams.get("site");
   const selected =
     entries.find((site) => site.id === requested) ||
@@ -96,7 +101,7 @@ export default function DisturbanceBenchmarkRelease() {
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-2">
               <Tag icon={<LockOutlined />} className="m-0">
-                Core team only
+                Core team and invited reviewers
               </Tag>
               <span className="text-sm text-gray-500">
                 Initiated through{" "}
@@ -179,6 +184,8 @@ export default function DisturbanceBenchmarkRelease() {
                   <BenchmarkSpatialGrid
                     key={detail.data.id}
                     site={detail.data}
+                    resampling={resampling}
+                    onResamplingChange={setResampling}
                     products={products}
                   />
                 ) : (
@@ -192,7 +199,11 @@ export default function DisturbanceBenchmarkRelease() {
                   key={detail.data.id}
                   site={detail.data}
                 />
-                <BenchmarkMethods site={detail.data} products={products} />
+                <BenchmarkMethods
+                  site={detail.data}
+                  products={products}
+                  downloadsReady={catalog.data?.referenceDownloads === true}
+                />
               </>
             )}
           </>

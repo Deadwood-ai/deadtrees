@@ -18,15 +18,13 @@ from api.tests.db.test_acquisition_date_estimates import (  # noqa: F401
 from api.tests.db.test_audit_checks import (
 	add_labels,
 	add_rules,
-	create_run,
-	dataset_judgement,
-	finish,
 	pq_run,
 	raises,
 	register_version,
 	tile_ids,
 	tile_judgement,
 )
+from api.tests.db.test_dataset_evaluation import add_ortho, write_gate
 from api.tests.db.test_georef_checks import write_check
 
 
@@ -40,16 +38,6 @@ def calls(db, dataset, layer='deadwood'):
 	return db.execute(
 		'SELECT verdict::text, by_person FROM audit.tile_calls WHERE dataset_id=%s AND layer=%s ORDER BY tile_id', (dataset, layer)
 	).fetchall()
-
-
-def add_ortho(db, dataset, sha='a' * 64):
-	as_admin(db)
-	db.execute(
-		'INSERT INTO public.v2_orthos (dataset_id,ortho_file_name,version,ortho_file_size,bbox,sha256,ortho_upload_runtime) '
-		"VALUES (%s,'o.tif',1,1,'BOX(7.80 48.00,7.81 48.01)',%s,0.1) "
-		'ON CONFLICT (dataset_id) DO UPDATE SET sha256=excluded.sha256',
-		(dataset, sha),
-	)
 
 
 def review(db, user, dataset, check='dataset_evaluation', **columns):
@@ -72,21 +60,9 @@ def tile_review(db, user, dataset, tile_id, label, verdict, layer='deadwood'):
 	as_admin(db)
 
 
-def legacy(db, dataset, decision):
-	as_admin(db)
-	db.execute(
-		"INSERT INTO audit.legacy_decisions(dataset_id,decision,decided_at) VALUES (%s,%s,now() - interval '1 year')",
-		(dataset, decision),
-	)
-
-
-def evaluation(db, dataset, verdict, version_id=None, **evidence):
-	"""A done dataset evaluation run whose deciding judge (Haiku) answers verdict (None: no answer)."""
-	version_id = version_id or register_version(db, 'dataset_evaluation', f'de-{dataset}-{verdict}')
-	judgements = [dataset_judgement('luna-medium', 'ok')]
-	if verdict:
-		judgements.append(dataset_judgement('haiku-5.5', verdict, cog=True, reason='blurry' if verdict == 'major' else None))
-	return finish(db, create_run(db, dataset, version_id, check='dataset_evaluation'), dataset_judgements=judgements, evidence=evidence)
+def gate(db, dataset, call):
+	"""The evaluation gate scored the dataset's ortho: keep (under the threshold) or review."""
+	write_gate(db, dataset, 0.1 if call == 'keep' else 0.9)
 
 
 def decision(db, dataset):
@@ -169,27 +145,13 @@ def test_new_rules_rework_every_result_without_a_rerun(db):
 		labels,
 		[tile_judgement(1, 'deadwood', 'haiku-5.5', 'ok'), tile_judgement(1, 'deadwood', 'luna-medium', 'major')],
 	)
-	evaluation_version = register_version(db, 'dataset_evaluation', 'de-rules')
-	other = create_dataset(db, create_user(db))
-	evaluation(db, other, 'ok', evaluation_version)
 	assert calls(db, dataset) == [('ok', False)]
-	assert decision(db, other) == ('keep', 'check')
-
 	as_admin(db)
 	db.execute('SELECT audit.activate_rules(%s)', (add_rules(db, version, {'decider': 'luna'}, name='rules-luna'),))
-	db.execute(
-		'SELECT audit.activate_rules(%s)',
-		(add_rules(db, evaluation_version, {'decider': 'luna', 'band_major_at': 90}, name='rules-luna'),),
-	)
 	assert calls(db, dataset) == [('major', False)]
-	# the dataset evaluation's luna said ok too (see evaluation()); rules naming no judge decide nothing
-	assert decision(db, other) == ('keep', 'check')
-	db.execute(
-		'SELECT audit.activate_rules(%s)',
-		(add_rules(db, evaluation_version, {'decider': 'nobody', 'band_major_at': 90}, name='rules-none'),),
-	)
-	assert decision(db, other) == (None, None)
-	assert outcome(db, other, 'review_required') == (['evaluation'],)
+	# rules naming no judge make no call
+	db.execute('SELECT audit.activate_rules(%s)', (add_rules(db, version, {'decider': 'nobody'}, name='rules-none'),))
+	assert calls(db, dataset) == [(None, False)]
 
 
 # ---------------------------------------------------------------------------
@@ -197,49 +159,43 @@ def test_new_rules_rework_every_result_without_a_rerun(db):
 # ---------------------------------------------------------------------------
 
 
-def test_a_review_beats_a_legacy_keep_which_beats_the_check_which_beats_a_legacy_exclusion(db):
+def test_a_review_beats_the_gate(db):
 	auditor, owner = create_user(db, can_audit=True), create_user(db)
-	only_legacy, check_lifts, legacy_keeps, reviewer, stale = (create_dataset(db, owner) for _ in range(5))
-	for dataset in (only_legacy, check_lifts, stale):
-		legacy(db, dataset, 'exclude')
-	for dataset in (legacy_keeps, reviewer):
-		legacy(db, dataset, 'keep')
-	evaluation(db, check_lifts, 'minor')
-	for dataset in (legacy_keeps, reviewer):
-		evaluation(db, dataset, 'major')
-	add_ortho(db, reviewer)
-	review(db, auditor, reviewer, decision='exclude', exclude_reason='blurry')
+	gate_keeps, gate_reviews, reviewer, stale = (create_dataset(db, owner) for _ in range(4))
+	gate(db, gate_keeps, 'keep')
+	for dataset in (gate_reviews, reviewer, stale):
+		gate(db, dataset, 'review')
+	review(db, auditor, reviewer, decision='exclude', exclude_reason='blurry', cog_issue=True)
 	add_ortho(db, stale)
-	review(db, auditor, stale, decision='keep')
+	review(db, auditor, stale, decision='exclude')
 
-	assert [decision(db, d) for d in (only_legacy, check_lifts, legacy_keeps, reviewer, stale)] == [
-		('exclude', 'legacy'),
+	# the gate keeps or leaves the decision to a person; a person's review counts over it
+	assert [decision(db, d) for d in (gate_keeps, gate_reviews, reviewer, stale)] == [
 		('keep', 'check'),
-		('keep', 'legacy'),
+		(None, None),
 		('exclude', 'reviewer'),
-		('keep', 'reviewer'),
+		('exclude', 'reviewer'),
 	]
-	# a review given on another ortho no longer counts
+	# a review given on another ortho no longer counts: the gate's call is back
 	add_ortho(db, stale, 'b' * 64)
-	assert decision(db, stale) == ('exclude', 'legacy')
+	assert decision(db, stale) == (None, None)
 	assert db.execute(
 		"SELECT stale FROM audit.current_dataset_human_reviews WHERE dataset_id=%s AND check_key='dataset_evaluation'", (stale,)
 	).fetchone() == (True,)
-	ids = [only_legacy, check_lifts, legacy_keeps, reviewer, stale]
+	ids = [gate_keeps, gate_reviews, reviewer, stale]
 	assert db.execute(
 		'SELECT array_agg(i ORDER BY i) FROM audit.excluded_dataset_ids() i WHERE i = ANY(%s)', (ids,)
-	).fetchone() == (sorted([only_legacy, reviewer, stale]),)
-	assert db.execute('SELECT audit.is_dataset_excluded(%s), audit.is_dataset_excluded(%s)', (reviewer, check_lifts)).fetchone() == (
+	).fetchone() == ([reviewer],)
+	assert db.execute('SELECT audit.is_dataset_excluded(%s), audit.is_dataset_excluded(%s)', (reviewer, gate_keeps)).fetchone() == (
 		True,
 		False,
 	)
 	assert outcome(db, reviewer, 'evaluation_decision', 'evaluation_source', 'cog_issue') == ('exclude', 'reviewer', True)
 
 
-def test_an_unsure_check_needs_a_review_until_one_counts(db):
+def test_the_gates_review_needs_a_person_until_a_review_counts(db):
 	auditor, dataset = create_user(db, can_audit=True), create_dataset(db, create_user(db))
-	add_ortho(db, dataset)
-	evaluation(db, dataset, 'not_assessable')
+	gate(db, dataset, 'review')
 	assert decision(db, dataset) == (None, None)
 	assert outcome(db, dataset, 'review_required') == (['evaluation'],)
 	review(db, auditor, dataset, cog_issue=True)
@@ -367,8 +323,10 @@ def test_deleting_a_reviewers_account_keeps_their_reviews(db):
 def test_exclusion_hides_a_dataset_from_the_public_surface_only_by_its_decision(db):
 	owner, auditor = create_user(db), create_user(db, can_audit=True)
 	excluded, kept = create_dataset(db, owner), create_dataset(db, owner)
-	legacy(db, excluded, 'exclude')
-	evaluation(db, kept, 'major')
+	# the gate's keep leaves a person's exclusion
+	gate(db, excluded, 'keep')
+	review(db, auditor, excluded, decision='exclude')
+	gate(db, kept, 'review')
 	review(db, auditor, kept)
 	ids = (excluded, kept)
 	act_as_anon(db)
@@ -392,8 +350,8 @@ def test_exclusion_hides_a_dataset_from_the_public_surface_only_by_its_decision(
 		'keep',
 		True,
 	)
-	# the check lifts the legacy exclusion once it decides
-	evaluation(db, excluded, 'ok')
+	# a person's newer keep lifts it
+	review(db, auditor, excluded)
 	act_as_anon(db)
 	assert db.execute(public, ids).fetchone() == ([excluded, kept],)
 
@@ -414,7 +372,7 @@ def test_the_dataset_page_summary_shows_the_outcome_and_the_deciding_models_reas
 	auditor, owner = create_user(db, can_audit=True), create_user(db)
 	dataset, private = create_dataset(db, owner), create_dataset(db, owner, access='private')
 	labels = add_labels(db, dataset)
-	legacy(db, dataset, 'keep')
+	review(db, auditor, dataset)
 	upsert_estimate(db, dataset)
 	run = pq_run(
 		db,
@@ -459,21 +417,20 @@ def test_the_dataset_page_summary_shows_the_outcome_and_the_deciding_models_reas
 
 def test_the_summary_tells_the_owner_why_a_dataset_was_excluded_and_nothing_else(db):
 	auditor, owner = create_user(db, can_audit=True), create_user(db)
-	by_check, by_reviewer, free_text, by_legacy, kept = (create_dataset(db, owner) for _ in range(5))
-	evaluation(db, by_check, 'major')
+	by_reviewer, free_text, no_reason, kept = (create_dataset(db, owner) for _ in range(4))
 	for dataset, reason in ((by_reviewer, 'too_dark'), (free_text, 'Looks like a test flight, ask the uploader')):
 		add_ortho(db, dataset)
 		review(db, auditor, dataset, decision='exclude', exclude_reason=reason, note='internal note')
-	legacy(db, by_legacy, 'exclude')
-	evaluation(db, kept, 'minor')
+	review(db, auditor, no_reason, decision='exclude')
+	gate(db, kept, 'keep')
 
 	act_as(db, owner)
 	reasons = [
 		db.execute("SELECT public.get_dataset_audit_summary(%s) -> 'evaluation_reason'", (d,)).fetchone()[0]
-		for d in (by_check, by_reviewer, free_text, by_legacy, kept)
+		for d in (by_reviewer, free_text, no_reason, kept)
 	]
-	# the check's and a reviewer's code; free text reads as other; an old exclusion and a keep have none
-	assert reasons == ['blurry', 'too_dark', 'other', None, None]
+	# a reviewer's code; free text reads as other; an exclusion without a reason and a keep have none
+	assert reasons == ['too_dark', 'other', None, None]
 	summary = db.execute('SELECT public.get_dataset_audit_summary(%s)', (free_text,)).fetchone()[0]
 	assert 'internal note' not in str(summary) and str(auditor) not in str(summary)
 
@@ -481,7 +438,8 @@ def test_the_summary_tells_the_owner_why_a_dataset_was_excluded_and_nothing_else
 def test_only_the_owner_and_audit_readers_learn_why_a_public_dataset_was_excluded(db):
 	auditor, owner, other = create_user(db, can_audit=True), create_user(db), create_user(db)
 	dataset = create_dataset(db, owner)
-	evaluation(db, dataset, 'major')
+	add_ortho(db, dataset)
+	review(db, auditor, dataset, decision='exclude', exclude_reason='blurry')
 
 	def summary():
 		return db.execute('SELECT public.get_dataset_audit_summary(%s)', (dataset,)).fetchone()[0]
@@ -500,8 +458,8 @@ def test_only_the_owner_and_audit_readers_learn_why_a_public_dataset_was_exclude
 
 def test_only_audit_readers_see_the_results(db):
 	user, auditor, dataset = create_user(db), create_user(db, can_audit=True), create_dataset(db, create_user(db))
-	legacy(db, dataset, 'exclude')
-	for view in ('evaluation_decisions', 'current_dataset_human_reviews', 'tile_calls', 'evaluation_calls'):
+	review(db, auditor, dataset, decision='exclude')
+	for view in ('evaluation_decisions', 'current_dataset_human_reviews', 'tile_calls'):
 		act_as(db, user)
 		assert db.execute(f'SELECT count(*) FROM audit.{view} WHERE dataset_id=%s', (dataset,)).fetchone() == (0,), view
 		act_as(db, auditor)
@@ -539,7 +497,7 @@ def test_the_review_list_filters_counts_and_pages_on_the_server(db):
 	)
 	db.execute("INSERT INTO public.dataset_flags(dataset_id,created_by,description,status) VALUES (%s,%s,'seam','open')", (pending, user))
 	db.execute('INSERT INTO public.reference_datasets(dataset_id) VALUES (%s)', (failed,))
-	legacy(db, excluded, 'exclude')
+	review(db, create_user(db, can_audit=True), excluded, decision='exclude')
 	labels = add_labels(db, pending)
 	pq_run(
 		db,

@@ -20,6 +20,7 @@ export const PROCESSING_STAGES = [
 	{ label: "Embeddings", done: "is_embeddings_done", status: "embedding_processing" },
 	{ label: "Date estimate", done: "is_doy_estimation_done", status: "doy_estimation" },
 	{ label: "Georef check", done: "is_georef_check_done", status: "georef_check" },
+	{ label: "Evaluation gate", done: "is_evaluation_gate_done", status: "evaluation_gate" },
 ] as const;
 
 export type ProcessingStage = (typeof PROCESSING_STAGES)[number];
@@ -105,6 +106,10 @@ export interface IAuditListFilters {
 	/** "finished", "unfinished", "failed" or a processing status, e.g. "deadwood_segmentation" */
 	stage: string | null;
 	decision: EvaluationDecision | "none" | null;
+	/** the evaluation gate's score from (inclusive), 0 to 1 */
+	scoreMin: number | null;
+	/** the evaluation gate's score up to (inclusive), 0 to 1 */
+	scoreMax: number | null;
 	georef: GeorefStatus | "none" | null;
 	dateReplaced: YesNo | null;
 	/** the least share of major crops (0 to 100) on either prediction layer */
@@ -121,6 +126,8 @@ export const NO_FILTERS: IAuditListFilters = {
 	country: null,
 	stage: null,
 	decision: null,
+	scoreMin: null,
+	scoreMax: null,
 	georef: null,
 	dateReplaced: null,
 	majorShare: null,
@@ -135,6 +142,8 @@ const PARAMS: Record<keyof IAuditListFilters, string> = {
 	country: "country",
 	stage: "stage",
 	decision: "decision",
+	scoreMin: "score_min",
+	scoreMax: "score_max",
 	georef: "georef",
 	dateReplaced: "date",
 	majorShare: "major",
@@ -147,6 +156,12 @@ type YesNo = "yes" | "no";
 
 const yesNo = (value: string | null): YesNo | null => (value === "yes" || value === "no" ? value : null);
 
+/** A score in the URL: a number from 0 to 1, else no filter. */
+const scoreOf = (value: string | null): number | null => {
+	const score = value === null || value === "" ? NaN : Number(value);
+	return score >= 0 && score <= 1 ? score : null;
+};
+
 export function filtersFromParams(params: URLSearchParams): IAuditListFilters {
 	const get = (key: keyof IAuditListFilters) => params.get(PARAMS[key]);
 	const major = Number(get("majorShare"));
@@ -156,6 +171,8 @@ export function filtersFromParams(params: URLSearchParams): IAuditListFilters {
 		country: get("country"),
 		stage: get("stage"),
 		decision: get("decision") as IAuditListFilters["decision"],
+		scoreMin: scoreOf(get("scoreMin")),
+		scoreMax: scoreOf(get("scoreMax")),
 		georef: get("georef") as IAuditListFilters["georef"],
 		dateReplaced: yesNo(get("dateReplaced")),
 		majorShare: get("majorShare") !== null && Number.isFinite(major) ? major : null,
@@ -165,20 +182,30 @@ export function filtersFromParams(params: URLSearchParams): IAuditListFilters {
 	};
 }
 
-/** The tab and the filters that are set, as URL parameters. */
-export function listParams(tab: AuditListTab, filters: IAuditListFilters): URLSearchParams {
+/** The tab, the filters that are set and the sort unless newest first, as URL parameters. */
+export function listParams(tab: AuditListTab, filters: IAuditListFilters, sort: IListSort = NEWEST_FIRST): URLSearchParams {
 	const params = new URLSearchParams({ tab });
 	for (const [key, value] of Object.entries(filters) as [keyof IAuditListFilters, IAuditListFilters[keyof IAuditListFilters]][]) {
 		if (value === null || value === "") continue;
 		params.set(PARAMS[key], String(value));
 	}
+	if (sort.key !== NEWEST_FIRST.key || sort.ascending !== NEWEST_FIRST.ascending) {
+		params.set("sort", sort.key);
+		params.set("order", sort.ascending ? "asc" : "desc");
+	}
 	return params;
 }
 
-/** The tab and filters of a list path, e.g. "/dataset-audit?tab=pending&country=Spain". */
-export function listOfPath(listPath: string): { tab: AuditListTab; filters: IAuditListFilters } {
+/** The sort of the URL; newest first when it names no sortable column. */
+export function sortFromParams(params: URLSearchParams): IListSort {
+	const key = params.get("sort");
+	return key && isSortable(key) ? { key, ascending: params.get("order") === "asc" } : NEWEST_FIRST;
+}
+
+/** The tab, filters and sort of a list path, e.g. "/dataset-audit?tab=pending&country=Spain&sort=georef&order=asc". */
+export function listOfPath(listPath: string): { tab: AuditListTab; filters: IAuditListFilters; sort: IListSort } {
 	const params = new URLSearchParams(listPath.split("?")[1] ?? "");
-	return { tab: tabOf(params.get("tab")), filters: filtersFromParams(params) };
+	return { tab: tabOf(params.get("tab")), filters: filtersFromParams(params), sort: sortFromParams(params) };
 }
 
 export const activeFilterCount = (filters: IAuditListFilters) =>
@@ -208,6 +235,9 @@ export function listConditions(tab: AuditListTab, f: IAuditListFilters): ListCon
 		!!f.country && ["admin_level_1", "eq", f.country],
 		...(f.stage ? (STAGE_CONDITIONS[f.stage] ?? [["current_status", "eq", f.stage] as ListCondition]) : []),
 		!!f.decision && valueOrNone("evaluation_decision", f.decision),
+		// a range of the gate's score leaves out the datasets it has not scored
+		f.scoreMin !== null && ["evaluation_score", "gte", String(f.scoreMin)],
+		f.scoreMax !== null && ["evaluation_score", "lte", String(f.scoreMax)],
 		!!f.georef && valueOrNone("georef_status", f.georef),
 		!!f.dateReplaced && ["date_replace", "is", f.dateReplaced === "yes" ? "true" : "false"],
 		f.majorShare !== null && ["major_share", "gte", String(f.majorShare)],
@@ -225,7 +255,7 @@ export interface IListSort {
 	ascending: boolean;
 }
 
-/** Newest dataset first: the list's order, and Save & Next's. */
+/** Newest dataset first: the list's order unless a column is sorted. */
 export const NEWEST_FIRST: IListSort = { key: "id", ascending: false };
 
 /** The view's columns each sortable table column orders by. */
@@ -233,7 +263,8 @@ const SORT_COLUMNS: Record<string, string[]> = {
 	id: ["dataset_id"],
 	location: ["admin_level_3", "admin_level_1"],
 	date: ["aquisition_year", "aquisition_month", "aquisition_day"],
-	evaluation: ["evaluation_decision"],
+	// the gate's score: descending, the clearest review cases first
+	evaluation: ["evaluation_score"],
 	georef: ["georef_offset_m"],
 	phenology: ["phenology_probability"],
 	forest: ["forest_cover_major_share"],
@@ -249,4 +280,28 @@ const BY_ID = { column: "dataset_id", ascending: false };
 export function listOrder({ key, ascending }: IListSort): { column: string; ascending: boolean; nullsFirst?: boolean }[] {
 	if (!(key in SORT_COLUMNS) || key === "id") return [{ ...BY_ID, ascending: key === "id" && ascending }];
 	return [...SORT_COLUMNS[key].map((column) => ({ column, ascending, nullsFirst: ascending })), BY_ID];
+}
+
+export type ListSortValues = Record<string, string | number | null>;
+
+/** A value in a PostgREST logical filter, quoted so its commas, dots and parentheses stay in it. */
+const quoted = (value: string | number) => `"${String(value).replace(/["\\]/g, "\\$&")}"`;
+
+/** The rows after a row in a sort's order, from that row's values of the sort's columns: Save &
+ * Next's next dataset is the first of them, also when the row itself has left the list. A
+ * missing value is the smallest, as in listOrder. */
+export function rowsAfter(sort: IListSort, row: ListSortValues): { or: string } {
+	const ties: string[] = [];
+	const branches: string[] = [];
+	for (const { column, ascending, nullsFirst } of listOrder(sort)) {
+		const value = row[column] ?? null;
+		let after: string | null;
+		if (value === null) after = ascending ? `${column}.not.is.null` : null;
+		else if (ascending) after = `${column}.gt.${quoted(value)}`;
+		// going down the missing values come last; the id has no null order, it is never missing
+		else after = nullsFirst === undefined ? `${column}.lt.${quoted(value)}` : `or(${column}.lt.${quoted(value)},${column}.is.null)`;
+		if (after) branches.push(ties.length ? `and(${[...ties, after].join(",")})` : after);
+		ties.push(value === null ? `${column}.is.null` : `${column}.eq.${quoted(value)}`);
+	}
+	return { or: branches.join(",") };
 }

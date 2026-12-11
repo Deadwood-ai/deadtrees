@@ -6,11 +6,26 @@ import logging
 
 from pydantic import BaseModel
 from shared.models import StatusEnum
+import httpx
 from supabase import create_client, ClientOptions, Client
 from shared.settings import settings
 
 # Create logger instance at module level
 logger = logging.getLogger(__name__)
+
+
+def close_client(client: Client) -> None:
+	"""Close the client's HTTP connections. An unclosed client keeps its keep-alive sockets
+	open until the garbage collector frees it, so a long run of calls runs out of file descriptors."""
+	for part in (getattr(client, name, None) for name in ('auth', '_postgrest', '_storage', '_functions')):
+		for name in ('_http_client', 'session', '_client'):
+			http = getattr(part, name, None)
+			if isinstance(http, httpx.Client):
+				try:
+					http.close()
+				except Exception:
+					pass
+
 
 # Sessions of service accounts (the processor), by email, together with the
 # password they were created with. A different password never matches, so one
@@ -47,6 +62,8 @@ def login(user: str, password: str, use_cached_session: bool = True) -> str:
 		auth_response = sign_in({'email': user, 'password': password})
 	except Exception as e:
 		raise Exception(f'Login failed: {str(e)}')
+	finally:
+		close_client(client)
 	if use_cached_session:
 		_cached_sessions[user] = (password, auth_response)
 	return auth_response.session.access_token
@@ -88,9 +105,23 @@ def verify_token(jwt: str) -> Union[Literal[False], Any]:
 		return False
 
 
+def open_client(access_token: Optional[str] = None) -> Client:
+	"""A supabase client for a long-lived caller (a worker that keeps one for its whole run),
+	which closes it with close_client. Everyone else uses use_client."""
+	client = create_client(
+		settings.SUPABASE_URL,
+		settings.SUPABASE_KEY,
+		options=ClientOptions(auto_refresh_token=False),
+	)
+	# set the access token to the postgrest (rest-api) client if available
+	if access_token is not None:
+		client.postgrest.auth(token=access_token)
+	return client
+
+
 @contextmanager
 def use_client(access_token: Optional[str] = None) -> Generator[Client, None, None]:
-	"""Creates and returns a supabase client session
+	"""Creates and returns a supabase client session, closed when the block ends
 
 	Args:
 	    access_token (Optional[str], optional): Optional access token. Defaults to None.
@@ -98,22 +129,11 @@ def use_client(access_token: Optional[str] = None) -> Generator[Client, None, No
 	Yields:
 	    Generator[Client, None, None]: A supabase client session
 	"""
-	# create a supabase client
-	client = create_client(
-		settings.SUPABASE_URL,
-		settings.SUPABASE_KEY,
-		options=ClientOptions(auto_refresh_token=False),
-	)
-
-	# yield the client
+	client = open_client(access_token)
 	try:
-		# set the access token to the postgrest (rest-api) client if available
-		if access_token is not None:
-			client.postgrest.auth(token=access_token)
-
 		yield client
 	finally:
-		pass
+		close_client(client)
 
 
 @contextmanager
@@ -135,7 +155,7 @@ def use_anon_client() -> Generator[Client, None, None]:
 	try:
 		yield client
 	finally:
-		pass
+		close_client(client)
 
 
 @contextmanager
@@ -153,7 +173,7 @@ def use_service_client() -> Generator[Client, None, None]:
 	try:
 		yield client
 	finally:
-		pass
+		close_client(client)
 
 
 @contextmanager
@@ -174,7 +194,7 @@ def use_anon_client(access_token: Optional[str] = None) -> Generator[Client, Non
 
 		yield client
 	finally:
-		pass
+		close_client(client)
 
 
 class SupabaseReader(BaseModel):

@@ -23,7 +23,7 @@ describe("stratified order", () => {
 describe("a tile's images", () => {
 	const image = (id: number, run_id: number, kind: IAuditImage["kind"], prediction_label_id: number | null = null) =>
 		({ id, run_id, dataset_id: 5, tile_id: 70, kind, prediction_label_id, storage_path: `audit/${id}.jpg`, width: 1, height: 1 }) satisfies IAuditImage;
-	// run 1 judged prediction 41, run 2 prediction 52; run 3 is the dataset evaluation, raw only
+	// run 1 judged prediction 41, run 2 prediction 52; run 3 cut the raw image only
 	const images = [image(1, 1, "raw"), image(2, 1, "deadwood_overlay", 41), image(3, 2, "raw"), image(4, 2, "deadwood_overlay", 52), image(5, 3, "raw")];
 
 	it("are the newest run's raw image and overlay of the layer", () => {
@@ -38,3 +38,4 @@ describe("a tile's images", () => {
 		expect(tileImages(images, "forest_cover", null).map((i) => i.id)).toEqual([5]);
 	});
 });
+

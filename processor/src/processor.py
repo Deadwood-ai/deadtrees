@@ -3,6 +3,7 @@ import signal
 import sys
 import docker
 import socket
+from functools import partial
 from pathlib import Path
 from processor.src.process_geotiff import process_geotiff
 from processor.src.process_odm import process_odm
@@ -24,6 +25,8 @@ from .process_deadwood_treecover_combined_v2 import process_deadwood_treecover_c
 from .process_aoi_segmentation import process_aoi_segmentation
 from .process_embeddings import process_embeddings
 from .process_doy_estimation import process_doy_estimation
+from .process_evaluation_gate import process_evaluation_gate
+from .georef_check.versions import V1, V2
 from .process_georef_check import process_georef_check
 from .process_metadata import process_metadata
 from .exceptions import AuthenticationError, ProcessingError
@@ -205,6 +208,8 @@ PIPELINE_STAGE_MAP = [
 	(TaskTypeEnum.embeddings_v1, 'is_embeddings_done', 'embedding_processing'),
 	(TaskTypeEnum.doy_estimation_v1, 'is_doy_estimation_done', 'doy_estimation'),
 	(TaskTypeEnum.georef_check_v1, 'is_georef_check_done', 'georef_check'),
+	(TaskTypeEnum.georef_check_v2, 'is_georef_check_done', 'georef_check'),
+	(TaskTypeEnum.evaluation_gate_v1, 'is_evaluation_gate_done', 'evaluation_gate'),
 ]
 
 
@@ -403,6 +408,39 @@ def _finalize_failure(token: str, task: QueueTask, stage: str | None, message: s
 		f'Removed failed task {task.id} from queue',
 		LogContext(category=LogCategory.PROCESS, dataset_id=task.dataset_id, user_id=task.user_id, token=token),
 	)
+
+
+# Stages that add evidence for the audit, in this order: task type, stage, log category, what it
+# does, the stage a failure is recorded under. Each reads the stored COG (not the transient
+# standardized ortho), so it can be rerun on its own for every dataset.
+EVIDENCE_STAGES = (
+	(TaskTypeEnum.doy_estimation_v1, process_doy_estimation, LogCategory.DOY, 'acquisition-date estimation', 'doy_estimation'),
+	(TaskTypeEnum.georef_check_v1, partial(process_georef_check, V1), LogCategory.GEOREF, 'georeferencing check', 'georef_check'),
+	(TaskTypeEnum.georef_check_v2, partial(process_georef_check, V2), LogCategory.GEOREF, 'georeferencing check', 'georef_check'),
+	(TaskTypeEnum.evaluation_gate_v1, process_evaluation_gate, LogCategory.EVALUATION_GATE, 'evaluation gate', 'evaluation_gate'),
+)  # fmt: skip
+
+
+def _run_evidence_stages(task: QueueTask, token: str) -> str:
+	"""Run the task's evidence stages (EVIDENCE_STAGES); returns the refreshed token."""
+	for task_type, stage, category, what, failed_stage in EVIDENCE_STAGES:
+		if task_type not in task.task_types:
+			continue
+		try:
+			token = refresh_processor_token(task, token)
+			logger.info(
+				f'processing {what}',
+				LogContext(category=category, dataset_id=task.dataset_id, user_id=task.user_id, token=token),
+			)
+			stage(task, token, settings.processing_path)
+		except Exception as e:
+			token = refresh_processor_token(task, token)
+			logger.error(
+				f'{what[0].upper()}{what[1:]} failed: {str(e)}',
+				LogContext(category=category, dataset_id=task.dataset_id, user_id=task.user_id, token=token),
+			)
+			raise ProcessingError(str(e), task_type=failed_stage, task_id=task.id, dataset_id=task.dataset_id)
+	return token
 
 
 def process_task(task: QueueTask, token: str):
@@ -685,41 +723,7 @@ def process_task(task: QueueTask, token: str):
 				)
 				raise ProcessingError(str(e), task_type='embedding_processing', task_id=task.id, dataset_id=task.dataset_id)
 
-		# Estimate the acquisition date. Reads the stored COG (not the transient
-		# standardized ortho), so it can be rerun on its own for every dataset.
-		if TaskTypeEnum.doy_estimation_v1 in task.task_types:
-			try:
-				token = refresh_processor_token(task, token)
-				logger.info(
-					'processing acquisition-date estimation',
-					LogContext(category=LogCategory.DOY, dataset_id=task.dataset_id, user_id=task.user_id, token=token),
-				)
-				process_doy_estimation(task, token, settings.processing_path)
-			except Exception as e:
-				token = refresh_processor_token(task, token)
-				logger.error(
-					f'Acquisition-date estimation failed: {str(e)}',
-					LogContext(category=LogCategory.DOY, dataset_id=task.dataset_id, user_id=task.user_id, token=token),
-				)
-				raise ProcessingError(str(e), task_type='doy_estimation', task_id=task.id, dataset_id=task.dataset_id)
-
-		# Measure the georeferencing offset against satellite imagery. Reads the
-		# stored COG and the AOI, so it can be rerun on its own for every dataset.
-		if TaskTypeEnum.georef_check_v1 in task.task_types:
-			try:
-				token = refresh_processor_token(task, token)
-				logger.info(
-					'processing georeferencing check',
-					LogContext(category=LogCategory.GEOREF, dataset_id=task.dataset_id, user_id=task.user_id, token=token),
-				)
-				process_georef_check(task, token, settings.processing_path)
-			except Exception as e:
-				token = refresh_processor_token(task, token)
-				logger.error(
-					f'Georeferencing check failed: {str(e)}',
-					LogContext(category=LogCategory.GEOREF, dataset_id=task.dataset_id, user_id=task.user_id, token=token),
-				)
-				raise ProcessingError(str(e), task_type='georef_check', task_id=task.id, dataset_id=task.dataset_id)
+		token = _run_evidence_stages(task, token)
 
 	except Exception as e:
 		if _shutdown_requested:

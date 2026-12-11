@@ -12,6 +12,7 @@ import {
 	activeFilterCount,
 	filtersFromParams,
 	listParams,
+	sortFromParams,
 	tabOf,
 	type AuditListTab,
 	type IAuditListFilters,
@@ -59,7 +60,7 @@ const DESCRIPTIONS: Record<ListChoice, string> = {
 	edits: "Every dataset with edits to its predictions: who edited it, the suggested edits still to decide, and whether it is on the labeling queue. Not part of the audit.",
 	flags: "Every issue users reported on a dataset, with who reported it and its status. Not part of the audit.",
 	reference: "Datasets selected for the segmentation benchmark. Open one to manage its reference patches.",
-	legacy: "Read-only. The audit form saved these before the Audit Review; their decisions count as earlier evaluation decisions.",
+	legacy: "Read-only. The audit form saved these before the Audit Review; their decisions no longer count.",
 };
 
 const GROUPS: { title: string; choices: { value: ListChoice; label: string; chip: boolean }[] }[] = [
@@ -75,7 +76,7 @@ const GROUPS: { title: string; choices: { value: ListChoice; label: string; chip
 
 /** The Audit Review list: the Audit Review's tabs (All audits, Pending audit reviews, Benchmark)
  * and, apart from them, the other lists (Labeling queue, Edits, Flags, Segmentation Benchmark, the legacy manual
- * audits). Each tab is the same table with a fixed chip and the filters. Tab and filters live in
+ * audits). Each tab is the same table with a fixed chip and the filters. Tab, filters and sort live in
  * the URL. */
 export default function AuditReviewList({ notice }: { notice?: ReactNode }) {
 	const navigate = useNavigate();
@@ -87,7 +88,7 @@ export default function AuditReviewList({ notice }: { notice?: ReactNode }) {
 	const [tab, setTab] = useState<AuditListTab>(() => tabOf(searchParams.get("tab")));
 	const [filters, setFilters] = useState<IAuditListFilters>(() => filtersFromParams(searchParams));
 	const [filtersOpen, setFiltersOpen] = useState(() => activeFilterCount(filtersFromParams(searchParams)) > 0);
-	const [sort, setSort] = useState<IListSort>(NEWEST_FIRST);
+	const [sort, setSort] = useState<IListSort>(() => sortFromParams(searchParams));
 	const [paging, setPaging] = useState({ page: 1, size: PAGE_SIZE });
 	const [showStages, setShowStages] = useState(storedShowStages);
 	const list = useAuditListPage(tab, filters, sort, paging.page, paging.size);
@@ -98,10 +99,10 @@ export default function AuditReviewList({ notice }: { notice?: ReactNode }) {
 
 	useEffect(() => {
 		if (legacy) return;
-		const params = listParams(tab, filters);
+		const params = listParams(tab, filters, sort);
 		setSearchParams(params, { replace: true });
 		setListPath(`/dataset-audit?${params}`);
-	}, [legacy, tab, filters, setSearchParams, setListPath]);
+	}, [legacy, tab, filters, sort, setSearchParams, setListPath]);
 
 	useEffect(() => {
 		track("audit_queue_viewed", { audit_tab: legacy ? "legacy" : tab });
@@ -114,7 +115,7 @@ export default function AuditReviewList({ notice }: { notice?: ReactNode }) {
 		setTab(value);
 		firstPage();
 		// leaving the legacy list: the effect above writes the tab's params from here on
-		if (legacy) setSearchParams(listParams(value, filters), { replace: true });
+		if (legacy) setSearchParams(listParams(value, filters, sort), { replace: true });
 	};
 	const columns = auditListColumns({
 		sort,

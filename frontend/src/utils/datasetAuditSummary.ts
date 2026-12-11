@@ -2,7 +2,7 @@
  * how many of the sample crops each prediction gets wrong. */
 
 import type { IDatasetAuditSummary, ReviewItem } from "../types/auditChecks";
-import { GEOREF_PASS_M } from "./auditReview";
+import { GEOREF_CHECK_NO_REFERENCE, GEOREF_PASS_M } from "./auditReview";
 
 const metres = (m: number) => `${m < 10 ? m.toFixed(1) : Math.round(m)} m`;
 
@@ -24,7 +24,7 @@ export function georefFinding(summary: IDatasetAuditSummary | null | undefined):
     case "not_passed":
       return `More than ${GEOREF_PASS_M} m off`;
     case "no_reference":
-      return "No reference imagery";
+      return GEOREF_CHECK_NO_REFERENCE;
     default:
       return null;
   }

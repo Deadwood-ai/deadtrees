@@ -148,3 +148,50 @@ def test_login_does_not_retry_rejected_credentials(fake_auth):
 		db.login('a@example.com', 'wrong', use_cached_session=False)
 
 	assert fake_auth.sign_ins == ['a@example.com']
+
+
+def _local_postgrest():
+	"""A local server answering every POST with an empty JSON object, as PostgREST answers an rpc."""
+	import threading
+	from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+	class Handler(BaseHTTPRequestHandler):
+		protocol_version = 'HTTP/1.1'
+
+		def do_POST(self):
+			self.rfile.read(int(self.headers.get('content-length', 0)))
+			self.send_response(200)
+			self.send_header('content-type', 'application/json')
+			self.send_header('content-length', '2')
+			self.end_headers()
+			self.wfile.write(b'{}')
+
+		def log_message(self, *args):
+			pass
+
+	server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+	threading.Thread(target=server.serve_forever, daemon=True).start()
+	return server
+
+
+def test_use_client_closes_its_connections(monkeypatch):
+	"""An unclosed client held a keep-alive socket until the garbage collector freed it; a long
+	import of evaluation gates ran out of file descriptors that way."""
+	server = _local_postgrest()
+	monkeypatch.setattr(db.settings, 'SUPABASE_URL', f'http://127.0.0.1:{server.server_port}')
+	try:
+		with db.use_client('a.b.c') as client:
+			client.rpc('store_evaluation_gate', {}).execute()
+			sessions = [client.postgrest.session, client.auth._http_client]
+		assert all(s.is_closed for s in sessions)
+	finally:
+		server.shutdown()
+
+
+def test_login_closes_its_client(fake_auth, monkeypatch):
+	closed = []
+	monkeypatch.setattr(db, 'close_client', closed.append)
+	db.login('a@example.com', 'secret-a', use_cached_session=False)
+	with pytest.raises(Exception, match='Login failed'):
+		db.login('a@example.com', 'wrong', use_cached_session=False)
+	assert len(closed) == 2

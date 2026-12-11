@@ -123,7 +123,9 @@ export function useLoadGeometriesForEditing(labelId: number | undefined, layerTy
       });
     },
     enabled: !!labelId && !!layerType,
-    staleTime: 0, // Always refetch when entering edit mode
+    // Always refetch when entering edit mode: useDatasetEditing only edits polygons fetched after
+    // the editing session started, so a cached list must never count as fresh.
+    staleTime: 0,
   });
 }
 

@@ -198,7 +198,7 @@ def test_new_uploads_go_before_manual_runs_the_backfill_and_prepare_runs():
 	backfill = queued(client, v, 1, 'backfill', created='2026-11-01T00:00')
 	manual = queued(client, v, 2, 'manual', created='2026-11-02T09:00')
 	upload = queued(client, v, 3, 'upload', created='2026-11-02T10:00')
-	other = version(client, check='dataset_evaluation')
+	other = version(client, check='other_check')
 	queued(client, other, 4, 'upload', created='2026-11-01T00:00')
 	order = [runs.claim_next(client, [v['id']])['id'] for _ in range(4)]
 	assert order == [upload['id'], manual['id'], backfill['id'], prepare['id']]
