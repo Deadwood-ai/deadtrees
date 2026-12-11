@@ -237,7 +237,7 @@ export default function DatasetDetailsView({ dataset }: DatasetDetailsViewProps)
         <EditingSidebar
           layerType={editingLayerType}
           onSwitchLayer={(layer) => void editing.switchLayer(layer)}
-          switchDisabled={ai.isActive || ai.isProcessing || editing.isSaving}
+          switchDisabled={ai.isProcessing || editing.isSaving}
         />
       ) : (
         <DatasetInfoSidebar
@@ -421,25 +421,26 @@ export default function DatasetDetailsView({ dataset }: DatasetDetailsViewProps)
             selectionCount={editor.selection.length}
             isAIActive={ai.isActive}
             isAIProcessing={ai.isProcessing}
-            onToggleDraw={() => editor.toggleDraw()}
-            onCutHole={editor.cutHoleWithDrawn}
+            onToggleDraw={editing.tools.toggleDraw}
+            onCutHole={editing.tools.cutHole}
             onMerge={editor.mergeSelected}
             onClip={editor.clipSelected}
-            onToggleAI={() => (ai.isActive ? ai.disable() : ai.enable())}
+            onToggleAI={editing.tools.toggleAI}
             areaTools={{
               layer: editing.editingLayerType ?? "deadwood",
               action: editing.areaTools.action,
               preview: editing.areaTools.preview,
-              onStart: (action) => editing.areaTools.start(action, editing.findPrompt),
+              onStart: editing.tools.startAreaTool,
               findPrompt: editing.findPrompt,
               onFindPromptChange: editing.setFindPrompt,
               onAcceptPreview: editing.areaTools.acceptPreview,
               onDiscardPreview: editing.areaTools.discardPreview,
               canCopy: editor.selection.length > 0,
               onCopyToOtherLayer: editing.copySelectionToOtherLayer,
-              disabled: ai.isActive || ai.isProcessing || editing.isSaving,
+              disabled: ai.isProcessing || editing.isSaving,
             }}
-            onDeleteSelected={editor.deleteSelected}
+            onDeleteSelected={editing.tools.deleteSelected}
+            canDeleteAIOutline={ai.hasOutline}
             onUndo={editor.undo}
             canUndo={editor.canUndo}
             onSave={editing.handleSaveEdits}

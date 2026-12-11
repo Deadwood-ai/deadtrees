@@ -26,6 +26,8 @@ interface Props {
   /** Layer switch, area tools and copy between layers; editors without them leave this out. */
   areaTools?: AreaToolsPanelProps;
   onDeleteSelected: () => void;
+  /** An AI outline is being shaped: Delete removes it. */
+  canDeleteAIOutline?: boolean;
   onUndo: () => void;
   canUndo: boolean;
   onSave: () => void;
@@ -51,6 +53,7 @@ export default function EditorToolbar({
   onToggleAI,
   areaTools,
   onDeleteSelected,
+  canDeleteAIOutline = false,
   onUndo,
   canUndo,
   onSave,
@@ -137,7 +140,11 @@ export default function EditorToolbar({
             loading={isAIProcessing}
             block
             type={isAIActive ? "primary" : "default"}
-            title="AI Segmentation (S) - Draw a box to run AI"
+            title={
+              isAIActive
+                ? "Finish AI (S): keeps the outline and selects it. Clicking the outline does the same."
+                : "AI outline (S): drag a box around one crown or patch; the AI outlines it"
+            }
             htmlType="button"
           >
             {isAIActive ? "Finish AI (S)" : "AI (S)"}
@@ -155,10 +162,14 @@ export default function EditorToolbar({
           <Button
             icon={<DeleteOutlined />}
             onClick={onDeleteSelected}
-            disabled={!hasSelection || selectionCount === 0}
+            disabled={!canDeleteAIOutline && (!hasSelection || selectionCount === 0)}
             danger
             block
-            title="Delete selected (D). Shift+click or Shift+drag a box to select several."
+            title={
+              canDeleteAIOutline
+                ? "Delete the AI outline (D)"
+                : "Delete selected (D). Shift+click or Shift+drag a box to select several."
+            }
           >
             Delete (D) {hasSelection && selectionCount > 0 ? `(${selectionCount})` : ""}
           </Button>

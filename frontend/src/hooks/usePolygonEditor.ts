@@ -3,7 +3,9 @@ import Map from "ol/Map";
 import VectorLayer from "ol/layer/Vector";
 import VectorSource from "ol/source/Vector";
 import { DragBox, Draw, Modify, Select } from "ol/interaction";
-import { click, shiftKeyOnly } from "ol/events/condition";
+import { click, primaryAction, shiftKeyOnly } from "ol/events/condition";
+import { unByKey } from "ol/Observable";
+import type { EventsKey } from "ol/events";
 import Feature from "ol/Feature";
 import Geometry from "ol/geom/Geometry";
 import Polygon from "ol/geom/Polygon";
@@ -12,15 +14,18 @@ import { Style, Fill, Stroke } from "ol/style";
 import MapBrowserEvent from "ol/MapBrowserEvent";
 import type { FeatureLike } from "ol/Feature";
 import GeoJSON from "ol/format/GeoJSON";
-import { union as geomUnion, difference as geomDifference } from "../utils/geometry";
+import { union as geomUnion, difference as geomDifference, intersects as geomIntersects } from "../utils/geometry";
 import { message } from "antd";
 import { palette } from "../theme/palette";
 import { EditorPolygonDraw } from "../components/PolygonEditor/polygonFinishGuard";
+import { editorPolygonStyle, type EditedLayer } from "../components/PolygonEditor/editorStyle";
 import { featuresInBox } from "../utils/boxSelect";
 import { enterEditingMapMode } from "../utils/editingMapMode";
 
 export interface UsePolygonEditorParams {
   mapRef: React.RefObject<Map | null>;
+  /** The layer being edited; untouched polygons are outlined in its colour. */
+  layerType?: EditedLayer | null;
 }
 
 export interface UsePolygonEditorReturn {
@@ -31,6 +36,10 @@ export interface UsePolygonEditorReturn {
   isDrawing: boolean;
   toggleDraw: (on?: boolean) => void;
   deleteSelected: () => void;
+  /** Replaces the selection with these polygons (they must be on the editor layer). */
+  selectFeatures: (features: Feature<Geometry>[]) => void;
+  /** Clears the selection. */
+  clearSelection: () => void;
   clearAll: () => void;
   getOverlayLayer: () => VectorLayer<VectorSource> | null;
   setOverlayVisible: (visible: boolean) => void;
@@ -38,15 +47,24 @@ export interface UsePolygonEditorReturn {
   clipSelected: () => void;
   cutHoleWithDrawn: () => void;
   undo: () => void;
+  /** While drawing: removes the last vertex (or stops the drawing). False when not drawing. */
+  undoLastPoint: () => boolean;
   canUndo: boolean;
   saveHistorySnapshot: () => void; // Exposed for AI segmentation
 }
 
-export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): UsePolygonEditorReturn {
+export default function usePolygonEditor({ mapRef, layerType }: UsePolygonEditorParams): UsePolygonEditorReturn {
+  const layerTypeRef = useRef<EditedLayer>(layerType ?? "forest_cover");
+  useEffect(() => {
+    layerTypeRef.current = layerType ?? "forest_cover";
+    overlayLayerRef.current?.changed();
+  }, [layerType]);
   const [isEditing, setIsEditing] = useState(false);
   const [isDrawing, setIsDrawing] = useState(false);
   const [selection, setSelection] = useState<Feature<Geometry>[]>([]);
   const [canUndo, setCanUndo] = useState(false);
+  // A drawing that was started saved an undo step; if it is stopped unfinished, the step is dropped.
+  const drawUndoPendingRef = useRef(false);
 
   // History stack for undo (max 20 actions)
   const historyRef = useRef<string[]>([]); // Store GeoJSON strings of feature collections
@@ -61,6 +79,16 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
   const hoveredFeatureRef = useRef<Feature<Geometry> | null>(null);
   const pointerMoveListenerRef = useRef<((evt: MapBrowserEvent) => void) | null>(null);
   const clickListenerRef = useRef<((evt: MapBrowserEvent) => void) | null>(null);
+  const updateSelectionRef = useRef<(() => void) | null>(null);
+  const sourceKeysRef = useRef<EventsKey[]>([]);
+
+  /** Marks a stored polygon as changed, so the save replaces it; drawn polygons are new anyway. */
+  const markChanged = (f: Feature<Geometry>) => {
+    if (f.get("is_new")) return;
+    f.set("is_modified", true);
+    const id = f.get("geometry_id");
+    if (id) f.set("replaces_geometry_id", id);
+  };
 
   const ensureOverlay = useCallback(() => {
     if (!mapRef.current) return;
@@ -68,56 +96,7 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
 
     const source = new VectorSource<Feature<Geometry>>({ wrapX: false } as unknown as { wrapX: boolean });
 
-    // Style function that determines appearance based on feature state and correction status
-    // - Original/Prediction: Default fill with thin gray border (no special border)
-    // - Edited/Pending (is_new, is_modified, or correction_status='pending'): Blue border
-    // - Approved (correction_status='approved'): Green border
-    // - Selected/Hovered states override base styling
-    const styleFunction = (feature: FeatureLike) => {
-      const isSelected = feature.get("dt_selected") === true;
-      const isHovered = feature.get("dt_hovered") === true;
-      const isNew = feature.get("is_new") === true;
-      const isModified = feature.get("is_modified") === true;
-      const correctionStatus = feature.get("correction_status") as string | null;
-
-      // Determine if this feature has been edited (locally or from DB)
-      const hasEdits = isNew || isModified || correctionStatus === "pending";
-      const isApproved = correctionStatus === "approved";
-
-      // Fill color - high contrast for bright/dark canopy backgrounds
-      const fillColor = "rgba(0, 200, 255, 0.14)"; // light cyan @ 14%
-
-      // Determine stroke color based on correction state
-      let strokeColor: string;
-      let strokeWidth: number;
-
-      if (isSelected) {
-        // Selected: Orange, thick stroke (interaction state takes priority)
-        strokeColor = palette.state.selected;
-        strokeWidth = 4;
-      } else if (isHovered) {
-        // Hover: Cyan, medium stroke (interaction state takes priority)
-        strokeColor = palette.state.hover;
-        strokeWidth = 3;
-      } else if (isApproved) {
-        // Approved/Verified: Green border
-        strokeColor = palette.forest[600];
-        strokeWidth = 2;
-      } else if (hasEdits) {
-        // Edited/Pending: Blue border
-        strokeColor = palette.primary[500];
-        strokeWidth = 2;
-      } else {
-        // Original/Prediction: Cyan border for better contrast in editing mode
-        strokeColor = "#00C8FF";
-        strokeWidth = 2.5;
-      }
-
-      return new Style({
-        fill: new Fill({ color: fillColor }),
-        stroke: new Stroke({ color: strokeColor, width: strokeWidth }),
-      });
-    };
+    const styleFunction = (feature: FeatureLike) => editorPolygonStyle(feature, layerTypeRef.current);
 
     const layer = new VectorLayer({
       source: source as unknown as VectorSource,
@@ -234,26 +213,56 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
     message.success("Undo successful");
   }, []);
 
+  const dropUnfinishedDrawStep = useCallback(() => {
+    if (!drawUndoPendingRef.current) return;
+    drawUndoPendingRef.current = false;
+    historyRef.current.pop();
+    setCanUndo(historyRef.current.length > 0);
+  }, []);
+
+  /**
+   * Undo while drawing takes back the last vertex, and stops the drawing once none is left.
+   * Returns false when nothing is being drawn, so the caller undoes the last edit instead.
+   */
+  const undoLastPoint = useCallback((): boolean => {
+    const draw = drawRef.current;
+    if (!draw || !mapRef.current) return false;
+    if (drawUndoPendingRef.current) {
+      const sketch = (draw as unknown as { sketchFeature_?: Feature<Geometry> | null }).sketchFeature_;
+      const ring = sketch?.getGeometry() instanceof Polygon ? (sketch.getGeometry() as Polygon).getCoordinates()[0] : [];
+      // A sketch ring holds the placed vertices, the moving cursor point and the closing point.
+      if (ring.length > 3) {
+        draw.removeLastPoint();
+        return true;
+      }
+    }
+    mapRef.current.removeInteraction(draw);
+    drawRef.current = null;
+    dropUnfinishedDrawStep();
+    setIsDrawing(false);
+    return true;
+  }, [dropUnfinishedDrawStep, mapRef]);
+
   const startEditing = useCallback(() => {
-    console.debug("[usePolygonEditor] startEditing called, mapRef.current:", !!mapRef.current, "isEditing:", isEditing);
     if (!mapRef.current || isEditing) {
-      console.debug("[usePolygonEditor] Returning early from startEditing");
       return;
     }
 
-    console.debug("[usePolygonEditor] Ensuring overlay...");
     ensureOverlay();
     const overlay = overlayLayerRef.current!;
-    console.debug("[usePolygonEditor] Overlay layer:", !!overlay);
 
     // Select interaction limited to overlay layer
     // Use null style - styling handled by layer's style function
     // Note: We use basic click condition and handle multi-select logic manually
+    // While any drawing runs (a polygon, a cut, an area lasso or an AI box), its clicks place
+    // vertices: they must not select, deselect or move the polygons underneath.
+    const map = mapRef.current;
+    const drawing = () => map.getInteractions().getArray().some((i) => i instanceof Draw && i.getActive());
     const select = new Select({
       layers: [overlay],
       style: null, // Don't apply custom style, use layer's style function
       multi: false, // We'll handle multi-select manually
-      condition: click, // Always trigger on click
+      condition: (event) => click(event) && !drawing(),
     });
     mapRef.current.addInteraction(select);
     selectRef.current = select;
@@ -272,23 +281,15 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
       const shiftKey = evt.mapBrowserEvent!.originalEvent.shiftKey;
       const currentSelection = selectedCollection.getArray();
 
-      console.debug("[Selection] Click event:", {
-        clickedFeature: !!clickedFeature,
-        wasSelected: !!wasSelected,
-        shiftKey,
-        currentSelectionCount: currentSelection.length,
-      });
 
       // Behavior 1: Clicking selected feature -> deselect it
       if (wasSelected && !clickedFeature) {
         // OpenLayers already removed it, we're good
-        console.debug("[Selection] Deselected feature");
         return;
       }
 
       // Behavior 2: Shift+click -> additive selection. Merge and clip still need exactly 2.
       if (shiftKey && clickedFeature) {
-        console.debug("[Selection] Added to selection (Shift), total:", currentSelection.length);
         return;
       }
 
@@ -303,20 +304,30 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
           selectedCollection.push(clickedFeature);
         }
 
-        console.debug("[Selection] Single select (no Shift)");
         return;
       }
     });
 
     // Modify interaction, active only when selection exists
-    const modify = new Modify({ features: selectedCollection });
+    const modify = new Modify({ features: selectedCollection, condition: (event) => primaryAction(event) && !drawing() });
     modify.setActive(selectedCollection.getLength() > 0);
     mapRef.current.addInteraction(modify);
     modifyRef.current = modify;
 
-    // Save history before modification starts
-    modify.on("modifystart", () => {
+    // Save history before modification starts, and remember each polygon's geometry revision so
+    // that the polygons whose corners really moved are marked as changed: without the mark, a
+    // reshaped stored polygon is not part of the save.
+    const revisions = new WeakMap<Feature<Geometry>, number>();
+    modify.on("modifystart", (evt) => {
       saveHistory();
+      evt.features.forEach((f) => revisions.set(f as Feature<Geometry>, f.getGeometry()?.getRevision() ?? 0));
+    });
+    modify.on("modifyend", (evt) => {
+      evt.features.forEach((feature) => {
+        const f = feature as Feature<Geometry>;
+        if (f.getGeometry()?.getRevision() === revisions.get(f)) return;
+        markChanged(f);
+      });
     });
 
     // Unified selection update handler - updates both React state and modify interaction
@@ -337,21 +348,30 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
       // Update React state - THIS is what drives the toolbar
       setSelection([...selectedFeatures]); // Create new array to ensure React detects change
 
-      console.debug("[Selection] Updated:", {
-        count: selectedFeatures.length,
-        featureIds: selectedFeatures.map((f) => f.getId() || f.get("id") || "unknown"),
-      });
     };
 
     // Listen to selection changes
     selectedCollection.on(["add", "remove"], updateSelection);
+    updateSelectionRef.current = () => {
+      addingMany = false;
+      updateSelection();
+    };
+
+    // A polygon that leaves the layer (an area edit, an AI outline being replaced, a merge) leaves
+    // the selection too; otherwise Delete and the toolbar act on a polygon that is gone.
+    const overlaySource = overlay.getSource();
+    if (overlaySource) {
+      sourceKeysRef.current = [
+        overlaySource.on("removefeature", (e) => {
+          if (e.feature && selectedCollection.getArray().includes(e.feature)) selectedCollection.remove(e.feature);
+        }),
+      ];
+    }
 
     // Shift+drag draws a box that adds every polygon it touches. It stays off while a drawing,
     // AI box or area lasso is active; the editing map mode turns off the Shift+drag zoom.
-    const map = mapRef.current;
     const dragBox = new DragBox({
-      condition: (event) =>
-        shiftKeyOnly(event) && !map.getInteractions().getArray().some((i) => i instanceof Draw && i.getActive()),
+      condition: (event) => shiftKeyOnly(event) && !drawing(),
     });
     dragBox.on("boxend", () => {
       const hits = featuresInBox(overlay.getSource()?.getFeatures() ?? [], dragBox.getGeometry().getExtent());
@@ -458,7 +478,6 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
 
     // Draw interaction created lazily on toggle
     setIsEditing(true);
-    console.debug("[usePolygonEditor] startEditing completed, interactions added");
   }, [ensureOverlay, isEditing, mapRef, saveHistory]);
 
   const stopEditing = useCallback(() => {
@@ -483,6 +502,9 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
     }
     restoreMapModeRef.current?.();
     restoreMapModeRef.current = null;
+    unByKey(sourceKeysRef.current);
+    sourceKeysRef.current = [];
+    updateSelectionRef.current = null;
 
     // Clear history (fresh start for next editing session)
     historyRef.current = [];
@@ -515,23 +537,18 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
 
   const toggleDraw = useCallback(
     (on?: boolean) => {
-      console.debug("[usePolygonEditor] toggleDraw called, mapRef.current:", !!mapRef.current, "isDrawing:", isDrawing);
       if (!mapRef.current) {
-        console.debug("[usePolygonEditor] No map ref, returning");
         return;
       }
       ensureOverlay();
 
       const shouldEnable = typeof on === "boolean" ? on : !isDrawing;
-      console.debug("[usePolygonEditor] shouldEnable:", shouldEnable);
       if (shouldEnable) {
         if (drawRef.current) {
-          console.debug("[usePolygonEditor] Draw already active, returning");
           return;
         }
         const overlay = overlayLayerRef.current!;
         const source = overlay.getSource() as VectorSource<Feature<Geometry>> | null;
-        console.debug("[usePolygonEditor] Creating draw interaction, overlay:", !!overlay, "source:", !!source);
 
         // Style for the sketch (polygon being drawn) - very visible
         const sketchStyle = new Style({
@@ -547,15 +564,16 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
         mapRef.current.addInteraction(draw);
         drawRef.current = draw;
         setIsDrawing(true);
-        console.debug("[usePolygonEditor] Draw interaction added to map");
 
         // Save history when drawing starts (before new feature is added)
         draw.once("drawstart", () => {
           saveHistory();
+          drawUndoPendingRef.current = true;
         });
 
         // Auto-exit draw mode after polygon completion
         draw.once("drawend", (evt) => {
+          drawUndoPendingRef.current = false;
           const drawnFeature = evt.feature as Feature<Geometry> | undefined;
           if (drawnFeature) {
             drawnFeature.set("is_new", true);
@@ -587,11 +605,11 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
         if (!drawRef.current) return;
         mapRef.current.removeInteraction(drawRef.current);
         drawRef.current = null;
+        dropUnfinishedDrawStep();
         setIsDrawing(false);
-        console.debug("[usePolygonEditor] Draw interaction removed from map");
       }
     },
-    [ensureOverlay, isDrawing, mapRef, saveHistory],
+    [dropUnfinishedDrawStep, ensureOverlay, isDrawing, mapRef, saveHistory],
   );
 
   const deleteSelected = useCallback(() => {
@@ -609,6 +627,19 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
     select.getFeatures().clear();
     setSelection([]);
   }, [saveHistory]);
+
+  const selectFeatures = useCallback((features: Feature<Geometry>[]) => {
+    const select = selectRef.current;
+    const source = overlayLayerRef.current?.getSource();
+    if (!select || !source) return;
+    const onLayer = new Set(source.getFeatures());
+    const collection = select.getFeatures();
+    collection.clear();
+    collection.extend(features.filter((f) => onLayer.has(f)));
+    updateSelectionRef.current?.();
+  }, []);
+
+  const clearSelection = useCallback(() => selectFeatures([]), [selectFeatures]);
 
   const mergeSelected = useCallback(() => {
     const overlay = overlayLayerRef.current;
@@ -665,7 +696,13 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
     const gb = b.getGeometry();
     if (!ga || !gb) return;
 
-    console.debug("=== CLIP OPERATION DEBUG ===");
+    // Without an overlap there is nothing to clip; the difference would be the whole polygon and
+    // the smaller one would be deleted.
+    if (!geomIntersects(ga, gb)) {
+      message.info("These two polygons do not overlap, so there is nothing to clip.");
+      return;
+    }
+
 
     // Save history before clipping
     saveHistory();
@@ -675,14 +712,6 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
     const areaA = ga instanceof Polygon || ga instanceof MultiPolygon ? ga.getArea() : 0;
     const areaB = gb instanceof Polygon || gb instanceof MultiPolygon ? gb.getArea() : 0;
 
-    console.debug("Polygon A:", {
-      type: ga.getType(),
-      area: areaA.toFixed(2),
-    });
-    console.debug("Polygon B:", {
-      type: gb.getType(),
-      area: areaB.toFixed(2),
-    });
 
     // Determine which is larger and which is smaller
     let larger, smaller, largerFeature, smallerFeature;
@@ -691,34 +720,24 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
       smaller = gb;
       largerFeature = a;
       smallerFeature = b;
-      console.debug("A is larger (area: " + areaA.toFixed(2) + ") - will keep A, remove B");
     } else {
       larger = gb;
       smaller = ga;
       largerFeature = b;
       smallerFeature = a;
-      console.debug("B is larger (area: " + areaB.toFixed(2) + ") - will keep B, remove A");
     }
 
     // Subtract smaller polygon from larger polygon
-    console.debug("Calling geomDifference(larger, smaller)...");
     const clipped = geomDifference(larger, smaller);
-    console.debug("geomDifference result:", clipped);
 
     if (!clipped) {
       console.error("geomDifference returned null/undefined - polygons may not overlap");
       message.error("Failed to clip polygons. They may not overlap.");
-      console.debug("=== END CLIP OPERATION DEBUG (FAILED) ===");
       return;
     }
 
-    console.debug("Clipped geometry:", {
-      type: clipped.getType(),
-      area: (clipped instanceof Polygon || clipped instanceof MultiPolygon ? clipped.getArea() : 0).toFixed(2),
-    });
 
     // Update the larger polygon with clipped result, remove the smaller polygon
-    console.debug("Setting clipped geometry on larger feature and removing smaller feature");
     const originalGeometryId = largerFeature.get("geometry_id");
     largerFeature.setGeometry(clipped);
     largerFeature.set("is_modified", true);
@@ -731,7 +750,6 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
     select.getFeatures().push(largerFeature);
     setSelection([largerFeature]);
     message.success("Smaller polygon clipped from larger polygon");
-    console.debug("=== END CLIP OPERATION DEBUG (SUCCESS) ===");
   }, [saveHistory]);
 
   // Cut hole / trim edges: user draws a polygon, then we subtract from single selected feature
@@ -776,40 +794,33 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
       const cutFeature = evt.feature as Feature<Geometry>;
       const cutGeom = cutFeature.getGeometry();
       if (cutGeom) {
-        console.debug("=== CUT OPERATION DEBUG ===");
-        console.debug("Target geometry:", {
-          type: targetGeom.getType(),
-          area: targetGeom instanceof Polygon || targetGeom instanceof MultiPolygon ? targetGeom.getArea() : 0,
-        });
-        console.debug("Cut geometry:", {
-          type: cutGeom.getType(),
-          area: cutGeom instanceof Polygon || cutGeom instanceof MultiPolygon ? cutGeom.getArea() : 0,
-        });
+
+        if (!geomIntersects(targetGeom, cutGeom)) {
+          message.info("The shape does not touch the selected polygon, so nothing was cut.");
+          if (drawRef.current) {
+            mapRef.current?.removeInteraction(drawRef.current);
+            drawRef.current = null;
+          }
+          setIsDrawing(false);
+          return;
+        }
 
         // Save history before cutting
         saveHistory();
 
         // Perform difference operation - works for holes, edge trimming, and no-ops if no overlap
-        console.debug("Calling geomDifference(target, cut)...");
         const diff = geomDifference(targetGeom, cutGeom);
-        console.debug("geomDifference result:", diff);
 
         if (!diff) {
           console.error("geomDifference returned null/undefined - polygon would be empty");
           message.error("Failed to cut polygon. Result would be empty.");
-          console.debug("=== END CUT OPERATION DEBUG (FAILED) ===");
         } else {
-          console.debug("Result geometry:", {
-            type: diff.getType(),
-            area: diff instanceof Polygon || diff instanceof MultiPolygon ? diff.getArea() : 0,
-          });
 
           const overlay = overlayLayerRef.current;
           const source = overlay?.getSource() as VectorSource<Feature<Geometry>> | null;
 
           // Check if result is a MultiPolygon (polygon was split into multiple pieces)
           if (diff.getType() === "MultiPolygon" && source) {
-            console.debug("Result is MultiPolygon - splitting into separate features");
             // Split into separate Polygon features
             const newFeatures: Feature<Geometry>[] = [];
             const multiPolygon = diff as MultiPolygon;
@@ -848,10 +859,8 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
             }
 
             message.success(`Polygon split into ${newFeatures.length} separate pieces!`);
-            console.debug("=== END CUT OPERATION DEBUG (SUCCESS - MultiPolygon) ===");
           } else {
           // Single polygon result - update original feature
-          console.debug("Single Polygon result - updating original feature");
           const originalGeometryId = target.get("geometry_id");
           target.setGeometry(diff);
           target.set("is_modified", true);
@@ -861,14 +870,11 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
             target.set("replaces_geometry_id", originalGeometryId);
           }
           message.success("Polygon cut successfully!");
-            console.debug("=== END CUT OPERATION DEBUG (SUCCESS - Polygon) ===");
           }
 
           // Clear temp source; cut feature was never added to overlay
           tempSource.clear();
         }
-      } else {
-        console.debug("=== END CUT OPERATION DEBUG (No cutGeom) ===");
       }
       if (drawRef.current) {
         mapRef.current?.removeInteraction(drawRef.current);
@@ -939,10 +945,11 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
       isDrawing,
       toggleDraw,
       deleteSelected,
+      selectFeatures,
+      clearSelection,
       clearAll,
       getOverlayLayer: () => {
         const layer = (overlayLayerRef.current as unknown as VectorLayer<VectorSource>) || null;
-        console.debug("[Editor] getOverlayLayer called, layer =", !!layer, "source =", !!layer?.getSource());
         return layer;
       },
       setOverlayVisible,
@@ -950,12 +957,15 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
       clipSelected,
       cutHoleWithDrawn,
       undo,
+      undoLastPoint,
       canUndo,
       saveHistorySnapshot: saveHistory,
     }),
     [
       clearAll,
       deleteSelected,
+      selectFeatures,
+      clearSelection,
       isDrawing,
       isEditing,
       selection,
@@ -967,6 +977,7 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
       clipSelected,
       cutHoleWithDrawn,
       undo,
+      undoLastPoint,
       canUndo,
       saveHistory,
     ],

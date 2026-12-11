@@ -86,10 +86,17 @@ export function useAreaTools({ mapRef, getTargetSource, onBeforeChange, findInAr
     const target = getTargetSource();
     if (!target || candidates.length === 0) return;
     onBeforeChange();
+    const before = target.getFeatures().length;
     for (const candidate of candidates) {
       applyEdit(addArea(target.getFeatures() as Feature<Geometry>[], candidate.getGeometry()!));
     }
-    message.success(`Added ${candidates.length} outlines.`);
+    // Outlines that overlap each other or a polygon already there are merged with it.
+    const net = target.getFeatures().length - before;
+    message.success(
+      net === candidates.length
+        ? `Added ${candidates.length} outlines.`
+        : `Added ${candidates.length} outlines; overlapping ones were merged.`,
+    );
     discardPreview();
   }, [applyEdit, discardPreview, getTargetSource, onBeforeChange]);
 
@@ -119,9 +126,15 @@ export function useAreaTools({ mapRef, getTargetSource, onBeforeChange, findInAr
       syncPreview();
       return;
     }
-    onBeforeChange();
     const features = source.getFeatures() as Feature<Geometry>[];
-    applyEdit(kind === "add" ? addArea(features, area) : removeArea(features, area));
+    const edit = kind === "add" ? addArea(features, area) : removeArea(features, area);
+    if (edit.removed.length === 0 && edit.added.length === 0) {
+      if (kind === "remove") message.info("No polygon in this area, nothing removed.");
+      return;
+    }
+    // Only a real change becomes an undo step.
+    onBeforeChange();
+    applyEdit(edit);
   }, [applyEdit, findInArea, getTargetSource, onBeforeChange, previewSource, syncPreview]);
 
   const start = useCallback((kind: AreaAction, prompt = "") => {

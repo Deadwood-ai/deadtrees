@@ -22,7 +22,7 @@ const SHORTCUTS: [string, string][] = [
   ["T", "Copy over"],
   ["⌘Z", "Undo"],
   ["⌘S", "Save"],
-  ["Esc", "Cancel"],
+  ["Esc", "Stop tool"],
 ];
 
 /** The editing panel beside the map: which layer is edited, and the editor's keys. */
@@ -38,10 +38,13 @@ export default function EditingSidebar({ layerType, onSwitchLayer, switchDisable
             {onSwitchLayer ? "Editing" : `Editing ${layerName}`}
           </Typography.Text>
         </div>
+        {/* The active layer is filled in its own colour, so it is plain which one is edited. */}
         {onSwitchLayer && (
           <Segmented
             block
             size="small"
+            className="dt-editing-switch"
+            data-layer={layerType}
             value={layerType}
             disabled={switchDisabled}
             onChange={(value) => onSwitchLayer(value as LayerType)}

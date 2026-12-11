@@ -95,7 +95,9 @@ describe("useDatasetEditing", () => {
     state.loaded = { data: [polygon(2)], dataUpdatedAt: Date.now() };
     hook.rerender();
     expect(source.getFeatures()).toContain(drawn);
-    expect(source.getFeatures().map((f) => f.get("geometry_id") ?? "drawn")).toEqual([2, "drawn"]);
+    // The loaded list plus the drawn polygon; the order on the source does not matter.
+    expect(source.getFeatures().map((f) => f.get("geometry_id") ?? "drawn")).toEqual(expect.arrayContaining([2, "drawn"]));
+    expect(source.getFeatures()).toHaveLength(2);
   });
 
   it("loads polygons fetched for this session", () => {

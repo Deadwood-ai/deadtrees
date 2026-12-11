@@ -40,7 +40,7 @@ export default function DatasetEditsFlags({ dataset }: { dataset: IDataset }) {
 			<EditingSidebar
 				layerType={editingLayer}
 				onSwitchLayer={(layer) => void editing.switchLayer(layer)}
-				switchDisabled={editing.ai.isActive || editing.ai.isProcessing || editing.isSaving}
+				switchDisabled={editing.ai.isProcessing || editing.isSaving}
 			/>
 		</div>
 	) : (
