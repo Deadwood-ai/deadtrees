@@ -53,7 +53,7 @@ const LEGACY = "legacy";
 type ListChoice = AuditListTab | typeof LEGACY;
 
 const DESCRIPTIONS: Record<ListChoice, string> = {
-	all: "Every dataset, at any processing stage, with what each check reports.",
+	all: "Every dataset with what each check reports. It starts on finished datasets; the Processing filter shows the others.",
 	pending: "Datasets where a check needs a person: open one and answer the steps marked “Review required”.",
 	benchmark: "The labels the checks are scored on: label new random tiles or datasets, each joins its benchmark with your label.",
 	"labeling-queue": "Datasets to label by hand: who labels each and how far they are. Add a dataset by its ID; the list is an overview and changes nothing on the datasets.",

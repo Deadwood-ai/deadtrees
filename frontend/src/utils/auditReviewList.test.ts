@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	COUNTED_TABS,
+	DEFAULT_FILTERS,
 	NEWEST_FIRST,
 	NO_FILTERS,
 	PROCESSING_STAGES,
@@ -84,22 +85,31 @@ describe("filters", () => {
 	});
 
 	it("round-trip through the URL and count what is set", () => {
-		const filters = { ...NO_FILTERS, decision: "exclude" as const, majorShare: 10, review: "georef" as const, inBenchmark: "no" as const, reviewedBy: "u-1" };
+		const filters = { ...DEFAULT_FILTERS, decision: "exclude" as const, majorShare: 10, review: "georef" as const, inBenchmark: "no" as const, reviewedBy: "u-1" };
 		const params = listParams("pending", filters);
 		expect(params.toString()).toBe("tab=pending&decision=exclude&major=10&review=georef&benchmark=no&reviewer=u-1");
 		expect(filtersFromParams(params)).toEqual(filters);
 		expect(listOfPath(`/dataset-audit?${params}`)).toEqual({ tab: "pending", filters, sort: NEWEST_FIRST });
-		expect(listOfPath("/dataset-audit")).toEqual({ tab: "all", filters: NO_FILTERS, sort: NEWEST_FIRST });
+		expect(listOfPath("/dataset-audit")).toEqual({ tab: "all", filters: DEFAULT_FILTERS, sort: NEWEST_FIRST });
 		expect(activeFilterCount(filters)).toBe(5);
-		expect(activeFilterCount(NO_FILTERS)).toBe(0);
+		expect(activeFilterCount(DEFAULT_FILTERS)).toBe(0);
 		// an unknown reason in an old link is no filter, not an empty list
 		expect(filtersFromParams(new URLSearchParams("review=1")).review).toBeNull();
 		expect(filtersFromParams(new URLSearchParams("benchmark=1")).inBenchmark).toBeNull();
 		// the gate's score: a range from 0 to 1, anything else is no filter
-		const scored = { ...NO_FILTERS, scoreMin: 0.4, scoreMax: 1 };
+		const scored = { ...DEFAULT_FILTERS, scoreMin: 0.4, scoreMax: 1 };
 		expect(listParams("all", scored).toString()).toBe("tab=all&score_min=0.4&score_max=1");
 		expect(filtersFromParams(listParams("all", scored))).toEqual(scored);
 		expect(filtersFromParams(new URLSearchParams("score_min=2&score_max=x"))).toMatchObject({ scoreMin: null, scoreMax: null });
+	});
+
+	it("opens on finished datasets and says stage=any for every stage", () => {
+		expect(filtersFromParams(new URLSearchParams()).stage).toBe("finished");
+		expect(listParams("all", NO_FILTERS).toString()).toBe("tab=all&stage=any");
+		expect(filtersFromParams(listParams("all", NO_FILTERS))).toEqual(NO_FILTERS);
+		expect(activeFilterCount(NO_FILTERS)).toBe(1);
+		const failed = { ...DEFAULT_FILTERS, stage: "failed" };
+		expect(filtersFromParams(listParams("all", failed))).toEqual(failed);
 	});
 });
 
@@ -120,10 +130,10 @@ describe("sort", () => {
 
 	it("round-trips through the URL unless newest first", () => {
 		const sort = { key: "georef", ascending: true };
-		const params = listParams("pending", NO_FILTERS, sort);
+		const params = listParams("pending", DEFAULT_FILTERS, sort);
 		expect(params.toString()).toBe("tab=pending&sort=georef&order=asc");
-		expect(listOfPath(`/dataset-audit?${params}`)).toEqual({ tab: "pending", filters: NO_FILTERS, sort });
-		expect(listParams("all", NO_FILTERS, NEWEST_FIRST).toString()).toBe("tab=all");
+		expect(listOfPath(`/dataset-audit?${params}`)).toEqual({ tab: "pending", filters: DEFAULT_FILTERS, sort });
+		expect(listParams("all", DEFAULT_FILTERS, NEWEST_FIRST).toString()).toBe("tab=all");
 		expect(sortFromParams(new URLSearchParams("sort=deadwood&order=desc"))).toEqual({ key: "deadwood", ascending: false });
 		// a column that is not sortable is newest first
 		expect(sortFromParams(new URLSearchParams("sort=reviewer&order=asc"))).toEqual(NEWEST_FIRST);

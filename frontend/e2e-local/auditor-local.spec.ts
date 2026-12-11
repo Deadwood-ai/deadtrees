@@ -184,8 +184,8 @@ const datasetResults = [
 const reviewList = () =>
   datasets.map(({ id, ...dataset }) => {
     const result = datasetResults.find((r) => r.dataset_id === id)!;
-    const { review_required, evaluation_decision, evaluation_score } = result;
-    return { ...dataset, dataset_id: id, result, review_required, evaluation_decision, evaluation_score, failed_stage: null, reviewers: [], reference: id === auditedDataset.id };
+    const { review_required, evaluation_decision, evaluation_score, is_processing_done } = result;
+    return { ...dataset, dataset_id: id, result, review_required, evaluation_decision, evaluation_score, is_processing_done, failed_stage: null, reviewers: [], reference: id === auditedDataset.id };
   });
 
 const place = (id: number) => {
@@ -680,7 +680,8 @@ test.describe("auditor local e2e", () => {
     await expect(page.getByRole("heading", { name: "Audit Review", exact: true })).toBeVisible();
     const table = page.getByTestId("audit-review-table");
     await expect(table.getByText("Local Forest").first()).toBeVisible();
-    await expect(page.getByTestId("audit-list-count")).toHaveText("3 of 3 datasets");
+    // the list opens on finished datasets: the incomplete one is left out
+    await expect(page.getByTestId("audit-list-count")).toHaveText("2 of 3 datasets");
     const count = page.getByTestId("audit-list-count");
 
     await page.getByText("Pending audit reviews").click();
@@ -734,7 +735,8 @@ test.describe("auditor local e2e", () => {
   test("the processing stages show behind a switch, and failed datasets have their own filter", async ({ page }) => {
     await installAuthenticatedUser(page, { canAudit: true });
 
-    await page.goto("/dataset-audit");
+    // every stage, not just the finished datasets the list opens on
+    await page.goto("/dataset-audit?stage=any");
     await dismissCookieBanner(page);
     const table = page.getByTestId("audit-review-table");
     await expect(table.getByText("Local Forest").first()).toBeVisible();
@@ -750,7 +752,6 @@ test.describe("auditor local e2e", () => {
     await expect(combined).toBeVisible();
 
     const failedRequest = page.waitForRequest((request) => new URL(request.url()).searchParams.get("has_error") === "is.true");
-    await page.getByText("Filters").click();
     await page.getByRole("combobox", { name: "Processing Any stage" }).click();
     await page.getByTitle("Failed", { exact: true }).click();
     await failedRequest;

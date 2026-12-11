@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Button, Input, InputNumber, Select } from "antd";
 import { SearchOutlined } from "@ant-design/icons";
-import { NO_FILTERS, type IAuditListFilters } from "../../../utils/auditReviewList";
+import { DEFAULT_FILTERS, type IAuditListFilters } from "../../../utils/auditReviewList";
 import { DECISION_LABELS, GEOREF_LABELS, REVIEW_ITEMS, REVIEW_ITEM_LABELS } from "../../../utils/auditReview";
 import type { EvaluationDecision, GeorefStatus } from "../../../types/auditChecks";
 
@@ -109,7 +109,7 @@ export default function AuditListFilters({ filters, onChange, countries, stages,
 				</Field>
 			</div>
 			<div className="flex flex-wrap items-center gap-4">
-				<Button size="small" onClick={() => onChange(NO_FILTERS)}>
+				<Button size="small" onClick={() => onChange(DEFAULT_FILTERS)}>
 					Clear filters
 				</Button>
 			</div>
