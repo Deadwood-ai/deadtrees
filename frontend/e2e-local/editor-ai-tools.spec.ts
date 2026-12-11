@@ -93,6 +93,8 @@ test.describe("label editor AI and area tools", () => {
     // Cancelling while AI is on ends the session too.
     await drawAiBox();
     await expect(page.getByRole("button", { name: /Finish AI \(S\)/ })).toBeVisible();
+    // Wait for the outline itself: before it arrives there is nothing to keep, and Cancel just cancels.
+    await expect(undo).toBeEnabled({ timeout: 10_000 });
     // The outline is unsaved work, so Cancel asks first; "Keep editing" keeps everything.
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await page.getByRole("button", { name: "Keep editing" }).click();
