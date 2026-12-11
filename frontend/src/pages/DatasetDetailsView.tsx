@@ -231,10 +231,14 @@ export default function DatasetDetailsView({ dataset }: DatasetDetailsViewProps)
 
   const sidebarContent = (
     <div
-      className={`flex-1 overflow-y-auto ${isMobile ? "p-4" : "p-4 pr-5 pt-20"}`}
+      className={`flex-1 overflow-y-auto ${isMobile ? "p-4" : isEditing ? "p-3" : "p-4 pr-5 pt-20"}`}
     >
       {isEditing && editingLayerType ? (
-        <EditingSidebar layerType={editingLayerType} />
+        <EditingSidebar
+          layerType={editingLayerType}
+          onSwitchLayer={(layer) => void editing.switchLayer(layer)}
+          switchDisabled={ai.isActive || ai.isProcessing || editing.isSaving}
+        />
       ) : (
         <DatasetInfoSidebar
           dataset={dataset}
@@ -273,10 +277,13 @@ export default function DatasetDetailsView({ dataset }: DatasetDetailsViewProps)
       <h1 className="sr-only">{datasetHeading(dataset)}</h1>
       {/* Collapsible Sidebar (Desktop) */}
       <div
-        className={`hidden lg:flex absolute left-4 top-24 bottom-6 z-10 flex-col rounded-2xl border border-gray-200/60 bg-white/95 shadow-xl backdrop-blur-sm pointer-events-auto transition-all duration-300 ${
-          sidebarCollapsed
+        className={`hidden lg:flex absolute left-4 top-24 z-10 flex-col rounded-2xl border border-gray-200/60 bg-white/95 shadow-xl backdrop-blur-sm pointer-events-auto transition-all duration-300 ${
+          isEditing ? "max-h-[calc(100%-8rem)]" : "bottom-6"
+        } ${
+          // While editing the panel stays open: it holds the layer switch and keys.
+          sidebarCollapsed && !isEditing
             ? "w-0 overflow-hidden opacity-0 pointer-events-none -translate-x-full"
-            : "w-96 opacity-100 translate-x-0"
+            : `${isEditing ? "w-72" : "w-96"} opacity-100 translate-x-0`
         }`}
       >
         {sidebarContent}
@@ -341,8 +348,8 @@ export default function DatasetDetailsView({ dataset }: DatasetDetailsViewProps)
         </div>
       )}
 
-      {/* Sidebar Toggle */}
-      {!isMobile && (
+      {/* Sidebar Toggle - hidden when editing */}
+      {!isMobile && !isEditing && (
         <div
           className="absolute z-20 transition-all duration-300 hidden lg:block"
           style={{
@@ -419,7 +426,19 @@ export default function DatasetDetailsView({ dataset }: DatasetDetailsViewProps)
             onMerge={editor.mergeSelected}
             onClip={editor.clipSelected}
             onToggleAI={() => (ai.isActive ? ai.disable() : ai.enable())}
-            onFindTrees={() => void ai.findConcept("tree")}
+            areaTools={{
+              layer: editing.editingLayerType ?? "deadwood",
+              action: editing.areaTools.action,
+              preview: editing.areaTools.preview,
+              onStart: (action) => editing.areaTools.start(action, editing.findPrompt),
+              findPrompt: editing.findPrompt,
+              onFindPromptChange: editing.setFindPrompt,
+              onAcceptPreview: editing.areaTools.acceptPreview,
+              onDiscardPreview: editing.areaTools.discardPreview,
+              canCopy: editor.selection.length > 0,
+              onCopyToOtherLayer: editing.copySelectionToOtherLayer,
+              disabled: ai.isActive || ai.isProcessing || editing.isSaving,
+            }}
             onDeleteSelected={editor.deleteSelected}
             onUndo={editor.undo}
             canUndo={editor.canUndo}

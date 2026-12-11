@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Map from "ol/Map";
 import VectorLayer from "ol/layer/Vector";
 import VectorSource from "ol/source/Vector";
-import { Draw, Modify, Select } from "ol/interaction";
-import { click } from "ol/events/condition";
+import { DragBox, Draw, Modify, Select } from "ol/interaction";
+import { click, shiftKeyOnly } from "ol/events/condition";
 import Feature from "ol/Feature";
 import Geometry from "ol/geom/Geometry";
 import Polygon from "ol/geom/Polygon";
@@ -16,6 +16,8 @@ import { union as geomUnion, difference as geomDifference } from "../utils/geome
 import { message } from "antd";
 import { palette } from "../theme/palette";
 import { EditorPolygonDraw } from "../components/PolygonEditor/polygonFinishGuard";
+import { featuresInBox } from "../utils/boxSelect";
+import { enterEditingMapMode } from "../utils/editingMapMode";
 
 export interface UsePolygonEditorParams {
   mapRef: React.RefObject<Map | null>;
@@ -54,6 +56,8 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
   const selectRef = useRef<Select | null>(null);
   const modifyRef = useRef<Modify | null>(null);
   const drawRef = useRef<Draw | null>(null);
+  const dragBoxRef = useRef<DragBox | null>(null);
+  const restoreMapModeRef = useRef<(() => void) | null>(null);
   const hoveredFeatureRef = useRef<Feature<Geometry> | null>(null);
   const pointerMoveListenerRef = useRef<((evt: MapBrowserEvent) => void) | null>(null);
   const clickListenerRef = useRef<((evt: MapBrowserEvent) => void) | null>(null);
@@ -260,7 +264,8 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
     // Custom selection logic to implement:
     // 1. Click on polygon -> single selection (clear previous)
     // 2. Click on selected polygon -> deselect it
-    // 3. Shift+click -> additive selection (max 2)
+    // 3. Shift+click -> additive selection
+    // 4. Shift+drag -> adds every polygon the box touches (DragBox below)
     select.on("select", (evt) => {
       const clickedFeature = evt.selected.length > 0 ? evt.selected[0] : null;
       const wasSelected = evt.deselected.length > 0 ? evt.deselected[0] : null;
@@ -281,21 +286,8 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
         return;
       }
 
-      // Behavior 2: Shift+click -> additive selection (max 2)
+      // Behavior 2: Shift+click -> additive selection. Merge and clip still need exactly 2.
       if (shiftKey && clickedFeature) {
-        // Check if we already have this feature (shouldn't happen with OL, but safe check)
-        if (currentSelection.includes(clickedFeature)) {
-          console.debug("[Selection] Feature already selected");
-          return;
-        }
-
-        // If we have 2+ features, remove the oldest ones
-        while (currentSelection.length > 2) {
-          const toRemove = currentSelection[0];
-          selectedCollection.remove(toRemove);
-          console.debug("[Selection] Removed oldest to maintain max 2");
-        }
-
         console.debug("[Selection] Added to selection (Shift), total:", currentSelection.length);
         return;
       }
@@ -328,7 +320,9 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
     });
 
     // Unified selection update handler - updates both React state and modify interaction
+    let addingMany = false;
     const updateSelection = () => {
+      if (addingMany) return;
       const allFeatures = overlay.getSource()?.getFeatures() || [];
       const selectedFeatures = selectedCollection.getArray() as Feature<Geometry>[];
 
@@ -351,6 +345,26 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
 
     // Listen to selection changes
     selectedCollection.on(["add", "remove"], updateSelection);
+
+    // Shift+drag draws a box that adds every polygon it touches. It stays off while a drawing,
+    // AI box or area lasso is active; the editing map mode turns off the Shift+drag zoom.
+    const map = mapRef.current;
+    const dragBox = new DragBox({
+      condition: (event) =>
+        shiftKeyOnly(event) && !map.getInteractions().getArray().some((i) => i instanceof Draw && i.getActive()),
+    });
+    dragBox.on("boxend", () => {
+      const hits = featuresInBox(overlay.getSource()?.getFeatures() ?? [], dragBox.getGeometry().getExtent());
+      const added = hits.filter((f) => !selectedCollection.getArray().includes(f));
+      if (added.length === 0) return;
+      addingMany = true;
+      selectedCollection.extend(added);
+      addingMany = false;
+      updateSelection();
+    });
+    map.addInteraction(dragBox);
+    dragBoxRef.current = dragBox;
+    restoreMapModeRef.current = enterEditingMapMode(map);
 
     // If a feature becomes selected, clear any hover state
     selectedCollection.on(["add"], () => {
@@ -463,6 +477,12 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
       mapRef.current.removeInteraction(selectRef.current);
       selectRef.current = null;
     }
+    if (dragBoxRef.current) {
+      mapRef.current.removeInteraction(dragBoxRef.current);
+      dragBoxRef.current = null;
+    }
+    restoreMapModeRef.current?.();
+    restoreMapModeRef.current = null;
 
     // Clear history (fresh start for next editing session)
     historyRef.current = [];
@@ -872,6 +892,9 @@ export default function usePolygonEditor({ mapRef }: UsePolygonEditorParams): Us
     source?.clear();
     if (selectRef.current) selectRef.current.getFeatures().clear();
     setSelection([]);
+    // A cleared editor starts over: undo must not bring back what was removed here.
+    historyRef.current = [];
+    setCanUndo(false);
   }, []);
 
   const setOverlayVisible = useCallback((visible: boolean) => {

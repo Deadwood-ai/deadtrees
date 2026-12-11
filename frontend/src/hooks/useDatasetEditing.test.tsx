@@ -10,6 +10,7 @@ const { state } = vi.hoisted(() => ({
   state: {
     loaded: { data: undefined as unknown, dataUpdatedAt: 0 },
     overlay: null as unknown,
+    hasForestCover: false,
   },
 }));
 
@@ -17,16 +18,18 @@ vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("antd", () => ({ message: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }));
 vi.mock("../utils/analytics", () => ({ trackAppEvent: vi.fn() }));
 vi.mock("./useDatasetLabelTypes", () => ({
-  useDatasetLabelTypes: () => ({ deadwood: { data: { id: 1 } }, forestCover: { data: null } }),
+  useDatasetLabelTypes: () => ({ deadwood: { data: { id: 1 } }, forestCover: { data: state.hasForestCover ? { id: 2 } : null } }),
 }));
 vi.mock("./useAISegmentation", () => ({
-  default: () => ({ disable: vi.fn(), enable: vi.fn(), isActive: false }),
+  default: () => ({ disable: vi.fn(), enable: vi.fn(), isActive: false, isProcessing: false }),
 }));
 vi.mock("./usePolygonEditor", () => ({
   default: () => ({
     startEditing: vi.fn(),
     stopEditing: vi.fn(),
     saveHistorySnapshot: vi.fn(),
+    clearAll: () => (state.overlay as { getSource: () => VectorSource } | null)?.getSource().clear(),
+    selection: [],
     getOverlayLayer: () => state.overlay,
     canUndo: false,
   }),
@@ -60,6 +63,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   state.loaded = { data: undefined, dataUpdatedAt: 0 };
+  state.hasForestCover = false;
 });
 
 describe("useDatasetEditing", () => {
@@ -102,5 +106,26 @@ describe("useDatasetEditing", () => {
     state.loaded = { data: [polygon(1), polygon(2)], dataUpdatedAt: Date.now() };
     hook.rerender();
     expect(source.getFeatures()).toHaveLength(2);
+  });
+
+  it("after a layer switch, edits only the other layer's list fetched after the switch", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-09T19:18:04Z") });
+    state.hasForestCover = true;
+    const { hook, source } = setup();
+    act(() => hook.result.current.handleStartEditing("deadwood"));
+    state.loaded = { data: [polygon(1)], dataUpdatedAt: Date.now() };
+    hook.rerender();
+    expect(source.getFeatures()).toHaveLength(1);
+
+    vi.setSystemTime(new Date("2026-12-09T19:30:00Z"));
+    // Tree cover was cached earlier in the session; that list must not be edited.
+    state.loaded = { data: [polygon(5)], dataUpdatedAt: Date.parse("2026-12-09T19:20:00Z") };
+    await act(() => hook.result.current.switchLayer("forest_cover"));
+    expect(hook.result.current.editingLayerType).toBe("forest_cover");
+    expect(source.getFeatures()).toHaveLength(0);
+
+    state.loaded = { data: [polygon(6)], dataUpdatedAt: Date.now() };
+    hook.rerender();
+    expect(source.getFeatures().map((f) => f.get("geometry_id"))).toEqual([6]);
   });
 });

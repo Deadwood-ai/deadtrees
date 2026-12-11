@@ -168,6 +168,38 @@
   display: none;
 }
 
+/* The label editor shrinks the attribution to a small info button (utils/editingMapMode.ts);
+   a click opens the sources next to it. */
+.dt-map-attribution-control:not(.ol-uncollapsible) {
+  display: inline-flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+}
+
+.dt-map-attribution-control:not(.ol-uncollapsible):not(.ol-collapsed) {
+  padding-left: 7px;
+}
+
+.dt-map-attribution-control:not(.ol-uncollapsible) button {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #475569;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
 /* Field maps collapse the attribution to a small info button in the right-hand
    control column, right below the zoom buttons, so the bottom-left corner stays
    free for the flight selector. A tap expands the source text leftwards. */
