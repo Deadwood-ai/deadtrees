@@ -21,6 +21,7 @@ _tables = {
 	'metadata': 'v2_metadata',
 	'labels': 'v2_labels',
 	'aois': 'v2_aois',
+	'dataset_aoi': 'v2_dataset_aoi',
 	'deadwood_geometries': 'v2_deadwood_geometries',
 	'forest_cover_geometries': 'v2_forest_cover_geometries',
 	'label_objects': 'v1_label_objects',
@@ -399,6 +400,11 @@ class Settings(BaseSettings):
 	@property
 	def aois_table(self) -> str:
 		return self._tables['aois']
+
+	@property
+	def dataset_aoi_view(self) -> str:
+		"""One effective AOI per dataset (the reviewer's pick, else a person's, else the newest model's)."""
+		return self._tables['dataset_aoi']
 
 	@property
 	def deadwood_geometries_table(self) -> str:

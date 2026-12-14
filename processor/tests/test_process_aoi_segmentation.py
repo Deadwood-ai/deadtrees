@@ -170,9 +170,9 @@ def test_process_aoi_segmentation_success(aoi_task, auth_token):
 
 
 @pytest.mark.comprehensive
-def test_process_aoi_skips_when_human_aoi_exists(aoi_task, auth_token, test_processor_user):
-	"""If an auditor-drawn AOI exists, the task is a no-op and never adds an auto
-	AOI (a newer auto row would shadow the human AOI in the recency-based UI)."""
+def test_process_aoi_keeps_a_human_aoi_and_adds_its_own(aoi_task, auth_token, test_processor_user):
+	"""A person's AOI stays and stays the effective one; the model adds its version's AOI
+	next to it, and a rerun updates that AOI instead of adding another."""
 	user_aoi = AOI(
 		dataset_id=aoi_task.dataset_id,
 		user_id=test_processor_user,
@@ -189,16 +189,16 @@ def test_process_aoi_skips_when_human_aoi_exists(aoi_task, auth_token, test_proc
 			user_aoi.model_dump(exclude={'id', 'created_at', 'updated_at'})
 		).execute()
 
-	# Runs the full stage, but predict_aoi returns early before any inference.
 	process_aoi_segmentation(aoi_task, auth_token, settings.processing_path)
 	process_aoi_segmentation(aoi_task, auth_token, settings.processing_path)
 
 	with use_client(auth_token) as client:
 		aoi_response = client.table(settings.aois_table).select('*').eq('dataset_id', aoi_task.dataset_id).execute()
+		effective = client.table(settings.dataset_aoi_view).select('notes').eq('dataset_id', aoi_task.dataset_id).execute()
 
-	# Auditor AOI preserved and no auto AOI was created.
 	assert any(aoi['notes'] == 'auditor drawn' for aoi in aoi_response.data)
-	assert not any(aoi['notes'] == AUTO_AOI_NOTES for aoi in aoi_response.data)
+	assert [aoi['model_version'] for aoi in aoi_response.data if aoi['source'] == 'ml_prediction'] == [AOI_MODEL_VERSION]
+	assert effective.data == [{'notes': 'auditor drawn'}]
 
 
 class _FlakyAoiTable:
@@ -219,6 +219,10 @@ class _FlakyAoiTable:
 		self.op, self.payload = 'insert', row
 		return self
 
+	def update(self, changes):
+		self.op, self.payload = 'update', changes
+		return self
+
 	def eq(self, column, value):
 		self.filters[column] = value
 		return self
@@ -235,6 +239,10 @@ class _FlakyAoiTable:
 			return _Response(matches)
 		if self.op == 'delete':
 			self.store[:] = [r for r in self.store if r not in matches]
+			return _Response(matches)
+		if self.op == 'update':
+			for r in matches:
+				r.update(self.payload)
 			return _Response(matches)
 		row = {**self.payload, 'id': len(self.store) + 100}
 		self.store.append(row)
@@ -268,25 +276,33 @@ def _dns_error():
 	return httpx.ConnectError('[Errno -3] Temporary failure in name resolution')
 
 
-@pytest.mark.unit
-def test_human_aoi_check_retries_a_dns_failure(flaky_aois):
-	# 10450 and 13776 (DT-1632): the check after inference failed on a brief DNS outage.
-	from processor.src.aoi_segmentation_v1.predict_aoi import _existing_human_aoi
-
-	flaky_aois['rows'].append({'id': 1, 'dataset_id': 7, 'notes': 'drawn by an auditor'})
-	flaky_aois['errors'].append(_dns_error())
-
-	assert _existing_human_aoi(7, 'token') is True
-	assert flaky_aois['delays'] == [1.0]
+V1 = {'source': 'ml_prediction', 'model_version': 'aoi_segmentation_v1'}
 
 
 @pytest.mark.unit
-def test_auto_aoi_write_retried_after_a_lost_response_leaves_one_auto_aoi(flaky_aois):
-	from processor.src.aoi_segmentation_v1.predict_aoi import _replace_auto_aoi
+def test_a_rerun_updates_its_own_versions_aoi_in_place(flaky_aois):
+	"""The AOI keeps its id, so a reviewer's pick or a correction that points at it stays valid."""
+	from processor.src.aoi_segmentation_v1.predict_aoi import _store_prediction
 
-	human = {'id': 1, 'dataset_id': 7, 'notes': 'drawn by an auditor'}
-	flaky_aois['rows'] += [human, {'id': 2, 'dataset_id': 7, 'notes': AUTO_AOI_NOTES}]
-	row = {'dataset_id': 7, 'notes': AUTO_AOI_NOTES}
+	human = {'id': 1, 'dataset_id': 7, 'source': 'manual', 'model_version': None, 'geometry': 'drawn'}
+	other_version = {'id': 2, 'dataset_id': 7, 'source': 'ml_prediction', 'model_version': 'aoi_segmentation_v0', 'geometry': 'old'}
+	own = {'id': 3, 'dataset_id': 7, **V1, 'geometry': 'before', 'notes': AUTO_AOI_NOTES}
+	flaky_aois['rows'] += [human, other_version, own]
+
+	aoi_id = _store_prediction(7, {'dataset_id': 7, **V1, 'geometry': 'after', 'notes': AUTO_AOI_NOTES}, 'token')
+
+	assert aoi_id == 3 and own['geometry'] == 'after'
+	assert human['geometry'] == 'drawn' and other_version['geometry'] == 'old'
+	assert len(flaky_aois['rows']) == 3
+
+
+@pytest.mark.unit
+def test_a_write_retried_after_a_lost_response_leaves_one_aoi_of_the_version(flaky_aois):
+	from processor.src.aoi_segmentation_v1.predict_aoi import _store_prediction
+
+	human = {'id': 1, 'dataset_id': 7, 'source': 'manual', 'model_version': None, 'notes': 'drawn by an auditor'}
+	flaky_aois['rows'].append(human)
+	row = {'dataset_id': 7, **V1, 'geometry': 'new', 'notes': AUTO_AOI_NOTES}
 
 	# First attempt: the insert commits, then its response is lost.
 	original_execute = _FlakyAoiTable.execute
@@ -301,20 +317,20 @@ def test_auto_aoi_write_retried_after_a_lost_response_leaves_one_auto_aoi(flaky_
 	import unittest.mock
 
 	with unittest.mock.patch.object(_FlakyAoiTable, 'execute', lose_first_insert_response):
-		aoi_id = _replace_auto_aoi(7, row, 'token')
+		aoi_id = _store_prediction(7, row, 'token')
 
-	autos = [r for r in flaky_aois['rows'] if r['notes'] == AUTO_AOI_NOTES]
-	assert [r['id'] for r in autos] == [aoi_id]
+	predictions = [r for r in flaky_aois['rows'] if r['source'] == 'ml_prediction']
+	assert [r['id'] for r in predictions] == [aoi_id]
 	assert human in flaky_aois['rows']
 	assert flaky_aois['delays'] == [1.0]
 
 
 @pytest.mark.unit
-def test_auto_aoi_write_does_not_retry_a_rejected_write(flaky_aois):
-	from processor.src.aoi_segmentation_v1.predict_aoi import _replace_auto_aoi
+def test_a_rejected_write_is_not_retried(flaky_aois):
+	from processor.src.aoi_segmentation_v1.predict_aoi import _store_prediction
 
 	flaky_aois['errors'].append(Exception('permission denied for table v2_aois'))
 
 	with pytest.raises(Exception, match='permission denied'):
-		_replace_auto_aoi(7, {'dataset_id': 7, 'notes': AUTO_AOI_NOTES}, 'token')
+		_store_prediction(7, {'dataset_id': 7, **V1, 'geometry': 'new', 'notes': AUTO_AOI_NOTES}, 'token')
 	assert flaky_aois['delays'] == []

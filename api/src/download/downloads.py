@@ -46,9 +46,9 @@ class ExportScope:
 
 
 def read_export_scope(client, dataset_id: int) -> ExportScope:
-	"""Read the labels and AOIs visible to the client's user."""
+	"""Read the labels visible to the client's user and the dataset's effective AOI."""
 	labels = fetch_all_rows(lambda: client.table(settings.labels_table).select('*').eq('dataset_id', dataset_id).order('id'))
-	aois = fetch_all_rows(lambda: client.table(settings.aois_table).select('*').eq('dataset_id', dataset_id).order('id'))
+	aois = client.table(settings.dataset_aoi_view).select('*').eq('dataset_id', dataset_id).execute().data
 	return ExportScope(labels=[Label(**label) for label in labels], aois=aois)
 
 
@@ -617,6 +617,8 @@ def export_dataset_aois(aois: List[Dict], gpkg_file: str):
 				'aoi_id': aoi['id'],
 				'source': aoi.get('source', 'manual'),
 				'corrected_from_aoi_id': aoi.get('corrected_from_aoi_id'),
+				'model_version': aoi.get('model_version'),
+				'is_selected': aoi.get('is_selected'),
 			},
 		}
 		for aoi in aois

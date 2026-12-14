@@ -238,7 +238,23 @@ reviews into the two human review tables. Images come from
 files are served from the data directory's `audit/` folder through nginx and never
 statically. **Edits & flags** (user reports and suggested prediction edits) are not part
 of the audit and not guarded by the review lease; the lease (`dataset_audit_locks`)
-guards the page's map edits (the AOI).
+guards the page's map edits (the AOI) and the AOI pick.
+
+### Which AOI counts
+
+Every AOI is kept: each model version's prediction (`aoi_segmentation_v1`, `_v2`, ...),
+people's corrections and drawn AOIs. A rerun of a model version updates its own AOI in place.
+`public.v2_dataset_aoi` gives each dataset one effective AOI, which the maps, downloads, tile
+search, the later checks and `dataset_outcomes` (`aoi_id`, `aoi_selected`) use:
+
+1. the AOI an audit reviewer picked in the AOI step (`public.v2_aoi_selections`);
+2. else a person's AOI: a correction, then a drawn AOI;
+3. else the newest model version's prediction;
+4. newest first within each.
+
+A pick stays when a new model version arrives and goes when its AOI is deleted. Saving an edit
+of the picked AOI moves the pick to the edited AOI. The Audit Review list's AOI column marks
+picked AOIs.
 
 Apart from the audit, the list's Other group has:
 

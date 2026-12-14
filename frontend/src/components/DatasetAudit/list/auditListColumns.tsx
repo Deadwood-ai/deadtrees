@@ -10,6 +10,7 @@ import {
 	share,
 } from "../../../utils/auditReview";
 import { formatIsoDate } from "../../../utils/acquisitionDate";
+import { aoiVersionLabel } from "../../../utils/aoiVersion";
 import type { PredictionLayer } from "../../../types/auditChecks";
 
 const EVALUATION_COLORS = { keep: "green", exclude: "red", review: "orange" } as const;
@@ -115,6 +116,22 @@ export function auditListColumns({
 				const p = row.result?.phenology_probability;
 				return p == null ? NONE : <Tag color={p >= 0.7 ? "green" : p >= 0.4 ? "gold" : "red"}>{Math.round(p * 100)}%</Tag>;
 			},
+		},
+		{
+			title: "AOI",
+			key: "aoi",
+			width: 130,
+			render: (_, row) =>
+				!row.result?.aoi_exists ? NONE : (
+					<span className="flex flex-wrap items-center gap-1 text-xs">
+						{aoiVersionLabel({ source: row.result.aoi_source, model_version: row.result.aoi_model_version })}
+						{row.result.aoi_selected && (
+							<Tooltip title="Picked by a reviewer; stays when a new model version arrives">
+								<Tag color="blue" className="m-0">picked</Tag>
+							</Tooltip>
+						)}
+					</span>
+				),
 		},
 		{ title: "Tree cover major", key: "forest", width: 120, render: (_, row) => <LayerCell row={row} layer="forest_cover" /> },
 		{ title: "Deadwood major", key: "deadwood", width: 120, render: (_, row) => <LayerCell row={row} layer="deadwood" /> },
