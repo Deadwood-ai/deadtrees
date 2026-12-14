@@ -403,7 +403,7 @@ class Settings(BaseSettings):
 
 	@property
 	def dataset_aoi_view(self) -> str:
-		"""One effective AOI per dataset (the reviewer's pick, else a person's, else the newest model's)."""
+		"""One effective AOI per dataset (the frozen pick, else a person's, else the newest model's, else a fallback)."""
 		return self._tables['dataset_aoi']
 
 	@property
