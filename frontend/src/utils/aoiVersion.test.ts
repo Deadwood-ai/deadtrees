@@ -7,8 +7,8 @@ describe("aoiVersionLabel", () => {
 		expect(aoiVersionLabel({ source: "ml_prediction", model_version: null })).toBe("Model prediction");
 	});
 
-	it("names a person's AOI by how it was made", () => {
-		expect(aoiVersionLabel({ source: "manual_correction", model_version: null })).toBe("Corrected by hand");
-		expect(aoiVersionLabel({ source: "manual", model_version: null })).toBe("Drawn by hand");
+	it("names a drawn or corrected AOI manual", () => {
+		expect(aoiVersionLabel({ source: "manual_correction", model_version: null })).toBe("Manual");
+		expect(aoiVersionLabel({ source: "manual", model_version: null })).toBe("Manual");
 	});
 });

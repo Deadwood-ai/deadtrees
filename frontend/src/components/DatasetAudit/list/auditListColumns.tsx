@@ -1,4 +1,5 @@
 import { Button, Tag, Tooltip } from "antd";
+import { LockOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
 import { isSortable, type IAuditListRow, type IDatasetPlace, type IListSort } from "../../../utils/auditReviewList";
 import { processingColumns } from "./processingColumns";
@@ -10,7 +11,7 @@ import {
 	share,
 } from "../../../utils/auditReview";
 import { formatIsoDate } from "../../../utils/acquisitionDate";
-import { aoiVersionLabel } from "../../../utils/aoiVersion";
+import { FROZEN_AOI_HELP, aoiVersionLabel, isManualAoi } from "../../../utils/aoiVersion";
 import type { PredictionLayer } from "../../../types/auditChecks";
 
 const EVALUATION_COLORS = { keep: "green", exclude: "red", review: "orange" } as const;
@@ -124,10 +125,14 @@ export function auditListColumns({
 			render: (_, row) =>
 				!row.result?.aoi_exists ? NONE : (
 					<span className="flex flex-wrap items-center gap-1 text-xs">
-						{aoiVersionLabel({ source: row.result.aoi_source, model_version: row.result.aoi_model_version })}
+						{isManualAoi(row.result.aoi_source) ? (
+							<Tag color="purple" className="m-0">manual</Tag>
+						) : (
+							aoiVersionLabel({ source: row.result.aoi_source, model_version: row.result.aoi_model_version })
+						)}
 						{row.result.aoi_selected && (
-							<Tooltip title="Picked by a reviewer; stays when a new model version arrives">
-								<Tag color="blue" className="m-0">picked</Tag>
+							<Tooltip title={FROZEN_AOI_HELP}>
+								<Tag color="blue" icon={<LockOutlined />} className="m-0">frozen</Tag>
 							</Tooltip>
 						)}
 					</span>

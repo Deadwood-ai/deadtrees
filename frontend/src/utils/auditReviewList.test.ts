@@ -64,6 +64,8 @@ describe("filters", () => {
 		expect(only({ inBenchmark: "yes" })).toEqual([["in_benchmark", "is", "true"]]);
 		// a dataset without an outcome (null) is not in the benchmark either
 		expect(only({ inBenchmark: "no" })).toEqual([["in_benchmark", "not.is", "true"]]);
+		expect(only({ aoiFrozen: "yes" })).toEqual([["aoi_selected", "is", "true"]]);
+		expect(only({ aoiFrozen: "no" })).toEqual([["aoi_selected", "is", "false"]]);
 		expect(only({ reviewedBy: "u-1" })).toEqual([["reviewers", "cs", "{u-1}"]]);
 		expect(only({ id: " 3 " })).toEqual([["dataset_id", "eq", "3"]]);
 		// not a number: no dataset, not a failed request

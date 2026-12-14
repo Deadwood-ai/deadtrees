@@ -99,6 +99,8 @@ def test_a_reviewers_pick_counts_and_survives_a_new_model_version(db):
 		'SELECT aoi_id, aoi_selected, aoi_model_version FROM audit.dataset_outcomes WHERE dataset_id = %s', (dataset,)
 	).fetchone()
 	assert outcome == (v1, True, 'aoi_segmentation_v1')
+	# the list's Frozen AOI filter
+	assert db.execute('SELECT aoi_selected FROM audit.review_list WHERE dataset_id = %s', (dataset,)).fetchone() == (True,)
 
 	# deleting the picked AOI returns the dataset to the default
 	db.execute('DELETE FROM public.v2_aois WHERE id = %s', (v1,))

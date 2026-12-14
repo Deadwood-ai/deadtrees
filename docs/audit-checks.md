@@ -247,14 +247,15 @@ people's corrections and drawn AOIs. A rerun of a model version updates its own 
 `public.v2_dataset_aoi` gives each dataset one effective AOI, which the maps, downloads, tile
 search, the later checks and `dataset_outcomes` (`aoi_id`, `aoi_selected`) use:
 
-1. the AOI an audit reviewer picked in the AOI step (`public.v2_aoi_selections`);
-2. else a person's AOI: a correction, then a drawn AOI;
+1. the AOI an audit reviewer chose in the AOI step, shown as "frozen" (`public.v2_aoi_selections`);
+2. else a manual AOI: a correction, then a drawn AOI;
 3. else the newest model version's prediction;
 4. newest first within each.
 
-A pick stays when a new model version arrives and goes when its AOI is deleted. Saving an edit
-of the picked AOI moves the pick to the edited AOI. The Audit Review list's AOI column marks
-picked AOIs.
+A frozen AOI stays when a new model version arrives; Unfreeze, or deleting the AOI, returns the
+dataset to the default. Saving an edit of the frozen AOI freezes the edited AOI. The Audit
+Review list's AOI column tags frozen and manual AOIs, and its Frozen AOI filter
+(`audit.review_list.aoi_selected`) lists the frozen ones.
 
 Apart from the audit, the list's Other group has:
 

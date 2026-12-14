@@ -1,9 +1,10 @@
 import type { ComponentProps } from "react";
-import { Button, Select, Tag, message } from "antd";
+import { Button, Select, Tag, Tooltip, message } from "antd";
+import { LockOutlined } from "@ant-design/icons";
 import type { IAuditDatasetResult } from "../../../types/auditChecks";
 import { useDatasetAOIVersions, usePickDatasetAOI } from "../../../hooks/useDatasetAudit";
 import { isAuditLeaseConflict } from "../../../hooks/useAuditLock";
-import { aoiVersionLabel } from "../../../utils/aoiVersion";
+import { FROZEN_AOI_HELP, aoiVersionLabel, isManualAoi } from "../../../utils/aoiVersion";
 import AuditAOICard from "../AuditAOICard";
 
 const day = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "–");
@@ -11,7 +12,7 @@ const day = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDat
 export interface AoiPickProps {
 	/** this page's audit lease; without it the pick cannot change */
 	leaseId: string | null;
-	/** unsaved AOI edits on the map: save or discard them before picking another AOI */
+	/** unsaved AOI edits on the map: save or discard them before choosing another AOI */
 	editsPending: boolean;
 }
 
@@ -23,9 +24,9 @@ interface AoiStepProps {
 }
 
 /** Step 2: the area of interest that counts, which of the dataset's AOIs it is, and its editing
- * on the map. A reviewer can pick any model version's or person's AOI; the pick is used for
- * exports and shown to users, and stays when a new model version arrives. Without a pick, a
- * person's AOI counts, else the newest model version's. */
+ * on the map. A reviewer can choose any model version's or manual AOI, which freezes it: it is
+ * used for exports and shown to users, and stays when a new model version arrives. Unfrozen, a
+ * manual AOI counts, else the newest model version's. */
 export default function AoiStep({ datasetId, result, editor, pick }: AoiStepProps) {
 	const { data: versions = [] } = useDatasetAOIVersions(datasetId);
 	const { mutate: pickAOI, isPending } = usePickDatasetAOI();
@@ -60,17 +61,26 @@ export default function AoiStep({ datasetId, result, editor, pick }: AoiStepProp
 					onChange={(aoiId: number) => choose(aoiId)}
 					options={versions.map((v) => ({ value: v.id, label: `${aoiVersionLabel(v)} · ${day(v.created_at)}` }))}
 				/>
-				{result?.aoi_selected ? (
-					<span className="flex flex-wrap items-center gap-1 text-xs">
-						<Tag color="blue" className="m-0">Picked by a reviewer · {day(result.aoi_selected_at)}</Tag>
-						<Button size="small" type="link" className="px-1" disabled={locked} onClick={() => choose(null)}>
-							Use the default
-						</Button>
+				{result?.aoi_exists && (
+					<span className="flex flex-wrap items-center gap-1 text-xs text-gray-500">
+						{result.aoi_selected && (
+							<Tooltip title={FROZEN_AOI_HELP}>
+								<Tag color="blue" icon={<LockOutlined />} className="m-0">
+									Frozen · {day(result.aoi_selected_at)}
+								</Tag>
+							</Tooltip>
+						)}
+						{isManualAoi(result.aoi_source) && <Tag color="purple" className="m-0">manual</Tag>}
+						{result.aoi_selected ? (
+							<Button size="small" type="link" className="px-1" disabled={locked} onClick={() => choose(null)}>
+								Unfreeze
+							</Button>
+						) : (
+							"Default: a manual AOI, else the newest model version's. Choosing one freezes it."
+						)}
 					</span>
-				) : (
-					result?.aoi_exists && <span className="text-xs text-gray-500">Default: a person's AOI, else the newest model version's</span>
 				)}
-				{pick.editsPending && <span className="text-xs text-gray-500">Save or discard the AOI edits to pick another AOI.</span>}
+				{pick.editsPending && <span className="text-xs text-gray-500">Save or discard the AOI edits to choose another AOI.</span>}
 			</div>
 			<dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
 				{rows.map(([label, value]) => (

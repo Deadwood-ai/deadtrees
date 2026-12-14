@@ -163,7 +163,7 @@ test.describe("auditor local write flows", () => {
     await expectAuditSideEffects();
   });
 
-  test("auditor picks the model's AOI over the correction, and the pick stays when a new model version arrives", async ({
+  test("auditor freezes the model's AOI over the correction, and it stays frozen when a new model version arrives", async ({
     page,
   }) => {
     const effectiveAoi = async () => {
@@ -200,10 +200,10 @@ test.describe("auditor local write flows", () => {
     await expect(page.getByRole("status", { name: "Securing the review lock" })).toBeHidden({ timeout: 20_000 });
 
     const aoiCard = await section(page, "Area of interest");
-    await expect(aoiCard.getByText("Default: a person's AOI, else the newest model version's")).toBeVisible();
+    await expect(aoiCard.getByText(/Default: a manual AOI, else the newest model version's/)).toBeVisible();
     await aoiCard.getByTestId("audit-aoi-pick").click();
     await page.locator(".ant-select-item-option").filter({ hasText: "Model v1" }).click();
-    await expect(aoiCard.getByText(/Picked by a reviewer/)).toBeVisible({ timeout: 10_000 });
+    await expect(aoiCard.getByText(/Frozen ·/)).toBeVisible({ timeout: 10_000 });
     await expect.poll(effectiveAoi).toEqual({ id: machinePredictionAoiId, is_selected: true });
 
     const { data: v2, error } = await adminClient
@@ -223,12 +223,12 @@ test.describe("auditor local write flows", () => {
     await page.reload();
     await expect(page.getByRole("status", { name: "Securing the review lock" })).toBeHidden({ timeout: 20_000 });
     const reloadedCard = await section(page, "Area of interest");
-    await expect(reloadedCard.getByText(/Picked by a reviewer/)).toBeVisible();
+    await expect(reloadedCard.getByText(/Frozen ·/)).toBeVisible();
     await expect(reloadedCard.getByTestId("audit-aoi-pick")).toContainText("Model v1");
     expect(await effectiveAoi()).toEqual({ id: machinePredictionAoiId, is_selected: true });
 
-    await reloadedCard.getByRole("button", { name: "Use the default" }).click();
-    await expect(reloadedCard.getByText("Default: a person's AOI, else the newest model version's")).toBeVisible({ timeout: 10_000 });
+    await reloadedCard.getByRole("button", { name: "Unfreeze" }).click();
+    await expect(reloadedCard.getByText(/Default: a manual AOI, else the newest model version's/)).toBeVisible({ timeout: 10_000 });
     await expect.poll(effectiveAoi).toEqual({ id: manualCorrectionAoiId, is_selected: false });
 
     await adminClient.from("v2_aois").delete().eq("id", v2.id);
