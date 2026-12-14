@@ -2,8 +2,8 @@ import {
   dteAerialRelease,
   getPublicReleaseBySlug,
   publicReleases,
-  satelliteMapRelease,
 } from "../data/releases";
+import { LATEST_SATELLITE_MAP_VERSION } from "../data/satelliteMapVersions";
 
 // The one owner of what search engines and link previews see for a URL. The
 // browser applies it at runtime (usePageMeta) and the build writes it into the
@@ -80,7 +80,8 @@ const INDEXABLE_PAGES: Record<string, PageMeta> = {
   },
   "/deadtrees": {
     title: brand("Sentinel-2 tree cover and deadwood map of Europe"),
-    description: satelliteMapRelease.summary,
+    description:
+      "Explore annual Sentinel-2 maps of tree cover and standing deadwood cover across Europe, 2017 to 2025, on an interactive map.",
     noindex: false,
     lang: "en",
   },
@@ -159,6 +160,19 @@ const releaseJsonLd = (
       publisher: { "@type": "Organization", name: SITE_NAME, url: SITE_ORIGIN },
     };
   }
+  if (release.type === "map") {
+    return {
+      "@context": "https://schema.org",
+      "@type": "Dataset",
+      name: release.name,
+      description: release.title,
+      url,
+      version: LATEST_SATELLITE_MAP_VERSION.version,
+      isAccessibleForFree: true,
+      includedInDataCatalog: { "@type": "DataCatalog", name: SITE_NAME },
+      creator: { "@type": "Organization", name: SITE_NAME, url: SITE_ORIGIN },
+    };
+  }
   return undefined;
 };
 
@@ -208,10 +222,7 @@ export const getPageMeta = (pathname: string): PageMeta => {
 /** Pages with fixed metadata; the build writes one static HTML file for each. */
 export const getStaticPagePaths = (): string[] => [
   ...Object.keys(INDEXABLE_PAGES),
-  ...publicReleases
-    // Map releases redirect to the live product and have no page of their own.
-    .filter((release) => release.type !== "map")
-    .map((release) => `/releases/${release.slug}`),
+  ...publicReleases.map((release) => `/releases/${release.slug}`),
 ];
 
 /** Every URL we want crawled. Data packages load their text from the database. */

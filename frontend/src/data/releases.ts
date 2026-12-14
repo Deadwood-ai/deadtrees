@@ -1,3 +1,5 @@
+import { SATELLITE_MAP_RELEASE_SLUG } from "./satelliteMapVersions";
+
 export type DteAerialPatchResolution = 5 | 10 | 20;
 
 export interface DteAerialSite {
@@ -587,17 +589,12 @@ export const getReleaseStats = (release: PublicRelease): ReleaseStat[] => {
     const { coverage, firstYear, lastYear } = release.map;
     return [
       { label: "Years", value: `${firstYear}–${lastYear}` },
-      { label: "Annual maps", value: (lastYear - firstYear + 1).toString() },
       { label: "Coverage", value: coverage },
     ];
   }
 
   return [];
 };
-
-// Map releases open the live product; every other release has a detail page.
-export const getReleaseHref = (release: PublicRelease) =>
-  release.type === "map" ? release.links.artifact : `/releases/${release.slug}`;
 
 export const getPublicReleaseBySlug = (slug: string) =>
   publicReleases.find((release) => release.slug === slug);
@@ -637,7 +634,7 @@ export const droneMappingGuideRelease: GuideRelease = {
 };
 
 export const satelliteMapRelease: SatelliteMapRelease = {
-  slug: "sentinel-2-satellite-map",
+  slug: SATELLITE_MAP_RELEASE_SLUG,
   name: "Sentinel-2 tree and deadwood cover maps",
   shortName: "Sentinel-2",
   title:

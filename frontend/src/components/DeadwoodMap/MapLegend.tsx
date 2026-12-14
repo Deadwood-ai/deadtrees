@@ -1,10 +1,13 @@
 import { EnvironmentOutlined } from "@ant-design/icons";
 import { mapColors } from "../../theme/mapColors";
 import { palette } from "../../theme/palette";
+import { formatDayOfYear } from "../../utils/inferenceDayOfYear";
 
-interface ClickedValues {
+export interface ClickedValues {
   forestPct: number;
   deadwoodPct: number;
+  // Null for model versions without an inference day-of-year layer
+  dayOfYear: number | null;
 }
 
 interface MapLegendProps {
@@ -39,7 +42,12 @@ const GradientBar = ({
   </div>
 );
 
-const MapLegend = ({ clickedValues, showForest, showDeadwood, embedded = false }: MapLegendProps) => {
+const MapLegend = ({
+  clickedValues,
+  showForest,
+  showDeadwood,
+  embedded = false,
+}: MapLegendProps) => {
   return (
     <div
       className={
@@ -113,6 +121,14 @@ const MapLegend = ({ clickedValues, showForest, showDeadwood, embedded = false }
                 <span className="text-gray-500">Deadwood cover [%]:</span>
                 <span className="font-semibold" style={{ color: mapColors.deadwood.text }}>
                   {clickedValues.deadwoodPct}%
+                </span>
+              </div>
+            )}
+            {clickedValues.dayOfYear !== null && (
+              <div className="flex items-center gap-1">
+                <span className="text-gray-500">Predicted for:</span>
+                <span className="font-semibold text-gray-700">
+                  {formatDayOfYear(clickedValues.dayOfYear)}
                 </span>
               </div>
             )}

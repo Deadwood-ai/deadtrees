@@ -36,9 +36,14 @@ LARGE_POLYGON_WGS84 = {
 
 # ---------- Synthetic COG helper ----------
 
-def _create_synthetic_cog(path: Path, cog_type: str, year: int) -> Path:
+def _create_synthetic_cog(
+	path: Path,
+	cog_type: str,
+	year: int,
+	prefix: str = "run_v1004_v1000_crop_half_fold_None_checkpoint_199_",
+) -> Path:
 	"""Create a small synthetic COG for testing."""
-	filename = f"run_v1004_v1000_crop_half_fold_None_checkpoint_199_{cog_type}_{year}.cog.tif"
+	filename = f"{prefix}{cog_type}_{year}.cog.tif"
 	filepath = path / filename
 
 	transformer = Transformer.from_crs("EPSG:4326", "EPSG:3857", always_xy=True)
@@ -264,3 +269,71 @@ def test_polygon_stats_with_real_data():
 			assert stat["tree_cover_area_ha"] >= 0
 		if stat["deadwood_area_ha"] is not None:
 			assert stat["deadwood_area_ha"] >= 0
+
+
+# ---------- Inference day of year (v5) ----------
+
+V5_PREFIX = "run_v5001_v5000_no_early_stop_fold_None_checkpoint_19_"
+
+
+def _create_day_of_year_cog(path: Path, west_day: int, east_day: int) -> Path:
+	"""Two processing blocks side by side, split at lon 10.665 (inside TEST_POLYGON_WGS84)."""
+	transformer = Transformer.from_crs("EPSG:4326", "EPSG:3857", always_xy=True)
+	west, south = transformer.transform(10.60, 51.75)
+	east, north = transformer.transform(10.72, 51.82)
+	split = round((transformer.transform(10.665, 51.78)[0] - west) / (east - west) * 120)
+	data = np.full((1, 100, 120), east_day, dtype=np.uint16)
+	data[0, :, :split] = west_day
+	filepath = path / f"{V5_PREFIX}inference_day_of_year.cog.tif"
+	profile = {
+		"driver": "GTiff",
+		"dtype": "uint16",
+		"width": 120,
+		"height": 100,
+		"count": 1,
+		"crs": CRS.from_epsg(3857),
+		"transform": from_bounds(west, south, east, north, 120, 100),
+		"nodata": 0,
+	}
+	with rasterio.open(str(filepath), "w", **profile) as dst:
+		dst.write(data)
+	return filepath
+
+
+@pytest.fixture()
+def synthetic_v5_cog_dir():
+	with tempfile.TemporaryDirectory() as tmpdir:
+		tmppath = Path(tmpdir)
+		for cog_type in ("deadwood", "forest"):
+			_create_synthetic_cog(tmppath, cog_type, 2025, prefix=V5_PREFIX)
+		original = settings.DTE_MAPS_V5_PATH
+		settings.DTE_MAPS_V5_PATH = str(tmppath)
+		yield tmppath
+		settings.DTE_MAPS_V5_PATH = original
+
+
+def test_v5_reports_the_prediction_dates_inside_the_polygon(synthetic_v5_cog_dir):
+	_create_day_of_year_cog(synthetic_v5_cog_dir, west_day=180, east_day=200)
+
+	response = client.post("/dte-stats/polygon", json={"polygon": TEST_POLYGON_WGS84, "model_version": "v5"})
+
+	assert response.status_code == 200
+	summary = response.json()["inference_day_of_year"]
+	assert summary["min"] == 180
+	assert summary["max"] == 200
+	assert summary["median"] in (180, 190, 200)
+
+
+def test_v5_without_a_day_of_year_file_still_returns_stats(synthetic_v5_cog_dir):
+	response = client.post("/dte-stats/polygon", json={"polygon": TEST_POLYGON_WGS84, "model_version": "v5"})
+
+	assert response.status_code == 200
+	assert response.json()["inference_day_of_year"] is None
+	assert response.json()["available_years"] == [2025]
+
+
+def test_v1_has_no_prediction_dates(synthetic_cog_dir):
+	response = client.post("/dte-stats/polygon", json={"polygon": TEST_POLYGON_WGS84})
+
+	assert response.status_code == 200
+	assert response.json()["inference_day_of_year"] is None

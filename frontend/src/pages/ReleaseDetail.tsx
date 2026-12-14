@@ -4,6 +4,7 @@ import { getPublicReleaseBySlug } from "../data/releases";
 import DroneMappingGuideRelease from "./DroneMappingGuideRelease";
 import DteAerialRelease from "./DteAerialRelease";
 import PrepackagedDatasetRelease from "./PrepackagedDatasetRelease";
+import SatelliteMapRelease from "./SatelliteMapRelease";
 
 export default function ReleaseDetail() {
   const { slug } = useParams();
@@ -22,7 +23,7 @@ export default function ReleaseDetail() {
   }
 
   if (release.type === "map") {
-    return <Navigate to={release.links.artifact} replace />;
+    return <SatelliteMapRelease release={release} />;
   }
 
   return <Navigate to="/releases" replace />;
