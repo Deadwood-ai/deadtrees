@@ -175,3 +175,19 @@ def test_the_processor_reads_the_pick(db):
 
 	act_as(db, processor, email=PROCESSOR_EMAIL)
 	assert effective(db, dataset) == (v1, True)
+
+
+def test_the_list_filters_on_the_aoi_in_use(db):
+	owner = create_user(db)
+	none, model, manual, other = (create_dataset(db, owner) for _ in range(4))
+	add_aoi(db, model, owner, 'ml_prediction', 'aoi_segmentation_v1')
+	add_aoi(db, model, owner, 'ml_prediction', 'aoi_segmentation_v2')
+	add_aoi(db, manual, owner, 'ml_prediction', 'aoi_segmentation_v2')
+	add_aoi(db, manual, owner, 'manual')
+	add_aoi(db, other, owner, 'ml_prediction')
+	versions = dict(
+		db.execute(
+			'SELECT dataset_id, aoi_version FROM audit.review_list WHERE dataset_id = ANY(%s)', ([none, model, manual, other],)
+		).fetchall()
+	)
+	assert versions == {none: None, model: 'aoi_segmentation_v2', manual: 'manual', other: 'prediction'}
