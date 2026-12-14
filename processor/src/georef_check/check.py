@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import time
 from dataclasses import asdict, dataclass, field
-from datetime import date
 
 import numpy as np
 
@@ -44,14 +43,14 @@ def _to_lonlat(pairs: list[list[float]], grid) -> list[list[float]]:
 	return np.round(np.column_stack((lon_a, lat_a, lon_b, lat_b, p[:, 4:])), 7).tolist()
 
 
-def run_georef_check(version: CheckVersion, cog_path: str, aoi_4326: dict | None, flight: date | None) -> GeorefCheck:
+def run_georef_check(version: CheckVersion, cog_path: str, aoi_4326: dict | None) -> GeorefCheck:
 	started = time.monotonic()
 	source = read_source(cog_path, aoi_4326)
 	grid = source.grid
 	centre = grid.lonlat(np.array([[grid.width / 2, grid.height / 2]]))
 	lon, lat = float(centre[0][0]), float(centre[1][0])
 	footprint, edge = footprint_samples(source.mask)
-	refs, errors = fetch_references(grid, (lon, lat), flight)
+	refs, errors = fetch_references(grid, (lon, lat))
 	evidence = [
 		measure_reference(r.provider, r.group, *match(version.name, source.image, r.image), footprint, edge, grid)
 		for r in refs
@@ -89,10 +88,7 @@ def run_georef_check(version: CheckVersion, cog_path: str, aoi_4326: dict | None
 		'aoi_masked_retry': retried,
 		'grid_m_per_px': round(grid.metres_per_pixel(), 4),
 		'centre_lonlat': [round(lon, 6), round(lat, 6)],
-		'references': {
-			r.provider: {'group': r.group, 'zoom': r.zoom, 'capture_date': r.capture_date, 'viewer': r.viewer}
-			for r in refs
-		},
+		'references': {r.provider: {'group': r.group, 'zoom': r.zoom, 'viewer': r.viewer} for r in refs},
 	}
 	return GeorefCheck(
 		assessment=assessment,

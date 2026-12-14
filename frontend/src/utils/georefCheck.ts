@@ -119,6 +119,7 @@ export const PROVIDER_NAMES: Record<string, string> = {
 export function describeReference(check: IGeorefCheck, provider: string): string {
   const captured = check.metadata.references?.[provider]?.capture_date;
   if (provider === "esri") return "Esri World Imagery (current)";
+  // Wayback captures appear only in checks before rules v4 (DT-1675)
   if (provider.startsWith("wayback-")) return `Esri Wayback${captured ? `, captured ${captured}` : ""}`;
   return PROVIDER_NAMES[provider] ?? provider;
 }

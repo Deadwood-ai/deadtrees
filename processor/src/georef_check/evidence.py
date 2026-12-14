@@ -1,6 +1,6 @@
 """Georeferencing evidence: from matched point pairs to a Good/Poor/uncertain call.
 
-Each reference image (Esri, Wayback, Google, ...) is matched against the drone
+Each reference image (Esri, Clarity, NAIP, ...) is matched against the drone
 image on the same EPSG:3857 grid. Per reference, a similarity transform is
 fitted to the confident matches with RANSAC; the transform moves every pixel of
 the drone footprint to where the reference shows it, so the geodesic length of
