@@ -204,7 +204,7 @@ PIPELINE_STAGE_MAP = [
 		'is_combined_model_done',
 		'deadwood_treecover_combined_segmentation',
 	),
-	(TaskTypeEnum.aoi_v1, 'is_aoi_done', 'aoi_segmentation'),
+	(TaskTypeEnum.aoi_v2, 'is_aoi_done', 'aoi_segmentation'),
 	(TaskTypeEnum.embeddings_v1, 'is_embeddings_done', 'embedding_processing'),
 	(TaskTypeEnum.doy_estimation_v1, 'is_doy_estimation_done', 'doy_estimation'),
 	(TaskTypeEnum.georef_check_v1, 'is_georef_check_done', 'georef_check'),
@@ -677,7 +677,7 @@ def process_task(task: QueueTask, token: str):
 				)
 
 		# Generate the automatic AOI polygon if requested (runs before audit)
-		if TaskTypeEnum.aoi_v1 in task.task_types:
+		if TaskTypeEnum.aoi_v2 in task.task_types:
 			try:
 				token = refresh_processor_token(task, token)
 				logger.info(

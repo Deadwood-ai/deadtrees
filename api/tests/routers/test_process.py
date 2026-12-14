@@ -92,7 +92,7 @@ def test_create_processing_task_marks_aoi_required(test_dataset, auth_token):
 	"""AOI applicability is persisted so completion logic only waits for AOI when requested."""
 	response = client.put(
 		f'/datasets/{test_dataset}/process',
-		json={'task_types': ['geotiff', 'cog', 'thumbnail', 'aoi_v1']},
+		json={'task_types': ['geotiff', 'cog', 'thumbnail', 'aoi_v2']},
 		headers={'Authorization': f'Bearer {auth_token}'},
 	)
 

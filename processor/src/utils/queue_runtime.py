@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from shared.models import QueueTask, TaskTypeEnum
+from shared.models import LEGACY_TASK_TYPE_NAMES, QueueTask, TaskTypeEnum
 from shared.settings import settings
 from shared.db import use_client
 from shared.retry import retry_on_transient_error
@@ -10,7 +10,8 @@ logger = UnifiedLogger(__name__)
 
 
 def get_task_blacklist() -> list[str]:
-	"""Return the validated set of task types this worker refuses to run."""
+	"""Return the validated set of task types this worker refuses to run, with their former
+	names: a queue row from before a rename still runs as the renamed task type."""
 	blacklist = []
 	for value in settings.processor_task_blacklist:
 		task_type = TaskTypeEnum.from_string(value)
@@ -18,6 +19,7 @@ def get_task_blacklist() -> list[str]:
 			logger.warning(f'Ignoring unknown task type in PROCESSOR_TASK_BLACKLIST: {value!r}')
 			continue
 		blacklist.append(task_type.value)
+		blacklist.extend(old for old, new in LEGACY_TASK_TYPE_NAMES.items() if new == task_type.value)
 	return blacklist
 
 

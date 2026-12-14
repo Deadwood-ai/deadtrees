@@ -130,7 +130,7 @@ def save_poly(filename, polygons, crs):
 	gpd.GeoDataFrame(geometry=polygons, crs=crs).to_file(filename)
 
 
-def image_reprojector(input_tif, min_res=0, max_res=1e9):
+def image_reprojector(input_tif, min_res=0, max_res=1e9, resampling=rasterio.enums.Resampling.nearest):
 	dataset = rasterio.open(input_tif)
 	centroid = dataset.lnglat()
 	utm_crs = get_utm_string_from_latlon(centroid[1], centroid[0])
@@ -175,6 +175,7 @@ def image_reprojector(input_tif, min_res=0, max_res=1e9):
 		height=height,
 		dtype='uint8',
 		add_alpha=not has_alpha_band(dataset),
+		resampling=resampling,
 	)
 	# Resolve nodata handling once from the source and stash it on the VRT so
 	# every consumer gets a correct mask via read_nodata_mask() — see nodata.py.

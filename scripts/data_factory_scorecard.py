@@ -131,7 +131,7 @@ with input as (
           when 'treecover' then 'forest_cover_segmentation' when 'treecover_v1' then 'forest_cover_segmentation'
           when 'treecover_segmentation' then 'forest_cover_segmentation'
           when 'deadwood_treecover_combined_v2' then 'deadwood_treecover_combined_segmentation'
-          when 'aoi_v1' then 'aoi_segmentation' when 'embeddings_v1' then 'embedding_processing'
+          when 'aoi_v1' then 'aoi_segmentation' when 'aoi_v2' then 'aoi_segmentation' when 'embeddings_v1' then 'embedding_processing'
           when 'doy_estimation_v1' then 'doy_estimation' when 'georef_check_v1' then 'georef_check'
           when 'georef_check_v2' then 'georef_check'
           when 'evaluation_gate_v1' then 'evaluation_gate'

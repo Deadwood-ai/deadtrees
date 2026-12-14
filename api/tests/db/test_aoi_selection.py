@@ -1,5 +1,6 @@
 """Every AOI version is kept and one effective AOI counts per dataset (DT-1676): the reviewer's pick,
 else a person's AOI, else the newest model version's. Checked on isolated PostgreSQL."""
+
 import json
 import uuid
 from urllib.parse import urlparse
@@ -9,13 +10,18 @@ import pytest
 
 from shared.settings import settings
 
-AOI = {'type': 'MultiPolygon', 'coordinates': [[[[13.4, 52.5], [13.41, 52.5], [13.41, 52.51], [13.4, 52.51], [13.4, 52.5]]]]}
+AOI = {
+	'type': 'MultiPolygon',
+	'coordinates': [[[[13.4, 52.5], [13.41, 52.5], [13.41, 52.51], [13.4, 52.51], [13.4, 52.5]]]],
+}
 PROCESSOR_EMAIL = 'processor@deadtrees.earth'
 
 
 @pytest.fixture
 def db():
-	assert urlparse(settings.SUPABASE_DB_URL).hostname in {'localhost', '127.0.0.1', 'host.docker.internal'}, 'Local database required'
+	assert urlparse(settings.SUPABASE_DB_URL).hostname in {'localhost', '127.0.0.1', 'host.docker.internal'}, (
+		'Local database required'
+	)
 	with psycopg.connect(settings.SUPABASE_DB_URL, user='supabase_admin') as conn:
 		try:
 			yield conn
@@ -57,7 +63,7 @@ def act_as(db, user, email=None):
 
 def as_admin(db):
 	db.execute('RESET ROLE')
-	db.execute("SELECT set_config('request.jwt.claims','{\"role\":\"service_role\"}',true)")
+	db.execute('SELECT set_config(\'request.jwt.claims\',\'{"role":"service_role"}\',true)')
 
 
 def effective(db, dataset):
@@ -117,7 +123,8 @@ def test_only_auditors_pick_and_only_their_datasets_aois(db):
 	with pytest.raises(psycopg.errors.InsufficientPrivilege):
 		with db.transaction():
 			db.execute(
-				'INSERT INTO public.v2_aoi_selections(dataset_id,aoi_id,selected_by) VALUES (%s,%s,%s)', (dataset, aoi, owner)
+				'INSERT INTO public.v2_aoi_selections(dataset_id,aoi_id,selected_by) VALUES (%s,%s,%s)',
+				(dataset, aoi, owner),
 			)
 
 
@@ -143,7 +150,7 @@ def test_tile_search_follows_the_pick(db):
 	).fetchone()[0]
 	add_aoi(db, dataset, owner, 'ml_prediction', 'aoi_segmentation_v2')
 	tile = db.execute(
-		"INSERT INTO public.v2_tile_embeddings(dataset_id,geometry,embedding,pixel_x0,pixel_y0,pixel_x1,pixel_y1) VALUES (%s, ST_MakeEnvelope(13.401,52.501,13.402,52.502,4326), array_fill(0, array[1024])::vector, 0, 0, 1, 1) RETURNING id",
+		'INSERT INTO public.v2_tile_embeddings(dataset_id,geometry,embedding,pixel_x0,pixel_y0,pixel_x1,pixel_y1) VALUES (%s, ST_MakeEnvelope(13.401,52.501,13.402,52.502,4326), array_fill(0, array[1024])::vector, 0, 0, 1, 1) RETURNING id',
 		(dataset,),
 	).fetchone()[0]
 	db.execute('SELECT public.recompute_tile_aoi_membership(%s)', (dataset,))

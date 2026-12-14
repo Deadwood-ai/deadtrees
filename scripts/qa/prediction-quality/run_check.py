@@ -61,7 +61,9 @@ def inputs(db, dataset_id):
 	row = db.execute(INPUTS_SQL, {'id': dataset_id}).fetchone()
 	# the AOI the worker judges in (the effective AOI; none judges every tile)
 	aoi = select_aoi(
-		db.execute('SELECT geometry, is_whole_image FROM v2_dataset_aoi WHERE dataset_id = %s', (dataset_id,)).fetchone()
+		db.execute(
+			'SELECT geometry, is_whole_image FROM v2_dataset_aoi WHERE dataset_id = %s', (dataset_id,)
+		).fetchone()
 	)
 	return row, aoi
 
