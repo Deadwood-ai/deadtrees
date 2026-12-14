@@ -14,7 +14,7 @@ from contextlib import closing
 from pathlib import Path
 
 from shared.asset_manifest import (
-	AOI_V1_MODEL_CHECKPOINT_NAME,
+	AOI_MODEL_CHECKPOINT_NAME,
 	GEOPACKAGE_SPECS,
 	PHENOLOGY_ARRAY_SPECS,
 	PHENOLOGY_ASSET_PATH,
@@ -329,8 +329,8 @@ class ProcessorAutoDeployTest(unittest.TestCase):
 	def test_blacklisted_model_stage_does_not_block_activation(self) -> None:
 		with tempfile.TemporaryDirectory() as tmp_dir:
 			harness = DeployHarness(Path(tmp_dir))
-			(harness.worktree / 'assets/models' / AOI_V1_MODEL_CHECKPOINT_NAME).unlink()
-			harness.env['PROCESSOR_TASK_BLACKLIST'] = 'aoi_v1'
+			(harness.worktree / 'assets/models' / AOI_MODEL_CHECKPOINT_NAME).unlink()
+			harness.env['PROCESSOR_TASK_BLACKLIST'] = 'aoi_v2'
 
 			result = harness.run_deploy()
 

@@ -59,7 +59,10 @@ get_latest_change_epoch() {
                           WHERE l.dataset_id = ${dataset_id}), TIMESTAMP '1970-01-01'),
                 COALESCE((SELECT MAX(COALESCE(a.updated_at, a.created_at))
                           FROM v2_aois a
-                          WHERE a.dataset_id = ${dataset_id}), TIMESTAMP '1970-01-01')
+                          WHERE a.dataset_id = ${dataset_id}), TIMESTAMP '1970-01-01'),
+                COALESCE((SELECT s.selected_at
+                          FROM v2_aoi_selections s
+                          WHERE s.dataset_id = ${dataset_id}), TIMESTAMP '1970-01-01')
                 ,
                 COALESCE((SELECT MAX(COALESCE(c.reviewed_at, c.created_at))
                           FROM v2_geometry_corrections c
@@ -147,7 +150,7 @@ while IFS=',' read -r dataset_id dataset_name; do
 
     echo "[$((++PROCESSED))/$TOTAL_DATASETS] PROCESSING: Dataset $dataset_id"
 
-    # Extract AOI layer (creates the file)
+    # Extract the dataset's effective AOI (creates the file)
     ogr2ogr -f "GPKG" \
         -nln "aoi" \
         -sql "SELECT
@@ -157,8 +160,11 @@ while IFS=',' read -r dataset_id dataset_name; do
                 a.is_whole_image,
                 a.image_quality,
                 a.notes,
-                a.created_at
-              FROM v2_aois a
+                a.created_at,
+                a.source,
+                a.model_version,
+                a.is_selected
+              FROM v2_dataset_aoi a
               WHERE a.dataset_id = $dataset_id" \
         "$output_file" \
         "$DB_CONN" 2>/dev/null

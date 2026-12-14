@@ -104,6 +104,9 @@ export default function AuditListFilters({ filters, onChange, countries, stages,
 					{select("review", 170, [{ label: "For any reason", value: "any" }, ...REVIEW_ITEMS.map((i) => ({ label: REVIEW_ITEM_LABELS[i], value: i }))], "Either")}
 				</Field>
 				<Field label="Reviewed by">{select("reviewedBy", 180, reviewers.map((r) => ({ label: r.email ?? r.id, value: r.id })), "Anyone")}</Field>
+				<Field label="Frozen AOI">
+					{select("aoiFrozen", 110, [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], "Either")}
+				</Field>
 				<Field label="Benchmark">
 					{select("inBenchmark", 150, [{ label: "In benchmark", value: "yes" }, { label: "Not in benchmark", value: "no" }], "Either")}
 				</Field>

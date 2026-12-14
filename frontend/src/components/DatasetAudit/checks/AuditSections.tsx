@@ -8,7 +8,7 @@ import { AUDIT_SECTIONS, auditSection, type AuditSectionId, type IAuditSectionDe
 import { layerProgress, openReviewItems, reviewAnswers, sectionStatus, withDraft, type IReviewDraft } from "../../../utils/auditReview";
 import { InlineLoadError } from "../../SectionStates";
 import type AuditAOICard from "../AuditAOICard";
-import AoiStep from "../steps/AoiStep";
+import AoiStep, { type AoiPickProps } from "../steps/AoiStep";
 import type { CogFactsProps } from "../steps/CogFacts";
 import DateStep from "../steps/DateStep";
 import EvaluationStep from "../steps/EvaluationStep";
@@ -38,6 +38,7 @@ interface AuditSectionsProps {
 		cog: CogFactsProps;
 		thumbnailUrl: string | null;
 		aoi: ComponentProps<typeof AuditAOICard>;
+		aoiPick: AoiPickProps;
 		georefCheck: IGeorefCheck | null | undefined;
 		dateEstimate: IAcquisitionDateEstimate | null | undefined;
 	};
@@ -81,7 +82,7 @@ export default function AuditSections({ dataset, checks, checksFailed, onRetryCh
 				active={view.section === "evaluation"}
 			/>
 		),
-		aoi: <AoiStep result={result} editor={panels.aoi} />,
+		aoi: <AoiStep datasetId={dataset.id} result={result} editor={panels.aoi} pick={panels.aoiPick} />,
 		georef: <GeorefStep check={panels.georefCheck} result={result} />,
 		date: <DateStep dataset={dataset} result={result} estimate={panels.dateEstimate} />,
 		phenology: <PhenologyStep dataset={dataset} result={result} />,

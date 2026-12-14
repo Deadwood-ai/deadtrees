@@ -26,8 +26,8 @@ Each version is a processing stage and a model asset of the same name
 
 1. **Drone image.** The stored COG is read through its overviews onto an
    EPSG:3857 grid of at most 1,400 px per side. Offsets are measured only on
-   valid data inside the dataset's AOI (the auditor's AOI first, else the
-   predicted one). When the first matching pass leaves the call uncertain, one
+   valid data inside the dataset's effective AOI (`public.v2_dataset_aoi`, see
+   docs/audit-checks.md). When the first matching pass leaves the call uncertain, one
    retry hides everything outside the AOI from the matcher; it counts only if
    it decides. Tuned on 100 audited datasets: masking every first pass lost 6
    decisions, and the retry added 2 without new wrong calls.

@@ -9,7 +9,7 @@ from shared.logging import LogContext, LogCategory
 from shared.retry import retry_on_transient_error
 
 from .utils.local_ortho import ensure_local_ortho
-from .aoi_segmentation_v1.predict_aoi import predict_aoi
+from .aoi_segmentation_v2.predict_aoi import predict_aoi
 from .exceptions import AuthenticationError, DatasetError, ProcessingError
 
 

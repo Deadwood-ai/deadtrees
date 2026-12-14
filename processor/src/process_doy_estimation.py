@@ -10,7 +10,7 @@ from shared.status import update_status
 
 from .exceptions import AuthenticationError, DatasetError, ProcessingError
 from .utils.stored_inputs import local_cog as _local_cog
-from .utils.stored_inputs import select_aoi
+from .utils.stored_inputs import stored_aoi
 
 
 def process_doy_estimation(task: QueueTask, token: str, temp_dir: Path):
@@ -101,20 +101,14 @@ def _fetch_inputs(token: str, dataset_id: int):
 		dataset = Dataset(**client.table(settings.datasets_table).select('*').eq('id', dataset_id).execute().data[0])
 		ortho = Ortho(**client.table(settings.orthos_table).select('*').eq('dataset_id', dataset_id).execute().data[0])
 		cogs = client.table(settings.cogs_table).select('*').eq('dataset_id', dataset_id).execute().data
-		aois = (
-			client.table(settings.aois_table)
-			.select('geometry,is_whole_image,source,created_at')
-			.eq('dataset_id', dataset_id)
-			.execute()
-			.data
-		)
+		aoi = stored_aoi(client, dataset_id)
 		meta = client.table(settings.metadata_table).select('metadata').eq('dataset_id', dataset_id).execute().data
 	if not cogs:
 		raise ValueError('dataset has no COG; run the cog stage first')
 	if not ortho.bbox:
 		raise ValueError('dataset has no bbox')
 	biome = ((meta[0].get('metadata') or {}).get('biome') or {}) if meta else {}
-	return dataset, ortho, Cog(**cogs[0]), select_aoi(aois), biome.get('biome_name')
+	return dataset, ortho, Cog(**cogs[0]), aoi, biome.get('biome_name')
 
 
 def estimate_row(dataset_id: int, dataset: Dataset, estimate) -> dict:

@@ -110,6 +110,7 @@ export default function DatasetAuditDetail({ dataset }: DatasetAuditDetailProps)
 								isSaving: aoi.isSaving,
 								onSaveAOI: aoi.handleSave,
 							},
+							aoiPick: { leaseId: auditLeaseId, editsPending: aoi.isDirty },
 							georefCheck: state.georefCheck,
 							dateEstimate: state.dateEstimate,
 						}}

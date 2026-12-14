@@ -471,7 +471,7 @@ async function expectDatasetSideEffects(datasetId: number) {
         "cog",
         "thumbnail",
         "metadata",
-        "aoi_v1",
+        "aoi_v2",
         "deadwood_v1",
         "treecover_v1",
         "deadwood_treecover_combined_v2",

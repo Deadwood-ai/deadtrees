@@ -1,4 +1,5 @@
 import { Button, Tag, Tooltip } from "antd";
+import { LockOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
 import { isSortable, type IAuditListRow, type IDatasetPlace, type IListSort } from "../../../utils/auditReviewList";
 import { processingColumns } from "./processingColumns";
@@ -10,6 +11,7 @@ import {
 	share,
 } from "../../../utils/auditReview";
 import { formatIsoDate } from "../../../utils/acquisitionDate";
+import { FROZEN_AOI_HELP, aoiVersionLabel, isManualAoi } from "../../../utils/aoiVersion";
 import type { PredictionLayer } from "../../../types/auditChecks";
 
 const EVALUATION_COLORS = { keep: "green", exclude: "red", review: "orange" } as const;
@@ -115,6 +117,26 @@ export function auditListColumns({
 				const p = row.result?.phenology_probability;
 				return p == null ? NONE : <Tag color={p >= 0.7 ? "green" : p >= 0.4 ? "gold" : "red"}>{Math.round(p * 100)}%</Tag>;
 			},
+		},
+		{
+			title: "AOI",
+			key: "aoi",
+			width: 130,
+			render: (_, row) =>
+				!row.result?.aoi_exists ? NONE : (
+					<span className="flex flex-wrap items-center gap-1 text-xs">
+						{isManualAoi(row.result.aoi_source) ? (
+							<Tag color="purple" className="m-0">manual</Tag>
+						) : (
+							aoiVersionLabel({ source: row.result.aoi_source, model_version: row.result.aoi_model_version })
+						)}
+						{row.result.aoi_selected && (
+							<Tooltip title={FROZEN_AOI_HELP}>
+								<Tag color="blue" icon={<LockOutlined />} className="m-0">frozen</Tag>
+							</Tooltip>
+						)}
+					</span>
+				),
 		},
 		{ title: "Tree cover major", key: "forest", width: 120, render: (_, row) => <LayerCell row={row} layer="forest_cover" /> },
 		{ title: "Deadwood major", key: "deadwood", width: 120, render: (_, row) => <LayerCell row={row} layer="deadwood" /> },

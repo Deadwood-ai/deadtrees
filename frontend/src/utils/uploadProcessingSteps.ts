@@ -12,7 +12,7 @@ const GEOTIFF_PROCESSING_STEPS = [
   "cog",
   "thumbnail",
   "metadata",
-  "aoi_v1",
+  "aoi_v2",
   ...PREDICTION_PROCESSING_STEPS,
   // Open-vocabulary tile embeddings run last (needs the standardized ortho).
   "embeddings_v1",

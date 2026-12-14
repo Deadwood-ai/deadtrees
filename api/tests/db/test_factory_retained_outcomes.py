@@ -32,6 +32,7 @@ STAGES = {  # task type -> (pipeline position, success log or None when the stag
 	'treecover_v1': (7, 'Tree cover segmentation completed successfully'),
 	'deadwood_treecover_combined_v2': (8, 'Combined segmentation completed successfully'),
 	'aoi_v1': (9, 'AOI segmentation completed successfully'),
+	'aoi_v2': (9, 'AOI segmentation completed successfully'),
 	'embeddings_v1': (10, 'Tile embedding completed successfully'),
 }
 FAILED_STAGE = {'geotiff': 2, 'cog': 4, 'aoi_segmentation': 9, 'deadwood_treecover_combined_segmentation': 8, 'embedding_processing': 10}
@@ -116,7 +117,7 @@ def test_first_result_needs_every_readiness_stage_and_a_required_area_of_interes
 	failed = run(db, row, uploaded + timedelta(hours=2), tasks=FULL + ['aoi_v1'], fail='aoi_segmentation')
 	assert outcome(db, row)[1] is None
 	run(db, row, uploaded + timedelta(hours=3), tasks=FULL, interrupt=True, minutes=0)  # a deploy re-queued the task
-	first = run(db, row, uploaded + timedelta(hours=4), tasks=['aoi_v1'])
+	first = run(db, row, uploaded + timedelta(hours=4), tasks=['aoi_v2'])
 	run(db, row, uploaded + timedelta(days=5))  # a rerun never creates another first result
 	assert outcome(db, row)[1:3] == (first, 'processing_log')
 	assert failures(db, row) == [(failed + timedelta(minutes=1), first, 'processing_log', 'processing_log', 'first_result')]
@@ -398,7 +399,7 @@ def test_detail_shows_first_result_and_failure_evidence(db):
 	row = legacy(db, operator)
 	log_upload(db, row, ago(days=5))
 	failed = run(db, row, ago(days=5) + timedelta(hours=1), tasks=FULL + ['aoi_v1'], fail='aoi_segmentation')
-	first = run(db, row, ago(days=4), tasks=['aoi_v1'])
+	first = run(db, row, ago(days=4), tasks=['aoi_v2'])
 	authenticate(db, operator)
 	detail = db.execute('SELECT public.factory_dataset(%s)', (row,)).fetchone()[0]
 	assert detail['status']['first_result_source'] == 'processing_log'

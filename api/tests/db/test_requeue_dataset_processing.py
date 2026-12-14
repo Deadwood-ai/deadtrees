@@ -198,7 +198,7 @@ def test_failed_status_resets_only_requested_stage_flags(db):
 	)
 
 	act_as(db, owner)
-	requeue(db, dataset, ['geotiff', 'deadwood_treecover_combined_v2', 'aoi_v1'])
+	requeue(db, dataset, ['geotiff', 'deadwood_treecover_combined_v2', 'aoi_v2'])
 
 	status = status_row(db, dataset, ['has_error', 'error_message', 'current_status', 'is_aoi_required', *ALL_DONE_FLAGS])
 	reset = {'is_ortho_done', 'is_combined_model_done', 'is_aoi_done'}

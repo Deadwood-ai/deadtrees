@@ -117,6 +117,8 @@ export interface IAuditListFilters {
 	/** a review is required: for any reason, or for this one */
 	review: ReviewItem | "any" | null;
 	inBenchmark: YesNo | null;
+	/** an audit reviewer froze the AOI */
+	aoiFrozen: YesNo | null;
 	/** a reviewer's user id */
 	reviewedBy: string | null;
 }
@@ -133,6 +135,7 @@ export const NO_FILTERS: IAuditListFilters = {
 	majorShare: null,
 	review: null,
 	inBenchmark: null,
+	aoiFrozen: null,
 	reviewedBy: null,
 };
 
@@ -153,6 +156,7 @@ const PARAMS: Record<keyof IAuditListFilters, string> = {
 	majorShare: "major",
 	review: "review",
 	inBenchmark: "benchmark",
+	aoiFrozen: "aoi_frozen",
 	reviewedBy: "reviewer",
 };
 
@@ -183,6 +187,7 @@ export function filtersFromParams(params: URLSearchParams): IAuditListFilters {
 		majorShare: get("majorShare") !== null && Number.isFinite(major) ? major : null,
 		review: review === "any" || REVIEW_ITEMS.includes(review as ReviewItem) ? (review as IAuditListFilters["review"]) : null,
 		inBenchmark: yesNo(get("inBenchmark")),
+		aoiFrozen: yesNo(get("aoiFrozen")),
 		reviewedBy: get("reviewedBy"),
 	};
 }
@@ -251,6 +256,7 @@ export function listConditions(tab: AuditListTab, f: IAuditListFilters): ListCon
 		f.review === "any" ? ["review_required", "neq", "{}"] : !!f.review && ["review_required", "cs", `{${f.review}}`],
 		// not in the benchmark includes a dataset without an outcome yet (null)
 		!!f.inBenchmark && ["in_benchmark", f.inBenchmark === "yes" ? "is" : "not.is", "true"],
+		!!f.aoiFrozen && ["aoi_selected", "is", f.aoiFrozen === "yes" ? "true" : "false"],
 		!!f.reviewedBy && ["reviewers", "cs", `{${f.reviewedBy}}`],
 	];
 	return conditions.filter((c): c is ListCondition => !!c);

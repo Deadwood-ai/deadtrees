@@ -29,7 +29,7 @@ PRODUCTION_TASK_TYPES = [
 	TaskTypeEnum.cog,
 	TaskTypeEnum.thumbnail,
 	TaskTypeEnum.metadata,
-	TaskTypeEnum.aoi_v1,
+	TaskTypeEnum.aoi_v2,
 	TaskTypeEnum.deadwood_v1,
 	TaskTypeEnum.treecover_v1,
 	TaskTypeEnum.deadwood_treecover_combined_v2,

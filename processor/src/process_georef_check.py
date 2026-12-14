@@ -13,7 +13,7 @@ from .exceptions import AuthenticationError, DatasetError, ProcessingError
 from .georef_check.references import ReferencesUnavailable
 from .georef_check.versions import CheckVersion
 from .utils.stored_inputs import local_cog as _local_cog
-from .utils.stored_inputs import select_aoi
+from .utils.stored_inputs import stored_aoi
 
 # When a reference provider is unavailable the check is not stored but queued again,
 # after these waits; after the last one it is stored as unavailable.
@@ -107,16 +107,10 @@ def _fetch_inputs(token: str, dataset_id: int):
 	"""Reads only, so a brief network or DNS failure is retried."""
 	with use_client(token) as client:
 		cogs = client.table(settings.cogs_table).select('*').eq('dataset_id', dataset_id).execute().data
-		aois = (
-			client.table(settings.aois_table)
-			.select('geometry,is_whole_image,source,created_at')
-			.eq('dataset_id', dataset_id)
-			.execute()
-			.data
-		)
+		aoi = stored_aoi(client, dataset_id)
 	if not cogs:
 		raise ValueError('dataset has no COG; run the cog stage first')
-	return Cog(**cogs[0]), select_aoi(aois)
+	return Cog(**cogs[0]), aoi
 
 
 def unavailable_row(dataset_id: int, version: CheckVersion, errors: dict) -> dict:

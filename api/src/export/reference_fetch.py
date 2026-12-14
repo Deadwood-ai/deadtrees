@@ -183,16 +183,9 @@ def fetch_cog_info(token: str, dataset_id: int) -> Optional[dict]:
 
 
 def fetch_aoi_geometry(token: str, dataset_id: int) -> Optional[dict]:
-	"""Fetch the latest AOI geometry for a dataset; None only when none exists."""
+	"""Fetch the dataset's effective AOI geometry (public.v2_dataset_aoi); None only when none exists."""
 	with use_client(token) as client:
-		response = (
-			client.from_('v2_aois')
-			.select('geometry')
-			.eq('dataset_id', dataset_id)
-			.order('created_at', desc=True)
-			.limit(1)
-			.execute()
-		)
+		response = client.from_(settings.dataset_aoi_view).select('geometry').eq('dataset_id', dataset_id).execute()
 	if response.data:
 		return response.data[0]['geometry']
 	return None
