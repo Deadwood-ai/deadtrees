@@ -119,6 +119,8 @@ export interface IAuditListFilters {
 	inBenchmark: YesNo | null;
 	/** an audit reviewer froze the AOI */
 	aoiFrozen: YesNo | null;
+	/** the AOI in use: "manual", a model version (e.g. "aoi_segmentation_v2"), "prediction" or "none" */
+	aoiVersion: string | null;
 	/** a reviewer's user id */
 	reviewedBy: string | null;
 }
@@ -136,6 +138,7 @@ export const NO_FILTERS: IAuditListFilters = {
 	review: null,
 	inBenchmark: null,
 	aoiFrozen: null,
+	aoiVersion: null,
 	reviewedBy: null,
 };
 
@@ -157,6 +160,7 @@ const PARAMS: Record<keyof IAuditListFilters, string> = {
 	review: "review",
 	inBenchmark: "benchmark",
 	aoiFrozen: "aoi_frozen",
+	aoiVersion: "aoi",
 	reviewedBy: "reviewer",
 };
 
@@ -188,6 +192,7 @@ export function filtersFromParams(params: URLSearchParams): IAuditListFilters {
 		review: review === "any" || REVIEW_ITEMS.includes(review as ReviewItem) ? (review as IAuditListFilters["review"]) : null,
 		inBenchmark: yesNo(get("inBenchmark")),
 		aoiFrozen: yesNo(get("aoiFrozen")),
+		aoiVersion: get("aoiVersion"),
 		reviewedBy: get("reviewedBy"),
 	};
 }
@@ -257,6 +262,7 @@ export function listConditions(tab: AuditListTab, f: IAuditListFilters): ListCon
 		// not in the benchmark includes a dataset without an outcome yet (null)
 		!!f.inBenchmark && ["in_benchmark", f.inBenchmark === "yes" ? "is" : "not.is", "true"],
 		!!f.aoiFrozen && ["aoi_selected", "is", f.aoiFrozen === "yes" ? "true" : "false"],
+		!!f.aoiVersion && valueOrNone("aoi_version", f.aoiVersion),
 		!!f.reviewedBy && ["reviewers", "cs", `{${f.reviewedBy}}`],
 	];
 	return conditions.filter((c): c is ListCondition => !!c);

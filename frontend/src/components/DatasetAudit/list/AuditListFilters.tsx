@@ -4,6 +4,7 @@ import { SearchOutlined } from "@ant-design/icons";
 import { DEFAULT_FILTERS, type IAuditListFilters } from "../../../utils/auditReviewList";
 import { DECISION_LABELS, GEOREF_LABELS, REVIEW_ITEMS, REVIEW_ITEM_LABELS } from "../../../utils/auditReview";
 import type { EvaluationDecision, GeorefStatus } from "../../../types/auditChecks";
+import { AOI_VERSION_CHOICES } from "../../../utils/aoiVersion";
 
 interface AuditListFiltersProps {
 	filters: IAuditListFilters;
@@ -104,6 +105,7 @@ export default function AuditListFilters({ filters, onChange, countries, stages,
 					{select("review", 170, [{ label: "For any reason", value: "any" }, ...REVIEW_ITEMS.map((i) => ({ label: REVIEW_ITEM_LABELS[i], value: i }))], "Either")}
 				</Field>
 				<Field label="Reviewed by">{select("reviewedBy", 180, reviewers.map((r) => ({ label: r.email ?? r.id, value: r.id })), "Anyone")}</Field>
+				<Field label="AOI in use">{select("aoiVersion", 150, AOI_VERSION_CHOICES, "Any AOI")}</Field>
 				<Field label="Frozen AOI">
 					{select("aoiFrozen", 110, [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], "Either")}
 				</Field>
