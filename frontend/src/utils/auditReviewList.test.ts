@@ -69,6 +69,7 @@ describe("filters", () => {
 		expect(only({ aoiVersion: "manual" })).toEqual([["aoi_version", "eq", "manual"]]);
 		expect(only({ aoiVersion: "aoi_segmentation_v1" })).toEqual([["aoi_version", "eq", "aoi_segmentation_v1"]]);
 		expect(only({ aoiVersion: "none" })).toEqual([["aoi_version", "is", "null"]]);
+		expect(only({ aoiVersion: "fallback" })).toEqual([["aoi_version", "eq", "fallback"]]);
 		expect(only({ reviewedBy: "u-1" })).toEqual([["reviewers", "cs", "{u-1}"]]);
 		expect(only({ id: " 3 " })).toEqual([["dataset_id", "eq", "3"]]);
 		// not a number: no dataset, not a failed request

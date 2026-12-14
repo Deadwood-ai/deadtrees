@@ -4,8 +4,9 @@ import { LockOutlined } from "@ant-design/icons";
 import type { IAuditDatasetResult } from "../../../types/auditChecks";
 import { useDatasetAOIVersions, usePickDatasetAOI } from "../../../hooks/useDatasetAudit";
 import { isAuditLeaseConflict } from "../../../hooks/useAuditLock";
-import { FROZEN_AOI_HELP, aoiVersionLabel, isManualAoi } from "../../../utils/aoiVersion";
+import { DEFAULT_AOI_NOTE, FROZEN_AOI_HELP, aoiVersionLabel } from "../../../utils/aoiVersion";
 import AuditAOICard from "../AuditAOICard";
+import AoiKindTag from "../AoiKindTag";
 
 const day = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "–");
 
@@ -70,13 +71,13 @@ export default function AoiStep({ datasetId, result, editor, pick }: AoiStepProp
 								</Tag>
 							</Tooltip>
 						)}
-						{isManualAoi(result.aoi_source) && <Tag color="purple" className="m-0">manual</Tag>}
+						<AoiKindTag source={result.aoi_source} fallback={result.aoi_fallback} />
 						{result.aoi_selected ? (
 							<Button size="small" type="link" className="px-1" disabled={locked} onClick={() => choose(null)}>
 								Unfreeze
 							</Button>
 						) : (
-							"Default: a manual AOI, else the newest model version's. Choosing one freezes it."
+							DEFAULT_AOI_NOTE
 						)}
 					</span>
 				)}

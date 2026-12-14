@@ -24,6 +24,7 @@ const RESULT_FIELDS: Record<keyof IAuditDatasetResult, true> = {
   aoi_id: true,
   aoi_selected: true,
   aoi_selected_at: true,
+  aoi_fallback: true,
   georef_status: true,
   georef_offset_m: true,
   georef_source: true,

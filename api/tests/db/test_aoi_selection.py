@@ -191,3 +191,58 @@ def test_the_list_filters_on_the_aoi_in_use(db):
 		).fetchall()
 	)
 	assert versions == {none: None, model: 'aoi_segmentation_v2', manual: 'manual', other: 'prediction'}
+
+
+def mark_fallback(db, aoi, reason='no_model_shown'):
+	db.execute('INSERT INTO public.v2_aoi_fallbacks(aoi_id,reason) VALUES (%s,%s)', (aoi, reason))
+
+
+def test_a_fallback_counts_only_without_a_model_aoi(db):
+	"""A manual AOI drawn without a model AOI ranks below every model version, above other
+	predictions, and below a reviewer's pick (DT-1682)."""
+	owner, auditor = create_user(db), create_user(db, can_audit=True)
+	dataset = create_dataset(db, owner)
+	restored = add_aoi(db, dataset, owner, 'ml_prediction', None, '2026-02-01')
+	fallback = add_aoi(db, dataset, owner, 'manual', None, '2025-12-01')
+	mark_fallback(db, fallback)
+	assert effective(db, dataset) == (fallback, False)
+
+	v1 = add_aoi(db, dataset, owner, 'ml_prediction', 'aoi_segmentation_v1', '2026-07-01')
+	assert effective(db, dataset) == (v1, False)
+	row = db.execute(
+		'SELECT o.aoi_fallback, l.aoi_version FROM audit.dataset_outcomes o JOIN audit.review_list l USING (dataset_id) WHERE dataset_id = %s',
+		(dataset,),
+	).fetchone()
+	assert row == (False, 'aoi_segmentation_v1')
+
+	act_as(db, auditor)
+	db.execute('INSERT INTO public.v2_aoi_selections(dataset_id,aoi_id) VALUES (%s,%s)', (dataset, fallback))
+	as_admin(db)
+	assert effective(db, dataset) == (fallback, True)
+	row = db.execute(
+		'SELECT o.aoi_fallback, l.aoi_version FROM audit.dataset_outcomes o JOIN audit.review_list l USING (dataset_id) WHERE dataset_id = %s',
+		(dataset,),
+	).fetchone()
+	assert row == (True, 'fallback')
+	assert restored != effective(db, dataset)[0]
+
+
+def test_tile_search_follows_a_fallback_giving_way(db):
+	owner = create_user(db)
+	dataset = create_dataset(db, owner)
+	far = {'type': 'MultiPolygon', 'coordinates': [[[[0, 0], [0, 0.01], [0.01, 0.01], [0, 0]]]]}
+	manual = db.execute(
+		"INSERT INTO public.v2_aois(dataset_id,user_id,geometry,source) VALUES (%s,%s,%s,'manual') RETURNING id",
+		(dataset, owner, json.dumps(far)),
+	).fetchone()[0]
+	add_aoi(db, dataset, owner, 'ml_prediction', 'aoi_segmentation_v2')
+	tile = db.execute(
+		'INSERT INTO public.v2_tile_embeddings(dataset_id,geometry,embedding,pixel_x0,pixel_y0,pixel_x1,pixel_y1) VALUES (%s, ST_MakeEnvelope(13.401,52.501,13.402,52.502,4326), array_fill(0, array[1024])::vector, 0, 0, 1, 1) RETURNING id',
+		(dataset,),
+	).fetchone()[0]
+	db.execute('SELECT public.recompute_tile_aoi_membership(%s)', (dataset,))
+	in_aoi = 'SELECT in_aoi FROM public.v2_tile_aoi_membership WHERE tile_id = %s'
+	assert db.execute(in_aoi, (tile,)).fetchone()[0] is False  # the far-away manual AOI counts
+
+	mark_fallback(db, manual)
+	assert db.execute(in_aoi, (tile,)).fetchone()[0] is True  # now the model's

@@ -3,6 +3,7 @@ import { LockOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
 import { isSortable, type IAuditListRow, type IDatasetPlace, type IListSort } from "../../../utils/auditReviewList";
 import { processingColumns } from "./processingColumns";
+import AoiKindTag from "../AoiKindTag";
 import {
 	REVIEW_ITEM_LABELS,
 	evaluationCell,
@@ -126,7 +127,7 @@ export function auditListColumns({
 				!row.result?.aoi_exists ? NONE : (
 					<span className="flex flex-wrap items-center gap-1 text-xs">
 						{isManualAoi(row.result.aoi_source) ? (
-							<Tag color="purple" className="m-0">manual</Tag>
+							<AoiKindTag source={row.result.aoi_source} fallback={row.result.aoi_fallback} />
 						) : (
 							aoiVersionLabel({ source: row.result.aoi_source, model_version: row.result.aoi_model_version })
 						)}
