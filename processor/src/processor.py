@@ -23,6 +23,7 @@ from .process_deadwood_segmentation import process_deadwood_segmentation
 from .process_treecover_segmentation import process_treecover_segmentation
 from .process_deadwood_treecover_combined_v2 import process_deadwood_treecover_combined_v2
 from .process_aoi_segmentation import process_aoi_segmentation
+from .aoi_segmentation.versions import V1 as AOI_V1, V2 as AOI_V2
 from .process_embeddings import process_embeddings
 from .process_doy_estimation import process_doy_estimation
 from .process_evaluation_gate import process_evaluation_gate
@@ -204,6 +205,7 @@ PIPELINE_STAGE_MAP = [
 		'is_combined_model_done',
 		'deadwood_treecover_combined_segmentation',
 	),
+	(TaskTypeEnum.aoi_v1, 'is_aoi_done', 'aoi_segmentation'),
 	(TaskTypeEnum.aoi_v2, 'is_aoi_done', 'aoi_segmentation'),
 	(TaskTypeEnum.embeddings_v1, 'is_embeddings_done', 'embedding_processing'),
 	(TaskTypeEnum.doy_estimation_v1, 'is_doy_estimation_done', 'doy_estimation'),
@@ -676,15 +678,17 @@ def process_task(task: QueueTask, token: str):
 					dataset_id=task.dataset_id,
 				)
 
-		# Generate the automatic AOI polygon if requested (runs before audit)
-		if TaskTypeEnum.aoi_v2 in task.task_types:
+		# Generate the automatic AOI polygon of each requested model version (runs before audit)
+		for aoi_version in (AOI_V1, AOI_V2):
+			if TaskTypeEnum(aoi_version.task_type) not in task.task_types:
+				continue
 			try:
 				token = refresh_processor_token(task, token)
 				logger.info(
-					'processing AOI segmentation',
+					f'processing AOI segmentation ({aoi_version.model_version})',
 					LogContext(category=LogCategory.AOI, dataset_id=task.dataset_id, user_id=task.user_id, token=token),
 				)
-				process_aoi_segmentation(task, token, settings.processing_path)
+				process_aoi_segmentation(aoi_version, task, token, settings.processing_path)
 			except Exception as e:
 				token = refresh_processor_token(task, token)
 				logger.error(

@@ -545,3 +545,47 @@ def test_restart_finishes_docker_cleanup_cut_short_by_a_kill(monkeypatch, tmp_pa
 
 	assert cleared == [84]
 	assert not (tmp_path / 'pending-docker-cleanup.json').exists()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('task_type', [TaskTypeEnum.aoi_v1, TaskTypeEnum.aoi_v2])
+def test_a_queued_aoi_version_runs_that_version(monkeypatch, task_type):
+	"""aoi_v1 runs the AOI model's v1 and aoi_v2 its v2, never one for the other (DT-1680)."""
+
+	class _Query:
+		def __getattr__(self, _name):
+			return lambda *args, **kwargs: self
+
+	class _FakeClient:
+		def table(self, _name):
+			return _Query()
+
+		def __enter__(self):
+			return self
+
+		def __exit__(self, *exc):
+			return False
+
+	ran = []
+	monkeypatch.setattr(processor_module, 'refresh_processor_token', lambda task, token=None: 'token')
+	monkeypatch.setattr(processor_module, 'login', lambda username, password: 'token')
+	monkeypatch.setattr(queue_runtime_module, 'use_client', lambda token: _FakeClient())
+	monkeypatch.setattr(processor_module, '_notify_processing_result_safely', lambda *args: None)
+	monkeypatch.setattr(processor_module, 'process_geotiff', lambda *args: None)
+	monkeypatch.setattr(
+		processor_module, 'process_aoi_segmentation', lambda version, *args: ran.append(version.task_type)
+	)
+	task = QueueTask(
+		id=1,
+		dataset_id=2,
+		user_id='u',
+		task_types=[TaskTypeEnum.geotiff, task_type],
+		priority=1,
+		is_processing=False,
+		claimed_by='worker-a',
+		current_position=1,
+	)
+
+	process_task(task, 'token')
+
+	assert ran == [task_type.value]

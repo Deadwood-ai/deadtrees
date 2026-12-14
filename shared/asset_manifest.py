@@ -3,7 +3,8 @@ from __future__ import annotations
 
 DEADWOOD_V1_MODEL_CHECKPOINT_NAME = 'segformer_b5_full_epoch_100.safetensors'
 COMBINED_MODEL_CHECKPOINT_NAME = 'ckpt_weighted_brownweight15_goldentestweight7.safetensors'
-AOI_MODEL_CHECKPOINT_NAME = 'b1_exp10_epoch15_outside_recall_balanced.safetensors'
+AOI_V1_MODEL_CHECKPOINT_NAME = 'b1_50epoch_best_macro_f1.safetensors'
+AOI_V2_MODEL_CHECKPOINT_NAME = 'b1_exp10_epoch15_outside_recall_balanced.safetensors'
 # acquisition-date model: two 5-seed ensembles (with / without Sentinel-2),
 # their calibration in manifest.json, and the frozen DINOv2 backbone. The
 # directory name is the model version stored with every estimate; v2 is not
@@ -76,12 +77,14 @@ def processor_model_checkpoint_specs(
 	specs = {
 		DEADWOOD_V1_MODEL_CHECKPOINT_NAME: (1000, ('_orig_mod.decoder.blocks.0.conv1.1.num_batches_tracked',)),
 		COMBINED_MODEL_CHECKPOINT_NAME: (600, ('model.decode_head.batch_norm.bias',)),
-		AOI_MODEL_CHECKPOINT_NAME: (200, ('model.decode_head.batch_norm.bias',)),
+		AOI_V1_MODEL_CHECKPOINT_NAME: (200, ('model.decode_head.batch_norm.bias',)),
+		AOI_V2_MODEL_CHECKPOINT_NAME: (200, ('model.decode_head.batch_norm.bias',)),
 	}
 	tasks = {
 		DEADWOOD_V1_MODEL_CHECKPOINT_NAME: 'deadwood_v1',
 		COMBINED_MODEL_CHECKPOINT_NAME: 'deadwood_treecover_combined_v2',
-		AOI_MODEL_CHECKPOINT_NAME: 'aoi_v2',
+		AOI_V1_MODEL_CHECKPOINT_NAME: 'aoi_v1',
+		AOI_V2_MODEL_CHECKPOINT_NAME: 'aoi_v2',
 	}
 	return {name: spec for name, spec in specs.items() if tasks[name] not in task_blacklist}
 

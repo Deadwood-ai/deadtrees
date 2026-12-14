@@ -1,10 +1,9 @@
 """Full-orthomosaic Area-of-Interest (AOI) inference.
 
-Ports the production OrthoAOI SegFormer-B1 model (v2: exp10 epoch 15, selected for
-outside-AOI recall) into the deadtrees processor. The model performs binary
-inside/outside-AOI classification and the pipeline returns the cleaned AOI
-polygons of an orthomosaic: every usable part of at least MIN_AOI_PART_AREA_M2,
-with the holes of at least that size (such as nodata gaps) kept.
+Ports the production OrthoAOI SegFormer-B1 models into the deadtrees processor. The
+model performs binary inside/outside-AOI classification and the pipeline returns
+the cleaned AOI polygons of an orthomosaic; what differs per model version
+(checkpoint, tiling, resampling, what the cleanup keeps) is in ../versions.py.
 
 Reuses the existing segmentation infrastructure:
 - `image_reprojector` to read the ortho in a metric (UTM) CRS so that the
@@ -34,6 +33,7 @@ from shapely.geometry import MultiPolygon, Polygon, shape
 from shapely.ops import unary_union
 from transformers import SegformerConfig, SegformerForSemanticSegmentation
 
+from processor.src.aoi_segmentation.versions import AoiModelVersion
 from processor.src.utils.inference_dataset import MASK_TIFF_LAYOUT, InferenceDataset, normalize_imagenet, predict_tiles
 from processor.src.utils.segmentation import (
 	filter_polygons_by_area,
@@ -46,25 +46,19 @@ from processor.src.utils.segmentation import (
 CLASS_OUTSIDE_AOI = 0
 CLASS_INSIDE_AOI = 1
 
-# The model was trained on 1024 px tiles, so it sees 1024 px inputs (TILE_SIZE) of
-# which the central 768 px are kept: a 128 px border on each side is cropped away.
-# This is the production package's 1024 px tile with 256 px overlap.
+# The models were trained on 1024 px tiles, so they see 1024 px inputs (TILE_SIZE); the
+# version's padding is the border cropped away on each side.
 TILE_SIZE = 1024
-PADDING = 128
 BATCH_SIZE = 2
 
-# The model expects a fixed 10 cm ground sampling distance, so every ortho is
+# The models expect a fixed 10 cm ground sampling distance, so every ortho is
 # resampled to exactly this resolution (both finer and coarser inputs) when
-# reprojected to its metric UTM CRS. Bilinearly, as in the package's evaluation:
-# nearest-neighbour input changed about 1.3% of the mask on a test crop.
+# reprojected to its metric UTM CRS.
 INFERENCE_RESOLUTION_M = 0.10
 
 # Polygon cleanup, in metres (we run inference in a metric UTM CRS). These
 # mirror config/evaluation/full_ortho_b1_50epoch_production.yml so the AOI shape
 # matches the output evaluated against expert annotations.
-# Mask components and holes below 2000 px at 10 cm are speckle (the package's
-# raster sieve, min_component_pixels).
-MIN_COMPONENT_AREA_M2 = 20.0
 POLYGON_OPENING_RADIUS_M = 5.0
 NEGATIVE_BUFFER_M = -1.5
 SIMPLIFY_TOLERANCE_M = 5.0
@@ -81,9 +75,6 @@ PROGRESS_LOG_FRACTION = 0.1
 # the shape within 20 cm while cutting the vertex count by ~1-2 orders of
 # magnitude (lighter storage and map rendering).
 FINAL_SIMPLIFY_TOLERANCE_M = 0.20
-# AOI parts and holes below this are dropped (min_polygon_area, min_hole_area).
-# Larger holes are kept: they are unusable areas such as nodata gaps.
-MIN_AOI_PART_AREA_M2 = 400.0
 
 
 def _build_model_config() -> SegformerConfig:
@@ -174,19 +165,31 @@ def _smooth_geometry(geometry, simplify_tolerance: float, chaikin_iterations: in
 	return smoothed if not smoothed.is_empty else geometry
 
 
-def cleanup_aoi_polygon(polygons: list[Polygon]) -> list[Polygon]:
+def _solid(geometry):
+	"""The largest part of ``geometry`` without its holes."""
+	parts = [part for part in shapely.get_parts(geometry) if isinstance(part, Polygon) and not part.is_empty]
+	return Polygon(max(parts, key=lambda part: part.area).exterior) if parts else Polygon()
+
+
+def cleanup_aoi_polygon(polygons: list[Polygon], version: AoiModelVersion) -> list[Polygon]:
 	"""Merge per-tile polygons into the cleaned production AOI parts.
 
 	Steps mirror the production package: union -> morphological opening to remove
 	narrow outward blobs -> inward buffer -> light smoothing clipped back to the
-	buffered geometry (non-expansive) -> thin vertices -> drop parts and holes
-	below MIN_AOI_PART_AREA_M2. Operates in the inference (UTM) CRS, so all
-	distances are metres.
+	buffered geometry (non-expansive) -> thin vertices. Then a version with
+	``min_part_area_m2`` keeps every part and hole of at least that area; one without
+	keeps a single solid polygon (the largest part, holes filled, also before the
+	opening). Operates in the inference (UTM) CRS, so all distances are metres.
 	"""
 	if not polygons:
 		return []
 
+	solid = version.min_part_area_m2 is None
 	geometry = unary_union(polygons)
+	if solid:
+		geometry = unary_union(
+			[Polygon(part.exterior) for part in shapely.get_parts(geometry) if isinstance(part, Polygon)]
+		)
 	if POLYGON_OPENING_RADIUS_M > 0:
 		opened = geometry.buffer(-POLYGON_OPENING_RADIUS_M).buffer(POLYGON_OPENING_RADIUS_M)
 		if not opened.is_empty:
@@ -202,6 +205,8 @@ def cleanup_aoi_polygon(polygons: list[Polygon]) -> list[Polygon]:
 	geometry = geometry.intersection(non_expansive_reference)
 	if not geometry.is_valid:
 		geometry = geometry.buffer(0)
+	if solid:
+		geometry = _solid(geometry)
 
 	# Thin the dense vertices the clip re-introduced; the 1.5 m inward buffer keeps
 	# the result inside the model mask despite this running after the clip.
@@ -212,7 +217,7 @@ def cleanup_aoi_polygon(polygons: list[Polygon]) -> list[Polygon]:
 
 	# The clip can leave lines or points next to the polygons; only polygons are AOI.
 	parts = [part for part in shapely.get_parts(geometry) if isinstance(part, Polygon) and not part.is_empty]
-	return filter_polygons_by_area(parts, MIN_AOI_PART_AREA_M2)
+	return parts if solid else filter_polygons_by_area(parts, version.min_part_area_m2)
 
 
 def polygonize_inside_aoi(mask_path: str, log: Callable[..., None]) -> list[Polygon]:
@@ -240,10 +245,11 @@ def polygonize_inside_aoi(mask_path: str, log: Callable[..., None]) -> list[Poly
 
 
 class AOIInference:
-	"""Runs the SegFormer-B1 AOI model and returns the cleaned AOI polygon(s)
-	in the CRS of the input orthomosaic."""
+	"""Runs one version of the SegFormer-B1 AOI model and returns the cleaned AOI
+	polygon(s)."""
 
-	def __init__(self, model_path: str):
+	def __init__(self, model_path: str, version: AoiModelVersion):
+		self.version = version
 		torch.set_float32_matmul_precision('high')
 		self.device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 		self.model = self._load_model(model_path)
@@ -285,10 +291,10 @@ class AOIInference:
 				input_tif,
 				min_res=INFERENCE_RESOLUTION_M,
 				max_res=INFERENCE_RESOLUTION_M,
-				resampling=Resampling.bilinear,
+				resampling=self.version.resampling,
 			),
 			tile_size=TILE_SIZE,
-			padding=PADDING,
+			padding=self.version.padding,
 		)
 		vrt_src = dataset.image_src
 
@@ -318,7 +324,12 @@ class AOIInference:
 				for done, (out_window, mask_arr) in enumerate(predicted, start=1):
 					dst_mask.write(mask_arr, 1, window=out_window)
 					if done % log_every == 0:
-						log('AOI tile progress', tiles_done=done, tiles=total_tiles, seconds=round(time.monotonic() - started))
+						log(
+							'AOI tile progress',
+							tiles_done=done,
+							tiles=total_tiles,
+							seconds=round(time.monotonic() - started),
+						)
 
 			src_crs = vrt_src.crs
 			vrt_src.close()
@@ -329,8 +340,8 @@ class AOIInference:
 			inside_polys = polygonize_inside_aoi(tmp_mask_path, log)
 			log('AOI mask polygonized', polygons=len(inside_polys), seconds=round(time.monotonic() - started))
 
-			inside_polys = filter_polygons_by_area(inside_polys, MIN_COMPONENT_AREA_M2)
-			cleaned = cleanup_aoi_polygon(inside_polys)
+			inside_polys = filter_polygons_by_area(inside_polys, self.version.min_component_area_m2)
+			cleaned = cleanup_aoi_polygon(inside_polys, self.version)
 			if not cleaned:
 				return []
 

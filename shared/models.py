@@ -8,7 +8,6 @@ from pydantic_settings import BaseSettings
 from rasterio.coords import BoundingBox
 
 from .asset_manifest import (
-	AOI_MODEL_CHECKPOINT_NAME,
 	COMBINED_MODEL_CHECKPOINT_NAME,
 	DEADWOOD_V1_MODEL_CHECKPOINT_NAME,
 )
@@ -56,16 +55,6 @@ TREECOVER_V1_MODEL_CONFIG = {
 	'module': 'treecover_segmentation_oam_tcd',
 	'checkpoint_name': 'restor/tcd-segformer-mit-b5',
 }
-
-# Automatic Area-of-Interest (AOI) segmentation model. Produces the coarse AOI
-# of an orthomosaic that an auditor reviews/edits before the dataset is
-# audited. SegFormer-B1, binary inside/outside-AOI classification.
-AOI_MODEL_MODULE = 'aoi_segmentation_v2'
-AOI_MODEL_CONFIG = {
-	'module': AOI_MODEL_MODULE,
-	'checkpoint_name': AOI_MODEL_CHECKPOINT_NAME,
-}
-
 
 DEFAULT_MODEL_PREFERENCES = {
 	LabelDataEnum.deadwood: dict(DEADWOOD_V1_MODEL_CONFIG),
@@ -134,11 +123,12 @@ class PredictionQualityEnum(str, Enum):
 	bad = 'bad'
 
 
-# Former names of a task type, still found in queue rows and logs. Each runs as its task type.
+# Former names of a task type, still found in queue rows and logs. Each runs as its task
+# type, which is the same model. A model version is never a former name of another: a
+# queued version always runs as that version (aoi_v1 runs v1).
 LEGACY_TASK_TYPE_NAMES = {
 	'deadwood': 'deadwood_v1',
 	'treecover': 'treecover_v1',
-	'aoi_v1': 'aoi_v2',  # the AOI model's second version (DT-1674)
 }
 
 
@@ -148,7 +138,8 @@ class TaskTypeEnum(str, Enum):
 	deadwood_v1 = 'deadwood_v1'  # Run deadwood segmentation
 	treecover_v1 = 'treecover_v1'  # Run tree cover segmentation
 	deadwood_treecover_combined_v2 = 'deadwood_treecover_combined_v2'  # Run combined deadwood+treecover segmentation
-	aoi_v2 = 'aoi_v2'  # Auto-generate the dataset area of interest (AOI) polygon
+	aoi_v1 = 'aoi_v1'  # Auto-generate the dataset area of interest (AOI) polygon, model v1
+	aoi_v2 = 'aoi_v2'  # The same with model v2 (separate parts, holes kept)
 	embeddings_v1 = 'embeddings_v1'  # Compute per-tile CLIP embeddings for open-vocab search
 	doy_estimation_v1 = 'doy_estimation_v1'  # Estimate the acquisition date (day-of-year distribution)
 	georef_check_v1 = 'georef_check_v1'  # Measure the georeferencing offset against satellite imagery
@@ -173,6 +164,7 @@ class TaskTypeEnum(str, Enum):
 			'deadwood_v1': 'Deadwood',
 			'treecover_v1': 'Tree Cover',
 			'deadwood_treecover_combined_v2': 'Deadwood+Treecover (v2)',
+			'aoi_v1': 'AOI (v1)',
 			'aoi_v2': 'AOI',
 			'embeddings_v1': 'Embeddings',
 			'doy_estimation_v1': 'Acquisition date',

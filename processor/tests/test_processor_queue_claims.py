@@ -641,6 +641,6 @@ def test_get_next_task_skips_tasks_below_min_priority(monkeypatch):
 
 
 def test_a_blacklisted_task_type_also_excludes_its_former_names(monkeypatch):
-	# a queue row from before the aoi_v2 rename still names aoi_v1 (DT-1674)
+	# a former name of the same model is excluded with it; another model version is not (DT-1680)
 	monkeypatch.setattr(settings, 'PROCESSOR_TASK_BLACKLIST', 'aoi_v2,deadwood_v1')
-	assert sorted(queue_runtime_module.get_task_blacklist()) == ['aoi_v1', 'aoi_v2', 'deadwood', 'deadwood_v1']
+	assert sorted(queue_runtime_module.get_task_blacklist()) == ['aoi_v2', 'deadwood', 'deadwood_v1']
