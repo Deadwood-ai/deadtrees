@@ -13,11 +13,12 @@ Each version is a processing stage and a model asset of the same name
 (`processor/src/georef_check/versions.py`); both write the dataset's one
 `v2_georef_checks` row, and its `model_version` and `rules_version` say which made it.
 
-- `georef_check_v2` (`romav2.0.1-ft1`, `georef-rules-v3`; DT-1661, DT-1667): new uploads run
-  it. RoMa v2 fine-tuned on drone orthophotos and their reference imagery, so it finds far
-  more matches where v1 found too few. Thresholds and the measurement are v1's. Rules v3
-  store a check only when every provider answered (see "Complete or retry") and leave out
-  MapTiler and Yandex; rules v2 had both and stored whatever answered.
+- `georef_check_v2` (`romav2.0.1-ft1`, `georef-rules-v4`; DT-1661, DT-1667, DT-1675): new
+  uploads run it. RoMa v2 fine-tuned on drone orthophotos and their reference imagery, so it
+  finds far more matches where v1 found too few. Thresholds and the measurement are v1's.
+  Rules v4 leave out the Esri Wayback captures. Rules v3 store a check only when every
+  provider answered (see "Complete or retry") and leave out MapTiler and Yandex; rules v2
+  had both and stored whatever answered.
 - `georef_check_v1` (`romav2.0.1`, `georef-rules-v1`): the released RoMa v2 weights.
   It stays runnable, for comparison or rollback, with today's providers and retries.
 
@@ -35,8 +36,6 @@ Each version is a processing stage and a model asset of the same name
    site is rendered onto the same grid, as XYZ/WMTS tiles or a single WMS or
    ArcGIS export of the extent:
    - Esri World Imagery (current), worldwide
-   - up to two older dated Esri Wayback captures: the one closest to the
-     flight date, then the oldest (the newest is what World Imagery shows)
    - keyless official or open services: every German
      state's DOP, SWISSIMAGE, basemap.at, IGN, PNOA, PDOK, ČÚZK, Geoportal PL,
      Flanders, Wallonia, Luxembourg, Estonia, Slovakia, Slovenia, Croatia,
@@ -71,16 +70,18 @@ Each version is a processing stage and a model asset of the same name
    estimates and the second agreeing group in 50, of about 2,600 it took part in;
    Yandex 7 and 21. Yandex's terms also allow its tiles only through its APIs.
 
+   Esri Wayback (up to two older dated captures per site) was dropped in rules v4
+   (DT-1675). Its yearly capture-date lookups timed out often enough to put off about
+   one check in eight (96 of 118 deferrals in two days), and it changed little: it
+   shares the Esri group with World Imagery and Clarity, which nearly always agree
+   with it. Of 795 rules-v3 estimates, it was the only agreeing Esri reference in 14,
+   and leaving it out would have lost 4 estimates.
+
    A provider with no tiles at the chosen zoom (HTTP 404, common above z18
-   outside cities for Esri Clarity and older Wayback releases) is
-   rendered up to two zoom levels lower. The Wayback capture dates come from
-   the release's metadata layer of that zoom, which answers nothing where the
-   release has no imagery at it; the lookup then also goes up to two zoom
-   levels lower, so an older capture is not lost (before, every release without
-   z19 imagery was dropped for small datasets).
+   outside cities for Esri Clarity) is rendered up to two zoom levels lower.
 
    Each provider is its own evidence group unless it serves the same imagery as
-   another (Wayback and Clarity with Esri). Only services with an open licence for
+   another (Clarity and the Alaska mosaic with Esri). Only services with an open licence for
    automated use are listed unmarked; Google's satellite tiles are refused to EEA
    accounts (Map Tiles API EEA terms) and its terms forbid analysing the
    imagery, so Google is not used. `scripts/check_georef_providers.py` renders
@@ -109,8 +110,8 @@ Each version is a processing stage and a model asset of the same name
    deciding references agree, so the dataset is Good or Poor, or they disagree
    or are unstable, so it is uncertain. The call is `strong` when
    all of these hold:
-   - at least 2 independent reference groups decide (Esri and its Wayback
-     captures count as one group)
+   - at least 2 independent reference groups decide (Esri and Clarity count as
+     one group)
    - at least 80% of the AOI is supported, and of its edges for a Good call
    - every p90 is at least 3 m away from 15 m
 
@@ -127,8 +128,7 @@ unless the imagery itself changed (DT-1667). Each provider ends one of three way
 - nothing here: a 404, a placeholder tile, a blank picture, a WMS exception or a 500.
   Every run sees the same, so the check counts it like any failed provider and goes on;
 - unavailable this time: a timeout, a lost connection, a 429, or a 502, 503 or 504, each
-  after one more try. A failed Wayback year lookup or catalog counts too, because the
-  missing year might hold the capture nearest the flight.
+  after one more try.
 
 With an unavailable provider the stage stops before matching (no GPU time), stores
 nothing, and queues itself again: a georeferencing-only task at priority 1 with a

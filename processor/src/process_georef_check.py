@@ -1,10 +1,10 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from shared.db import login, login_verified, use_client
 from shared.logger import logger
 from shared.logging import LogCategory, LogContext
-from shared.models import Cog, Dataset, QueueTask, StatusEnum
+from shared.models import Cog, QueueTask, StatusEnum
 from shared.retry import retry_on_transient_error
 from shared.settings import settings
 from shared.status import update_status
@@ -23,8 +23,8 @@ RETRY_DELAYS = (timedelta(hours=1), timedelta(hours=6), timedelta(hours=24), tim
 def process_georef_check(version: CheckVersion, task: QueueTask, token: str, temp_dir: Path):
 	"""Measure the georeferencing offset for the audit's georeferencing check.
 
-	Matches the dataset's COG (inside its AOI) against Esri World Imagery, its
-	dated Wayback captures and any keyed provider, and stores the per-reference
+	Matches the dataset's COG (inside its AOI) against Esri World Imagery and the
+	other providers covering the site, and stores the per-reference
 	evidence and the Good/Poor/uncertain call in v2_georef_checks. The audit
 	reads its georeferencing output from that row; this stage writes nothing else.
 	Every version writes the same row, so the last check run replaces the earlier.
@@ -49,7 +49,7 @@ def process_georef_check(version: CheckVersion, task: QueueTask, token: str, tem
 		)
 
 	try:
-		dataset, cog, aoi = _fetch_inputs(token, task.dataset_id)
+		cog, aoi = _fetch_inputs(token, task.dataset_id)
 	except Exception as e:
 		logger.error('Failed to fetch georeferencing-check inputs', ctx({'error': str(e)}))
 		raise DatasetError(f'Error fetching dataset: {e}', dataset_id=task.dataset_id, task_id=task.id)
@@ -58,7 +58,7 @@ def process_georef_check(version: CheckVersion, task: QueueTask, token: str, tem
 	try:
 		cog_path = _local_cog(cog, Path(temp_dir), token, task.dataset_id, ctx())
 		try:
-			check = run_georef_check(version, str(cog_path), aoi, flight_date(dataset))
+			check = run_georef_check(version, str(cog_path), aoi)
 		except ReferencesUnavailable as e:
 			token = login(settings.PROCESSOR_USERNAME, settings.PROCESSOR_PASSWORD)
 			if task.attempt < len(RETRY_DELAYS):
@@ -102,23 +102,10 @@ def process_georef_check(version: CheckVersion, task: QueueTask, token: str, tem
 		raise ProcessingError(str(e), task_type='georef_check', task_id=task.id, dataset_id=task.dataset_id)
 
 
-def flight_date(dataset: Dataset) -> date | None:
-	"""The recorded flight date, mid-month or mid-year when less precise; it picks
-	the Wayback capture closest in time."""
-	if not dataset.aquisition_year:
-		return None
-	return date(
-		dataset.aquisition_year,
-		dataset.aquisition_month or 7,
-		dataset.aquisition_day or (15 if dataset.aquisition_month else 1),
-	)
-
-
 @retry_on_transient_error
 def _fetch_inputs(token: str, dataset_id: int):
 	"""Reads only, so a brief network or DNS failure is retried."""
 	with use_client(token) as client:
-		dataset = Dataset(**client.table(settings.datasets_table).select('*').eq('id', dataset_id).execute().data[0])
 		cogs = client.table(settings.cogs_table).select('*').eq('dataset_id', dataset_id).execute().data
 		aois = (
 			client.table(settings.aois_table)
@@ -129,7 +116,7 @@ def _fetch_inputs(token: str, dataset_id: int):
 		)
 	if not cogs:
 		raise ValueError('dataset has no COG; run the cog stage first')
-	return dataset, Cog(**cogs[0]), select_aoi(aois)
+	return Cog(**cogs[0]), select_aoi(aois)
 
 
 def unavailable_row(dataset_id: int, version: CheckVersion, errors: dict) -> dict:

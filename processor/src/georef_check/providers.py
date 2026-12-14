@@ -71,4 +71,3 @@ def _load() -> tuple[Provider, ...]:
 
 
 REGISTRY: tuple[Provider, ...] = _load()
-ESRI = next(p for p in REGISTRY if p.name == 'esri')

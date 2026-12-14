@@ -1,4 +1,3 @@
-from datetime import date
 from types import SimpleNamespace
 
 import numpy as np
@@ -13,9 +12,8 @@ from processor.src.georef_check.evidence import (
 	footprint_samples,
 	measure_reference,
 )
-from processor.src.georef_check.references import pick_wayback
 from processor.src.georef_check.versions import V1, V2
-from processor.src.process_georef_check import check_row, flight_date
+from processor.src.process_georef_check import check_row
 
 # a 1400 x 1000 px grid of 0.1 m pixels near Freiburg (EPSG:3857 metres; ~0.066 m on the ground)
 GRID = Grid((870000.0, 6100000.0, 870140.0, 6100100.0), 1400, 1000)
@@ -74,7 +72,7 @@ def test_matches_clustered_in_one_corner_do_not_qualify():
 def _ref(provider, vote, p90, support=0.95, edge=0.95):
 	return ReferenceEvidence(
 		provider,
-		'esri' if provider.startswith('wayback') or provider == 'esri' else provider,
+		'esri' if provider in ('esri', 'esri-clarity') else provider,
 		vote=vote,
 		p90_m=p90,
 		support=support,
@@ -85,9 +83,9 @@ def _ref(provider, vote, p90, support=0.95, edge=0.95):
 
 
 @pytest.mark.unit
-def test_independent_agreeing_references_are_strong_and_a_wayback_capture_is_not_independent_of_esri():
+def test_independent_agreeing_references_are_strong_and_clarity_is_not_independent_of_esri():
 	assert combine([_ref('esri', 'good', 3.0), _ref('google', 'good', 4.0)]).evidence_level == 'strong'
-	same_family = combine([_ref('esri', 'good', 3.0), _ref('wayback-123', 'good', 4.0)])
+	same_family = combine([_ref('esri', 'good', 3.0), _ref('esri-clarity', 'good', 4.0)])
 	assert (same_family.decision, same_family.evidence_level, same_family.groups) == ('good', 'qualified', 1)
 
 
@@ -121,36 +119,6 @@ def test_low_support_reference_qualifies_but_does_not_decide():
 	scores[~keep] = 0.0
 	e = measure_reference('esri', 'esri', a, b, scores, footprint, edge, GRID)
 	assert e.support < 0.30 and not e.decides
-
-
-@pytest.mark.unit
-def test_wayback_skips_the_current_imagery_and_prefers_the_capture_closest_to_the_flight():
-	captures = [
-		{'release': 9, 'capture_date': '2024-05-01'},
-		{'release': 8, 'capture_date': '2021-06-10'},
-		{'release': 7, 'capture_date': '2021-06-10'},  # same imagery in an older release
-		{'release': 6, 'capture_date': '2018-07-01'},
-		{'release': 5, 'capture_date': None},
-	]
-	# release 9 is what Esri World Imagery shows today
-	assert [c['release'] for c in pick_wayback(captures, date(2021, 7, 1))] == [8, 6]
-	assert [c['release'] for c in pick_wayback(captures, None)] == [6, 8]
-	assert pick_wayback([{'release': 9, 'capture_date': '2024-05-01'}], None) == []
-	assert pick_wayback([{'release': 1, 'capture_date': None}], None) == []
-
-
-@pytest.mark.unit
-def test_flight_date_falls_back_to_mid_month_or_july():
-	assert flight_date(SimpleNamespace(aquisition_year=2023, aquisition_month=5, aquisition_day=20)) == date(
-		2023, 5, 20
-	)
-	assert flight_date(SimpleNamespace(aquisition_year=2023, aquisition_month=5, aquisition_day=None)) == date(
-		2023, 5, 15
-	)
-	assert flight_date(SimpleNamespace(aquisition_year=2023, aquisition_month=None, aquisition_day=None)) == date(
-		2023, 7, 1
-	)
-	assert flight_date(SimpleNamespace(aquisition_year=None, aquisition_month=None, aquisition_day=None)) is None
 
 
 def _check(decision, level, p90=3.0):
@@ -223,14 +191,14 @@ def _shifted(shift_m, confident=True):
 @pytest.mark.unit
 def test_an_uncertain_first_pass_is_retried_inside_the_aoi_and_kept_only_if_it_decides(monkeypatch):
 	check, calls = _patch_check(monkeypatch, 48.0, ['esri'], first=_shifted(4.0, confident=False), retry=_shifted(4.0))
-	result = check.run_georef_check(V1, 'cog.tif', {'type': 'Polygon'}, None)
+	result = check.run_georef_check(V1, 'cog.tif', {'type': 'Polygon'})
 	assert calls == [False, True]
 	assert (result.decision, result.details['aoi_masked_retry']) == ('good', True)
 
 	check, calls = _patch_check(
 		monkeypatch, 48.0, ['esri'], first=_shifted(4.0, confident=False), retry=_shifted(4.0, confident=False)
 	)
-	result = check.run_georef_check(V1, 'cog.tif', {'type': 'Polygon'}, None)
+	result = check.run_georef_check(V1, 'cog.tif', {'type': 'Polygon'})
 	assert (result.decision, result.details['aoi_masked_retry']) == ('uncertain', False)
 
 
@@ -238,13 +206,13 @@ def test_an_uncertain_first_pass_is_retried_inside_the_aoi_and_kept_only_if_it_d
 def test_lost_coordinates_need_fetched_references_that_match_nothing_on_the_null_line(monkeypatch):
 	nothing = _shifted(0.0, confident=False)
 	check, _ = _patch_check(monkeypatch, 0.0, ['esri'], first=nothing, retry=nothing)
-	assert (check.run_georef_check(V1, 'cog.tif', None, None).assessment.evidence_level) == 'gross'
+	assert (check.run_georef_check(V1, 'cog.tif', None).assessment.evidence_level) == 'gross'
 	# a provider outage on the equator is not evidence of lost coordinates
 	check, _ = _patch_check(monkeypatch, 0.0, [], first=nothing, retry=nothing)
-	assert check.run_georef_check(V1, 'cog.tif', None, None).decision == 'uncertain'
+	assert check.run_georef_check(V1, 'cog.tif', None).decision == 'uncertain'
 	# nor is unmatched imagery a few kilometres from the equator (closed tropical canopy)
 	check, _ = _patch_check(monkeypatch, 0.03, ['esri'], first=nothing, retry=nothing)
-	assert check.run_georef_check(V1, 'cog.tif', None, None).decision == 'uncertain'
+	assert check.run_georef_check(V1, 'cog.tif', None).decision == 'uncertain'
 
 
 @pytest.fixture
@@ -361,77 +329,6 @@ def test_missing_tiles_retry_up_to_two_zooms_lower():
 	assert z == 16 and image.shape == (100, 140, 3) and sorted(set(asked), reverse=True) == [17, 16]
 	with pytest.raises(MissingTile):
 		mosaic(grid, lambda z, x, y: (str(z), None), 19, Session(top=14))
-
-
-@pytest.mark.unit
-def test_wayback_lookup_runs_beside_the_providers_and_keeps_the_reference_order(monkeypatch):
-	import threading
-
-	from processor.src.georef_check import references
-	from processor.src.georef_check.providers import Provider
-
-	looked_up = threading.Event()
-	providers = [Provider(f'p{i}', f'g{i}', 'xyz', f'https://tiles.example/{i}/{{z}}/{{x}}/{{y}}') for i in range(3)]
-	captures = [
-		{'release': 1, 'capture_date': '2015-06-01', 'zoom': 18},
-		{'release': 2, 'capture_date': '2019-06-01', 'zoom': 19},
-		{'release': 3, 'capture_date': '2023-06-01', 'zoom': 19},
-	]
-	zooms = {}
-
-	def render(grid, provider, session):
-		# The slow Wayback lookup must not wait for the provider tiles.
-		if not provider.name.startswith('wayback') and not looked_up.wait(timeout=10):
-			raise RuntimeError('wayback lookup did not run beside the providers')
-		zooms[provider.name] = provider.max_zoom
-		return np.random.default_rng(len(provider.name)).integers(0, 255, (4, 4, 3), dtype=np.uint8), 17
-
-	def wayback_captures(lon, lat, zoom, session):
-		looked_up.set()
-		return captures
-
-	monkeypatch.setattr(references, 'applicable', lambda lon, lat: providers)
-	monkeypatch.setattr(references, '_render', render)
-	monkeypatch.setattr(references, 'wayback_captures', wayback_captures)
-
-	refs, errors = references.fetch_references(GRID, (7.85, 47.99), date(2018, 7, 1))
-
-	assert errors == {}
-	assert [r.provider for r in refs] == ['p0', 'p1', 'p2', 'wayback-2', 'wayback-1']
-	# a capture's tiles start at the zoom its date was found at
-	assert (zooms['wayback-1'], zooms['wayback-2']) == (18, 19)
-
-
-@pytest.mark.unit
-def test_a_wayback_release_without_imagery_at_the_zoom_is_dated_up_to_two_zooms_lower():
-	from processor.src.georef_check.references import WAYBACK_CONFIG, wayback_captures
-
-	# the metadata layer of a zoom answers only where the release has imagery at it
-	top = {'old': 17, 'mid': 18, 'new': 19, 'coarse': 16}
-	asked = []
-
-	class Session:
-		def get(self, url, params=None, timeout=None):
-			if url == WAYBACK_CONFIG:
-				catalog = {
-					str(i): {'itemTitle': f'World Imagery (Wayback {year}-06-01)', 'metadataLayerUrl': name}
-					for i, (name, year) in enumerate([('old', 2014), ('mid', 2017), ('new', 2021), ('coarse', 2023)])
-				}
-				return SimpleNamespace(status_code=200, json=lambda: catalog)
-			name, layer = url.split('/')[0], int(url.split('/')[1])
-			z = 23 - layer
-			asked.append((name, z))
-			features = [{'attributes': {'SRC_DATE2': 1_500_000_000_000 + top[name]}}] if z <= top[name] else []
-			return SimpleNamespace(status_code=200, json=lambda: {'features': features})
-
-	captures = {c['release']: c for c in wayback_captures(7.85, 47.99, 19, Session())}
-	assert [(captures[i]['zoom'], captures[i]['capture_date'] is not None) for i in range(4)] == [
-		(17, True),
-		(18, True),
-		(19, True),
-		(None, False),  # nothing within two zooms: no capture, as before
-	]
-	assert sorted(z for name, z in asked if name == 'coarse') == [17, 18, 19]
 
 
 @pytest.mark.unit
@@ -598,30 +495,6 @@ def test_a_wms_service_exception_names_its_code(monkeypatch):
 
 
 @pytest.mark.unit
-def test_a_failed_wayback_year_leaves_the_other_years():
-	import requests
-
-	from processor.src.georef_check.references import WAYBACK_CONFIG, wayback_captures
-
-	class Session:
-		def get(self, url, params=None, timeout=None):
-			if url == WAYBACK_CONFIG:
-				catalog = {
-					str(i): {'itemTitle': f'World Imagery (Wayback {year}-06-01)', 'metadataLayerUrl': name}
-					for i, (name, year) in enumerate([('slow', 2016), ('fine', 2020)])
-				}
-				return SimpleNamespace(status_code=200, json=lambda: catalog)
-			if url.startswith('slow'):
-				raise requests.ReadTimeout()
-			return SimpleNamespace(status_code=200, json=lambda: {'features': [{'attributes': {'SRC_DATE2': 1.5e12}}]})
-
-	captures = {c['release']: c for c in wayback_captures(7.85, 47.99, 19, Session())}
-	assert captures[0] == {'release': 0, 'capture_date': None, 'zoom': None, 'error': 'ReadTimeout'}
-	assert captures[1]['capture_date'] is not None
-
-
-
-@pytest.mark.unit
 def test_an_unavailable_provider_leaves_the_references_incomplete_and_a_failed_one_does_not(monkeypatch):
 	import requests
 
@@ -641,14 +514,13 @@ def test_an_unavailable_provider_leaves_the_references_incomplete_and_a_failed_o
 		return answer()
 
 	monkeypatch.setattr(references, '_render', render)
-	monkeypatch.setattr(references, 'wayback_captures', lambda lon, lat, zoom, session: [])
 
 	def providers(*names):
 		chosen = [Provider(n, n, 'xyz', f'https://tiles.example/{n}/{{z}}/{{x}}/{{y}}') for n in names]
 		monkeypatch.setattr(references, 'applicable', lambda lon, lat: chosen)
 
 	providers('fine', 'broken', 'erroring')
-	refs, errors = references.fetch_references(GRID, (7.85, 47.99), None)
+	refs, errors = references.fetch_references(GRID, (7.85, 47.99))
 	assert [r.provider for r in refs] == ['fine']
 	assert errors == {'broken': 'MissingTile: tile HTTP 404', 'erroring': 'RuntimeError: render HTTP 500 text/html'}
 
@@ -659,7 +531,7 @@ def test_an_unavailable_provider_leaves_the_references_incomplete_and_a_failed_o
 		answers['slow'] = unavailable
 		providers('fine', 'slow')
 		with pytest.raises(references.ReferencesUnavailable) as raised:
-			references.fetch_references(GRID, (7.85, 47.99), None)
+			references.fetch_references(GRID, (7.85, 47.99))
 		assert raised.value.errors == {'slow': error}
 
 
@@ -684,32 +556,6 @@ def test_a_gateway_error_or_429_after_the_retry_makes_the_provider_unavailable()
 	assert not isinstance(raised.value, references.Unavailable)
 
 
-@pytest.mark.unit
-def test_a_failed_wayback_year_or_catalog_leaves_the_references_incomplete(monkeypatch):
-	from processor.src.georef_check import references
-
-	monkeypatch.setattr(references, 'applicable', lambda lon, lat: [])
-	monkeypatch.setattr(
-		references,
-		'wayback_captures',
-		lambda lon, lat, zoom, session: [
-			{'release': 1, 'capture_date': '2015-06-01', 'zoom': 18},
-			{'release': 2, 'capture_date': None, 'zoom': None, 'error': 'ReadTimeout'},
-		],
-	)
-	with pytest.raises(references.ReferencesUnavailable) as raised:
-		references.fetch_references(GRID, (7.85, 47.99), None)
-	assert raised.value.errors == {'wayback': '1 of 2 capture lookups failed: ReadTimeout'}
-
-	def no_catalog(lon, lat, zoom, session):
-		raise ValueError('not json')
-
-	monkeypatch.setattr(references, 'wayback_captures', no_catalog)
-	with pytest.raises(references.ReferencesUnavailable) as raised:
-		references.fetch_references(GRID, (7.85, 47.99), None)
-	assert raised.value.errors == {'wayback': 'catalog ValueError'}
-
-
 @pytest.fixture
 def stage_without_db(monkeypatch):
 	"""process_georef_check with its database and storage calls recorded instead of made."""
@@ -718,9 +564,7 @@ def stage_without_db(monkeypatch):
 	calls = []
 	monkeypatch.setattr(stage, 'login_verified', lambda *a: ('token', SimpleNamespace(id='processor')))
 	monkeypatch.setattr(stage, 'login', lambda *a: 'token')
-	monkeypatch.setattr(
-		stage, '_fetch_inputs', lambda token, dataset_id: (SimpleNamespace(aquisition_year=None), None, None)
-	)
+	monkeypatch.setattr(stage, '_fetch_inputs', lambda token, dataset_id: (None, None))
 	monkeypatch.setattr(stage, '_local_cog', lambda *a: 'cog.tif')
 	monkeypatch.setattr(stage, 'update_status', lambda token, **kw: calls.append(('status', kw)))
 	monkeypatch.setattr(stage, '_store', lambda token, task, row: calls.append(('store', row)))
@@ -732,7 +576,7 @@ def stage_without_db(monkeypatch):
 	def unavailable(*a):
 		from processor.src.georef_check.references import ReferencesUnavailable
 
-		raise ReferencesUnavailable({'wayback': 'catalog ReadTimeout'})
+		raise ReferencesUnavailable({'esri': 'ReadTimeout'})
 
 	monkeypatch.setattr('processor.src.georef_check.check.run_georef_check', unavailable)
 	return stage, calls
@@ -765,5 +609,5 @@ def test_after_the_last_retry_the_check_is_stored_as_unavailable(stage_without_d
 	row = calls[1][1]
 	assert (row['decision'], row['evidence_level'], row['reason']) == ('unavailable', 'unavailable', 'references_unavailable')
 	assert (row['model_version'], row['rules_version']) == (V2.model_version, V2.rules_version)
-	assert row['reference_errors'] == {'wayback': 'catalog ReadTimeout'}
+	assert row['reference_errors'] == {'esri': 'ReadTimeout'}
 	assert calls[2][1]['is_georef_check_done'] is True

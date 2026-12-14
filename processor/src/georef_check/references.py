@@ -3,8 +3,8 @@
 Providers come from the registry in providers.py. XYZ tiles covering the grid's
 EPSG:3857 bounds are mosaicked at the coarsest zoom that still resolves the grid
 (capped by a tile budget) and resampled onto the grid; WMS and ArcGIS export
-services render the grid extent directly. Dated Esri Wayback captures are added
-per site. Keyed providers are used only when their key is set.
+services render the grid extent directly. Keyed providers are used only when their
+key is set.
 
 A provider either answers (with imagery, or with nothing for this place: a 404, a
 placeholder tile or a blank picture, which every run sees the same) or is
@@ -22,7 +22,6 @@ import math
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
 
 import numpy as np
 import requests
@@ -31,19 +30,14 @@ from PIL import Image
 from shared.settings import settings
 
 from .evidence import Grid
-from .providers import ESRI, REGISTRY, Provider
+from .providers import REGISTRY, Provider
 
 WORLD = 40075016.68557849
 TILE_BUDGET = 45
-# Esri Clarity, older Wayback releases and others have no tiles above z18
-# in many rural areas and answer 404; the mosaic and the Wayback date lookup then
-# retry this many zoom levels lower
+# Esri Clarity and others have no tiles above z18 in many rural areas and
+# answer 404; the mosaic then retries this many zoom levels lower
 MISSING_TILE_FALLBACK = 2
 USER_AGENT = 'DeadTrees-georeferencing-check/1.0 (+https://deadtrees.earth)'
-WAYBACK_CONFIG = 'https://s3-us-west-2.amazonaws.com/config.maptiles.arcgis.com/waybackconfig.json'
-WAYBACK_TILES = (
-	'https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{release}/{z}/{y}/{x}'
-)
 # Where Esri World Imagery has no picture at a zoom, it answers 200 with this grey "Map data
 # not yet available" JPEG (frontend/src/utils/imageryTileFallback.ts); Bing answers with its
 # own empty tile and the header X-VE-Tile-Info: no-tile. Both are missing tiles.
@@ -57,11 +51,10 @@ TRANSIENT_STATUS = frozenset({429, 502, 503, 504})
 
 @dataclass
 class Reference:
-	provider: str  # registry name, or wayback-<release>
+	provider: str  # registry name
 	group: str  # evidence group (providers.py)
 	image: np.ndarray  # (H, W, 3) uint8 on the drone grid
 	zoom: int | None = None  # XYZ zoom used; None for WMS/ArcGIS exports
-	capture_date: str | None = None  # Wayback: the imagery's acquisition date
 	viewer: dict | None = None  # keyless service description the audit viewer can show
 
 
@@ -187,78 +180,6 @@ def _blank(image: np.ndarray) -> bool:
 	return float(np.max(image.reshape(-1, 3).std(axis=0))) < 2
 
 
-def wayback_captures(lon: float, lat: float, zoom: int, session: requests.Session) -> list[dict]:
-	"""The capture date at the point in the last Wayback release of every year, and the
-	zoom it was found at.
-
-	Walking every release through the tilemap service took ~100 s per dataset on
-	the slow archive host; one metadata query per year, in parallel, takes a few
-	seconds and still finds each distinct capture. Older releases often have no
-	imagery at the drone image's zoom (z19 outside cities): their metadata layer
-	answers nothing there, so the lookup asks up to MISSING_TILE_FALLBACK zooms
-	lower, as the mosaic does for missing tiles. A year whose lookup still fails after
-	one retry carries the error and no date."""
-	catalog = _get(session, WAYBACK_CONFIG, timeout=30).json()
-	yearly: dict[str, dict] = {}
-	for release, item in catalog.items():
-		released = item['itemTitle'].split('Wayback ')[-1].rstrip(')')
-		if released >= yearly.get(released[:4], {}).get('released', ''):
-			yearly[released[:4]] = {'release': int(release), 'released': released, 'metadata': item['metadataLayerUrl']}
-	point = f'{{"spatialReference":{{"wkid":4326}},"x":{lon},"y":{lat}}}'
-
-	def captured_at(item, z: int) -> str | None:
-		# one metadata layer per zoom: layer 0 is z23
-		meta = _get(
-			session,
-			item['metadata'] + f'/{23 - z}/query',
-			params={
-				'f': 'json',
-				'where': '1=1',
-				'outFields': 'SRC_DATE2',
-				'geometry': point,
-				'geometryType': 'esriGeometryPoint',
-				'spatialRel': 'esriSpatialRelIntersects',
-				'returnGeometry': 'false',
-			},
-			timeout=30,
-		).json()
-		ms = ((meta.get('features') or [{}])[0].get('attributes') or {}).get('SRC_DATE2')
-		return datetime.fromtimestamp(ms / 1000, timezone.utc).date().isoformat() if ms else None
-
-	def capture(item):
-		try:
-			for z in range(zoom, max(zoom - MISSING_TILE_FALLBACK, 0) - 1, -1):
-				captured = captured_at(item, z)
-				if captured:
-					return {'release': item['release'], 'capture_date': captured, 'zoom': z}
-		except (requests.RequestException, ValueError) as e:
-			return {'release': item['release'], 'capture_date': None, 'zoom': None, 'error': type(e).__name__}
-		return {'release': item['release'], 'capture_date': None, 'zoom': None}
-
-	with ThreadPoolExecutor(max_workers=6) as pool:
-		captures = list(pool.map(capture, sorted(yearly.values(), key=lambda i: i['released'], reverse=True)))
-	return captures
-
-
-def pick_wayback(captures: list[dict], flight: date | None, n: int = 2) -> list[dict]:
-	"""Older dated captures than the current imagery (which Esri World Imagery
-	already shows): the one closest to the flight date, then the oldest."""
-	dated = {}
-	for c in captures:
-		if c['capture_date'] and c['capture_date'] not in dated:
-			dated[c['capture_date']] = c
-	older = sorted(dated.values(), key=lambda c: c['capture_date'])[:-1]
-	chosen = []
-	if flight and older:
-		chosen.append(min(older, key=lambda c: abs((date.fromisoformat(c['capture_date']) - flight).days)))
-	for c in older:
-		if len(chosen) >= n:
-			break
-		if c not in chosen:
-			chosen.append(c)
-	return chosen
-
-
 def _render(grid: Grid, provider: Provider, session: requests.Session) -> tuple[np.ndarray, int | None]:
 	"""The provider's imagery on `grid`, and the XYZ zoom used (None for renders)."""
 	key = getattr(settings, provider.key_setting) if provider.key_setting else None
@@ -346,15 +267,13 @@ def applicable(lon: float, lat: float) -> list[Provider]:
 	]
 
 
-def fetch_references(
-	grid: Grid, centre_lonlat: tuple[float, float], flight: date | None
-) -> tuple[list[Reference], dict]:
+def fetch_references(grid: Grid, centre_lonlat: tuple[float, float]) -> tuple[list[Reference], dict]:
 	"""All references, plus {provider: error} for the ones that have none here or failed.
-	Raises ReferencesUnavailable when a provider (or a Wayback lookup) was unavailable."""
+	Raises ReferencesUnavailable when a provider was unavailable."""
 	session = _session()
 	refs, errors, unavailable = [], {}, {}
 
-	def add(provider: Provider, capture_date=None):
+	def add(provider: Provider):
 		try:
 			image, z = _render(grid, provider, session)
 		except Exception as e:  # one provider failing must not fail the check
@@ -364,43 +283,13 @@ def fetch_references(
 		if _blank(image):
 			errors[provider.name] = 'blank imagery'
 			return
-		refs.append(Reference(provider.name, provider.group, image, z, capture_date, _viewer(provider)))
-
-	def add_wayback():
-		try:
-			zoom = _zoom_and_tiles(grid, 19)[0]
-			captures = wayback_captures(*centre_lonlat, zoom, session)
-			failed = [c['error'] for c in captures if c.get('error')]
-			if failed:
-				# a failed year might hold the capture nearest the flight
-				unavailable['wayback'] = f'{len(failed)} of {len(captures)} capture lookups failed: {failed[0]}'
-				return
-			for c in pick_wayback(captures, flight):
-				add(
-					Provider(
-						f'wayback-{c["release"]}',
-						ESRI.group,
-						'xyz',
-						WAYBACK_TILES.replace('{release}', str(c['release'])),
-						# where the release has imagery: no failed mosaic at the zoom above
-						max_zoom=c['zoom'],
-						attribution=ESRI.attribution,
-					),
-					c['capture_date'],
-				)
-		except Exception as e:
-			# the release catalog: without it there are no captures
-			unavailable['wayback'] = f'catalog {type(e).__name__}'
+		refs.append(Reference(provider.name, provider.group, image, z, _viewer(provider)))
 
 	providers = applicable(*centre_lonlat)
-	# The Wayback lookup waits seconds per query on its archive host; it runs beside the
-	# other providers, adding its captures one after the other so their order is kept.
-	with ThreadPoolExecutor(max_workers=1) as wayback, ThreadPoolExecutor(max_workers=4) as pool:
-		wayback_done = wayback.submit(add_wayback)
+	with ThreadPoolExecutor(max_workers=4) as pool:
 		list(pool.map(add, providers))
-		wayback_done.result()
 	if unavailable:
 		raise ReferencesUnavailable(unavailable)
 	order = {p.name: i for i, p in enumerate(providers)}
-	refs.sort(key=lambda r: order.get(r.provider, len(order)))
+	refs.sort(key=lambda r: order[r.provider])
 	return refs, errors
