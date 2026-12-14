@@ -55,6 +55,8 @@ COG_PATTERN_V2 = re.compile(
 COG_PATTERN_V5 = re.compile(
 	r"run_v5001_v5000_no_early_stop_fold_None_checkpoint_19_(deadwood|forest)_(\d{4})\.cog\.tif"
 )
+# The day of year each v5 processing block was predicted for (same every year).
+INFERENCE_DAY_OF_YEAR_COG_V5 = "run_v5001_v5000_no_early_stop_fold_None_checkpoint_19_inference_day_of_year.cog.tif"
 
 
 # --- Request / Response Models ---
@@ -100,6 +102,13 @@ class CoverageBounds(BaseModel):
 	max_lat: float
 
 
+class InferenceDayOfYear(BaseModel):
+	"""Days of year (1-366) the maps were predicted for inside the polygon."""
+	min: int
+	median: int = Field(..., description="Median over the polygon's pixels")
+	max: int
+
+
 class PolygonStatsResponse(BaseModel):
 	"""Response with time-series statistics."""
 	polygon_area_km2: float = Field(..., description="Geodesic area of the polygon in km²")
@@ -108,6 +117,9 @@ class PolygonStatsResponse(BaseModel):
 	available_years: list[int] = Field(..., description="Years with data")
 	stats: list[YearStats] = Field(..., description="Per-year statistics")
 	coverage_bounds: Optional[CoverageBounds] = Field(None, description="Geographic bounds of available data")
+	inference_day_of_year: Optional[InferenceDayOfYear] = Field(
+		None, description="Prediction dates inside the polygon; only for model versions that have them"
+	)
 
 
 # --- Utility functions ---
@@ -232,6 +244,17 @@ def compute_stats_for_cog(
 			mean_pct=mean_pct,
 			valid_count=valid_count,
 		)
+
+
+def compute_inference_day_of_year(cog_path: Path, polygon_3857: dict) -> Optional[InferenceDayOfYear]:
+	"""Summarise the prediction dates inside a polygon; None when it has none."""
+	with rasterio.open(str(cog_path)) as src:
+		# all_touched: the date pixels are coarse, so a small polygon may hold no pixel centre.
+		out_image, _ = rasterio_mask(src, [polygon_3857], crop=True, nodata=0, filled=True, all_touched=True)
+	days = out_image[0][out_image[0] > 0]
+	if days.size == 0:
+		return None
+	return InferenceDayOfYear(min=int(days.min()), median=int(round(float(np.median(days)))), max=int(days.max()))
 
 
 def transform_polygon_4326_to_3857(geojson_polygon: dict) -> dict:
@@ -382,10 +405,19 @@ def get_polygon_stats(request: PolygonStatsRequest):
 
 		stats.append(year_stats)
 
+	inference_day_of_year = None
+	day_of_year_cog = maps_dir / INFERENCE_DAY_OF_YEAR_COG_V5
+	if request.model_version == "v5" and day_of_year_cog.exists():
+		try:
+			inference_day_of_year = compute_inference_day_of_year(day_of_year_cog, polygon_3857)
+		except Exception as e:
+			logger.error(f"Error computing inference day of year: {e}", exc_info=True)
+
 	return PolygonStatsResponse(
 		polygon_area_km2=round(area_km2, 4),
 		tree_cover_threshold_pct=TREE_COVER_THRESHOLD * 100,
 		deadwood_threshold_pct=DEADWOOD_THRESHOLD * 100,
 		available_years=all_years,
 		stats=stats,
+		inference_day_of_year=inference_day_of_year,
 	)
