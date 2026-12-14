@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import axios from "axios";
 import { Settings } from "../config";
+import { DEFAULT_MAP_MODEL_VERSION } from "../utils/getDeadwoodCOGUrl";
 
 export interface YearStats {
   year: number;
@@ -16,12 +17,21 @@ export interface YearStats {
   tree_cover_mean_pct: number | null;
 }
 
+/** Days of year (1-366) the maps were predicted for inside the polygon. */
+export interface InferenceDayOfYear {
+  min: number;
+  median: number;
+  max: number;
+}
+
 export interface PolygonStatsResponse {
   polygon_area_km2: number;
   tree_cover_threshold_pct: number;
   deadwood_threshold_pct: number;
   available_years: number[];
   stats: YearStats[];
+  // Only for model versions with an inference day-of-year layer (v5)
+  inference_day_of_year: InferenceDayOfYear | null;
 }
 
 export function usePolygonStats() {
@@ -41,7 +51,7 @@ export function usePolygonStats() {
       console.debug("[PolygonStats] Polygon:", JSON.stringify(polygon));
       const response = await axios.post<PolygonStatsResponse>(
         `${Settings.API_URL}/dte-stats/polygon`,
-        { polygon, model_version: modelVersion ?? "v1" },
+        { polygon, model_version: modelVersion ?? DEFAULT_MAP_MODEL_VERSION },
       );
       console.debug("[PolygonStats] Response:", JSON.stringify(response.data));
       setData(response.data);

@@ -14,6 +14,7 @@ import type {
 import { palette } from "../../theme/palette";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { SectionLoadError, SectionSkeleton } from "../SectionStates";
+import PredictionDateSummary from "./PredictionDateSummary";
 
 type ViewMode = "threshold" | "continuous";
 
@@ -224,6 +225,10 @@ const PolygonStatsModal = ({
               {VIEW_DESCRIPTIONS[viewMode](treeThreshold, deadwoodThreshold)}
             </div>
           </div>
+
+          {data.inference_day_of_year && (
+            <PredictionDateSummary days={data.inference_day_of_year} />
+          )}
 
           {/* Summary stats */}
           <div

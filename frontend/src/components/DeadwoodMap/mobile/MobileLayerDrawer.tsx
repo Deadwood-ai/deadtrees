@@ -7,6 +7,8 @@ import MobileLayerTile from "../../MapControls/mobile/MobileLayerTile";
 import MobileBottomSheet from "../../MapControls/mobile/MobileBottomSheet";
 import MobileMapSectionHeading from "../../MapControls/mobile/MobileMapSectionHeading";
 import { mobileMapThumbnails } from "../../MapControls/mobile/mobileMapThumbnails";
+import type { MapModelVersion } from "../../../utils/getDeadwoodCOGUrl";
+import MapVersionPicker from "../MapVersionPicker";
 
 interface MobileLayerDrawerProps {
   open: boolean;
@@ -17,6 +19,8 @@ interface MobileLayerDrawerProps {
   publicContributionsCount: number;
   showPublicObservationControls: boolean;
   opacity: number;
+  modelVersion: MapModelVersion;
+  onModelVersionChange: (version: MapModelVersion) => void;
   onClose: () => void;
   onMapStyleChange: (style: string) => void;
   setShowForest: (show: boolean) => void;
@@ -48,6 +52,8 @@ const MobileLayerDrawer = ({
   publicContributionsCount,
   showPublicObservationControls,
   opacity,
+  modelVersion,
+  onModelVersionChange,
   onClose,
   onMapStyleChange,
   setShowForest,
@@ -134,6 +140,14 @@ const MobileLayerDrawer = ({
               />
             </div>
           </div>
+        </section>
+
+        <section>
+          <MobileMapSectionHeading>Dataset version</MobileMapSectionHeading>
+          <MapVersionPicker
+            value={modelVersion}
+            onChange={onModelVersionChange}
+          />
         </section>
 
         {showPublicObservationControls && (

@@ -1,6 +1,5 @@
 import { useState } from "react";
 import {
-  Segmented,
   Slider,
   Switch,
   Button,
@@ -14,13 +13,14 @@ import {
   FlagOutlined,
   LoginOutlined,
   InfoCircleOutlined,
-  MailOutlined,
 } from "@ant-design/icons";
 import { mapColors } from "../../theme/mapColors";
 import { palette } from "../../theme/palette";
-import MapLegend from "./MapLegend";
+import MapLegend, { type ClickedValues } from "./MapLegend";
 import { standingDeadwoodLayerExplanation } from "../../utils/standingDeadwoodInfo";
-import { MAP_MODEL_VERSIONS, type MapModelVersion } from "../../utils/getDeadwoodCOGUrl";
+import type { MapModelVersion } from "../../utils/getDeadwoodCOGUrl";
+import SatelliteMapDownloadButton from "../SatelliteMapDownload/SatelliteMapDownloadButton";
+import MapVersionPicker from "./MapVersionPicker";
 
 interface LayerControlPanelProps {
   // Basemap
@@ -51,14 +51,11 @@ interface LayerControlPanelProps {
   showFlagsLayer?: boolean;
   setShowFlagsLayer?: (show: boolean) => void;
   flagsCount?: number;
-  clickedValues?: {
-    forestPct: number;
-    deadwoodPct: number;
-  } | null;
+  clickedValues?: ClickedValues | null;
   variant?: "floating-card" | "drawer-sheet";
   // Model version
-  modelVersion?: MapModelVersion;
-  onModelVersionChange?: (version: MapModelVersion) => void;
+  modelVersion: MapModelVersion;
+  onModelVersionChange: (version: MapModelVersion) => void;
 }
 
 // Basemap options: Streets and Satellite
@@ -93,7 +90,7 @@ const LayerControlPanel = ({
   flagsCount,
   clickedValues = null,
   variant = "floating-card",
-  modelVersion = "v5",
+  modelVersion,
   onModelVersionChange,
 }: LayerControlPanelProps) => {
   const [showAttributions, setShowAttributions] = useState(false);
@@ -102,12 +99,6 @@ const LayerControlPanel = ({
   const actionButtonSize = "small";
   const controlButtonClass = "";
   const shouldShowLegend = showLegend;
-
-  const productDownloadMailto = `mailto:info@deadtrees.earth?subject=${encodeURIComponent(
-    "Product Download Request",
-  )}&body=${encodeURIComponent(
-    "Hi deadtrees.earth team,\n\nI would like to download the satellite product. To process my request, please let us know:\n\nPlanned use of the product:\n(Please describe how you plan to use the product.)\n\nName and affiliation:\n\nThank you!\n",
-  )}`;
 
   return (
     <div
@@ -176,21 +167,15 @@ const LayerControlPanel = ({
         </div>
       </div>
 
-      {onModelVersionChange && (
-        <>
-          <Divider className="my-2.5" />
-          <div className="mb-1.5 text-[11px] font-medium uppercase tracking-[0.08em] text-gray-500">
-            Dataset Version
-          </div>
-          <Segmented
-            size="small"
-            block
-            value={modelVersion}
-            onChange={(value) => onModelVersionChange(value as MapModelVersion)}
-            options={MAP_MODEL_VERSIONS}
-          />
-        </>
-      )}
+      <Divider className="my-2.5" />
+      <div className="mb-1.5 text-[11px] font-medium uppercase tracking-[0.08em] text-gray-500">
+        Dataset Version
+      </div>
+      <MapVersionPicker
+        size="small"
+        value={modelVersion}
+        onChange={onModelVersionChange}
+      />
 
       <Divider className="my-2.5" />
 
@@ -248,11 +233,9 @@ const LayerControlPanel = ({
       <div className="mb-1.5 text-[11px] font-medium uppercase tracking-[0.08em] text-gray-500">
         Product Download
       </div>
-      <Tooltip title="The satellite product is publicly available. Email us and let us know how you plan to use it to download the product.">
-        <Button
+      <Tooltip title="The satellite product is free to use. Sign in, tell us how you plan to use it, and download it right away.">
+        <SatelliteMapDownloadButton
           size={actionButtonSize}
-          icon={<MailOutlined />}
-          href={productDownloadMailto}
           block
           className={controlButtonClass}
           style={{
@@ -261,7 +244,7 @@ const LayerControlPanel = ({
           }}
         >
           Download Product
-        </Button>
+        </SatelliteMapDownloadButton>
       </Tooltip>
 
       {/* Polygon Stats Section */}
