@@ -390,10 +390,15 @@ test.describe("DeadTrees Data Factory read-only smoke", () => {
 
     const releaseCards = await expectReleasesReady(page);
     const mapCard = releaseCards
-      .filter({ has: page.getByRole("button", { name: "Open map" }) })
+      .filter({ has: page.getByRole("heading", { name: /Sentinel-2/ }) })
       .first();
-    await expect(mapCard).toContainText("Sentinel-2");
-    await mapCard.getByRole("button", { name: "Open map" }).click();
+    await mapCard.getByRole("button", { name: "Open release" }).click();
+
+    await expect(page).toHaveURL(/\/releases\/sentinel-2-satellite-map$/);
+    await expect(
+      page.getByTestId("satellite-map-version-v5"),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Open map" }).click();
 
     await expect(page).toHaveURL(/\/deadtrees$/);
   });

@@ -71,6 +71,8 @@ export function useSatelliteMapReleaseNotes() {
       return mergeReleaseNotes(data?.content);
     },
     staleTime: 5 * 60 * 1000,
+    // The shipped text is a fine answer, so a failed read shows it right away.
+    retry: false,
   });
   return {
     // A failed load still shows the text shipped with the page.
