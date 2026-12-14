@@ -178,6 +178,7 @@ def test_treecover_in_blocks_keeps_the_area_and_no_polygon_spans_blocks(monkeypa
 	monkeypatch.setattr(combined_inference, 'reproject_polygons', lambda polygons, src, dst: polygons)
 	monkeypatch.setattr(combined_inference, 'TREECOVER_BLOCK_SIZE', 128)
 	monkeypatch.setattr(combined_inference, 'TREECOVER_BLOCK_PADDING', 32)
+	monkeypatch.setattr(combined_inference, 'MAX_JOINED_TREECOVER_VERTICES', 0)  # keep every cut
 	inference = CombinedInference.__new__(CombinedInference)
 	crs = CRS.from_epsg(32634)
 	messages = []
@@ -196,6 +197,64 @@ def test_treecover_in_blocks_keeps_the_area_and_no_polygon_spans_blocks(monkeypa
 	# differ by well under 1 %, spread over the tile rather than along the block lines.
 	assert union.symmetric_difference(whole).area < 1e-2 * whole.area
 	assert messages[0].startswith('Polygonized and simplified treecover in 128 px blocks')
+
+
+def _block_treecover(monkeypatch, tmp_path, mask, max_vertices):
+	"""Whole-mask and block-wise treecover of ``mask`` in 128 px blocks (6.4 m at 5 cm)."""
+	path = tmp_path / 'treecover.tif'
+	_write_mask(path, mask)
+	monkeypatch.setattr(combined_inference, 'reproject_polygons', lambda polygons, src, dst: polygons)
+	monkeypatch.setattr(combined_inference, 'TREECOVER_BLOCK_SIZE', 128)
+	monkeypatch.setattr(combined_inference, 'TREECOVER_BLOCK_PADDING', 32)
+	monkeypatch.setattr(combined_inference, 'MAX_JOINED_TREECOVER_VERTICES', max_vertices)
+	inference = CombinedInference.__new__(CombinedInference)
+	crs = CRS.from_epsg(32634)
+	whole = inference._polygons_from_mask(str(path), 1, 'treecover', crs, crs, lambda _: None)
+	return whole, inference._treecover_polygons_in_blocks(str(path), crs, crs, lambda _: None)
+
+
+def _crosses_a_block_line(polygon, tolerance=0.002):
+	"""Whether a polygon reaches past a 6.4 m block line by more than the 1 mm join grid."""
+	minx, miny, maxx, maxy = polygon.bounds
+
+	def column(x):
+		return int((x - 500000) // 6.4)
+
+	def row(y):
+		return int((5000000 - y) // 6.4)
+
+	return column(minx + tolerance) != column(maxx - tolerance) or row(maxy - tolerance) != row(miny + tolerance)
+
+
+def test_forests_under_the_vertex_limit_are_joined_across_the_block_lines(monkeypatch, tmp_path):
+	"""Under the limit every forest comes back as one polygon, as from the whole mask (DT-1681)."""
+	import shapely
+
+	whole, blocks = _block_treecover(monkeypatch, tmp_path, _dense_forest_mask(), 10**9)
+
+	assert all(p.is_valid for p in blocks)
+	assert len(blocks) == len(whole)
+	union = shapely.union_all(blocks)
+	assert abs(sum(p.area for p in blocks) - union.area) < 1e-6 * union.area  # no overlaps
+	assert union.symmetric_difference(shapely.union_all(whole)).area < 1e-2 * union.area
+
+
+def test_a_forest_over_the_vertex_limit_keeps_its_block_cuts(monkeypatch, tmp_path):
+	"""A forest too big to join stays cut at the block lines, while a small patch across a
+	line becomes one polygon (DT-1681)."""
+	import shapely
+
+	mask = _dense_forest_mask()
+	mask[:, 400:] = 0
+	mask[300:340, 490:530] = 1  # a 2 x 2 m patch across the block line at 512 px
+	whole, blocks = _block_treecover(monkeypatch, tmp_path, mask, 1000)
+
+	patch = [p for p in blocks if p.bounds[0] > 500000 + 450 * 0.05]
+	assert len(patch) == 1 and _crosses_a_block_line(patch[0])
+	assert all(shapely.get_num_coordinates(p) <= 1000 for p in blocks if _crosses_a_block_line(p))
+	assert len(blocks) > len(whole)  # the big forest is still in pieces
+	union = shapely.union_all(blocks)
+	assert abs(sum(p.area for p in blocks) - union.area) < 1e-6 * union.area
 
 
 def test_block_polygonization_tiles_the_mask_exactly(tmp_path):
