@@ -1,4 +1,5 @@
 import type { IGeorefCheck, IGeorefReferenceEvidence } from "../types/georefCheck";
+import { formatIsoDate } from "./acquisitionDate";
 
 // Readable names for the registry (processor/src/georef_check/providers.json);
 // georefCheck.test.ts checks that every registry entry has one.
@@ -114,6 +115,15 @@ export const PROVIDER_NAMES: Record<string, string> = {
   "nz-marlborough-aerials": "Marlborough aerial (NZ)",
   "hk-landsd-imagery": "Lands Department aerial (HK)",
 };
+
+// The matcher weights of each check version (processor/src/georef_check/versions.py)
+const CHECK_VERSIONS: Record<string, string> = { "romav2.0.1": "v1", "romav2.0.1-ft1": "v2" };
+
+/** Which check version ran and when, e.g. "Check v2 (14 Dec 2026)". */
+export function describeCheckVersion(check: Pick<IGeorefCheck, "model_version" | "updated_at">): string {
+  const version = CHECK_VERSIONS[check.model_version] ?? check.model_version;
+  return `Check ${version} (${formatIsoDate(check.updated_at.slice(0, 10))})`;
+}
 
 /** Human name of a reference provider, with its capture date where known. */
 export function describeReference(check: IGeorefCheck, provider: string): string {
