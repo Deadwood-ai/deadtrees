@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { IGeorefCheck, IGeorefReferenceEvidence } from "../types/georefCheck";
-import { PROVIDER_NAMES, describeReference, fillTileTemplate, offsetColor, orderedReferences } from "./georefCheck";
+import { PROVIDER_NAMES, describeCheckVersion, describeReference, fillTileTemplate, offsetColor, orderedReferences } from "./georefCheck";
 
 const ref = (provider: string, decides: boolean, inliers: number): IGeorefReferenceEvidence => ({
   provider,
@@ -46,6 +46,11 @@ describe("georeferencing check display", () => {
     expect(orderedReferences(check({})).map((r) => r.provider)).toEqual(["esri", "google", "maptiler"]);
     const unmeasured = { ...ref("esri", true, 2400), p90_m: null };
     expect(orderedReferences(check({ reference_evidence: [unmeasured, ref("google", true, 900)] })).map((r) => r.provider)).toEqual(["google", "esri"]);
+  });
+
+  it("says which check version ran and when", () => {
+    expect(describeCheckVersion(check({}))).toBe("Check v1 (2 Oct 2026)");
+    expect(describeCheckVersion(check({ model_version: "romav2.0.1-ft1", updated_at: "2026-12-14T11:00:00Z" }))).toBe("Check v2 (14 Dec 2026)");
   });
 
   it("names Wayback references by their capture date", () => {

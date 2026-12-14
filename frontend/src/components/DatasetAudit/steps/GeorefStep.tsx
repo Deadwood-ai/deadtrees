@@ -2,7 +2,7 @@ import { Form, Input, Radio } from "antd";
 import type { IAuditDatasetResult } from "../../../types/auditChecks";
 import type { IGeorefCheck } from "../../../types/georefCheck";
 import { GEOREF_ANSWERS, GEOREF_LABELS, GEOREF_PASS_M, georefCheckSentence } from "../../../utils/auditReview";
-import { describeReference, orderedReferences } from "../../../utils/georefCheck";
+import { describeCheckVersion, describeReference, orderedReferences } from "../../../utils/georefCheck";
 import { StepHeading } from "./EvaluationStep";
 
 interface GeorefStepProps {
@@ -14,7 +14,7 @@ interface GeorefStepProps {
 
 const percent = (value: number) => `${Math.round(value * 100)}%`;
 
-/** What the offset rests on: one row per reference (offset on 90% of the matched area, how much
+/** What the offset rests on: the check version that ran, one row per reference (offset on 90% of the matched area, how much
  * of the area of interest matched, how many matches agree with the fitted shift and how widely
  * they spread over the image), plus the references that could not be read. */
 function GeorefFacts({ check }: { check: IGeorefCheck }) {
@@ -22,6 +22,9 @@ function GeorefFacts({ check }: { check: IGeorefCheck }) {
 	const missing = Object.entries(check.reference_errors);
 	return (
 		<div className="flex flex-col gap-1 text-xs" data-testid="audit-georef-facts">
+			<div className="text-[11px] text-gray-500" data-testid="audit-georef-version">
+				{describeCheckVersion(check)}
+			</div>
 			{references.length > 0 && (
 				<table className="w-full text-[11px]">
 					<thead className="text-left text-gray-500">
