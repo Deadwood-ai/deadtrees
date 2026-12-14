@@ -25,7 +25,6 @@ TEST_ODM_MINIMAL_ZIP_URL := $(TEST_DATA_BASE_URL)/raw_drone_images/test_minimal_
 WORLDVIEW_FIXTURE_URL := $(TEST_DATA_BASE_URL)/worldview_uint16_crop.tif
 MODEL_URL := $(ASSETS_BASE_URL)/models/segformer_b5_full_epoch_100.safetensors
 COMBINED_MODEL_URL := $(ASSETS_BASE_URL)/models/ckpt_weighted_brownweight15_goldentestweight7.safetensors
-AOI_MODEL_URL := $(ASSETS_BASE_URL)/models/b1_exp10_epoch15_outside_recall_balanced.safetensors
 GADM_URL := $(ASSETS_BASE_URL)/gadm/gadm_410.gpkg
 BIOME_URL := $(ASSETS_BASE_URL)/biom/terres_ecosystems.gpkg
 PHENOLOGY_ARCHIVE_URL := $(ASSETS_BASE_URL)/pheno/modispheno_aggregated_normalized_filled.zarr.tar.gz
@@ -45,7 +44,8 @@ TEST_ODM_MINIMAL_ZIP := $(TEST_RAW_DRONE_IMAGES_DIR)/test_minimal_5_images.zip
 WORLDVIEW_FIXTURE := $(TEST_DATA_DIR)/worldview_uint16_crop.tif
 MODEL := $(MODELS_DIR)/segformer_b5_full_epoch_100.safetensors
 COMBINED_MODEL := $(MODELS_DIR)/ckpt_weighted_brownweight15_goldentestweight7.safetensors
-AOI_MODEL := $(MODELS_DIR)/b1_exp10_epoch15_outside_recall_balanced.safetensors
+# one checkpoint per AOI model version (processor/src/aoi_segmentation/versions.py)
+AOI_MODELS := $(MODELS_DIR)/b1_50epoch_best_macro_f1.safetensors $(MODELS_DIR)/b1_exp10_epoch15_outside_recall_balanced.safetensors
 GADM := $(GADM_DIR)/gadm_410.gpkg
 BIOME := $(BIOME_DIR)/terres_ecosystems.gpkg
 PHENOLOGY_DATA := $(PHENO_DIR)/modispheno_aggregated_normalized_filled.zarr
@@ -93,10 +93,10 @@ create-dirs:
 	@mkdir -p data/label_objects
 	@mkdir -p data/trash
 
-download-assets: create-dirs $(TEST_DATA) $(TEST_DATA_SMALL) $(MODEL) $(COMBINED_MODEL) $(AOI_MODEL) $(GADM) $(TEST_DATA_REAL_LABELS) $(TEST_RAW_DRONE_ZIP) $(TEST_ODM_MINIMAL_ZIP) $(DTE_TEST_FILES)
+download-assets: create-dirs $(TEST_DATA) $(TEST_DATA_SMALL) $(MODEL) $(COMBINED_MODEL) $(AOI_MODELS) $(GADM) $(TEST_DATA_REAL_LABELS) $(TEST_RAW_DRONE_ZIP) $(TEST_ODM_MINIMAL_ZIP) $(DTE_TEST_FILES)
 download-processor-assets: create-dirs $(BIOME) $(PHENOLOGY_DATA) $(WORLDVIEW_FIXTURE) $(DOY_MODEL) $(GEOREF_MODELS) $(GATE_MODEL)
 download-combined-model: $(COMBINED_MODEL)
-download-aoi-model: $(AOI_MODEL)
+download-aoi-model: $(AOI_MODELS)
 download-doy-model: $(DOY_MODEL)
 download-georef-model: $(GEOREF_MODELS)
 download-gate-model: $(GATE_MODEL)
@@ -122,7 +122,7 @@ setup-local-test-ssh:
 	@awk '{print "[nginx]:2222 " $$1 " " $$2}' $(LOCAL_TEST_SSH_HOST_PUB_KEY) > $(LOCAL_TEST_SSH_KNOWN_HOSTS)
 	@chmod 644 $(LOCAL_TEST_SSH_KNOWN_HOSTS)
 
-$(TEST_DATA) $(TEST_DATA_SMALL) $(TEST_DATA_REAL_LABELS) $(TEST_RAW_DRONE_ZIP) $(TEST_ODM_MINIMAL_ZIP) $(WORLDVIEW_FIXTURE) $(MODEL) $(COMBINED_MODEL) $(AOI_MODEL) $(GADM) $(BIOME) $(PHENOLOGY_ARCHIVE) $(DTE_TEST_FILES): | setup-dirs
+$(TEST_DATA) $(TEST_DATA_SMALL) $(TEST_DATA_REAL_LABELS) $(TEST_RAW_DRONE_ZIP) $(TEST_ODM_MINIMAL_ZIP) $(WORLDVIEW_FIXTURE) $(MODEL) $(COMBINED_MODEL) $(AOI_MODELS) $(GADM) $(BIOME) $(PHENOLOGY_ARCHIVE) $(DTE_TEST_FILES): | setup-dirs
 
 $(TEST_DATA):
 	@echo "Downloading test data..."
@@ -140,9 +140,9 @@ $(COMBINED_MODEL):
 	@echo "Downloading combined deadwood/treecover model..."
 	$(call download,$@,$(COMBINED_MODEL_URL))
 
-$(AOI_MODEL):
-	@echo "Downloading AOI (SegFormer-B1) model..."
-	$(call download,$@,$(AOI_MODEL_URL))
+$(AOI_MODELS):
+	@echo "Downloading AOI (SegFormer-B1) model $(notdir $@)..."
+	$(call download,$@,$(ASSETS_BASE_URL)/models/$(notdir $@))
 
 $(TEST_DATA_REAL_LABELS):
 	@echo "Downloading real labels..."

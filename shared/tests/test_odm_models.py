@@ -53,8 +53,9 @@ def test_legacy_task_type_aliases_normalize_to_v1_tasks():
 	assert TaskTypeEnum.from_string('treecover') == TaskTypeEnum.treecover_v1
 
 
-def test_queue_rows_from_before_the_aoi_v2_rename_run_the_aoi_step():
-	assert TaskTypeEnum('aoi_v1') == TaskTypeEnum.aoi_v2
+def test_each_aoi_model_version_runs_as_named():
+	"""A queued model version runs as that version; it is never a former name of another (DT-1680)."""
+	assert TaskTypeEnum('aoi_v1') == TaskTypeEnum.aoi_v1 != TaskTypeEnum.aoi_v2
 	assert QueueTask(
 		id=1,
 		dataset_id=1,
@@ -64,7 +65,7 @@ def test_queue_rows_from_before_the_aoi_v2_rename_run_the_aoi_step():
 		is_processing=False,
 		current_position=1,
 		estimated_time=0.0,
-	).task_types == [TaskTypeEnum.geotiff, TaskTypeEnum.aoi_v2]
+	).task_types == [TaskTypeEnum.geotiff, TaskTypeEnum.aoi_v1]
 
 
 def test_label_model_config_input_alias_deserializes_to_model_metadata():
