@@ -18,6 +18,8 @@ export interface AOIVersion {
   model_version: string | null;
   created_at: string;
   is_whole_image: boolean;
+  /** counts only without a model AOI (public.v2_aoi_fallbacks) */
+  fallback: boolean;
 }
 
 export interface AOIData {
@@ -110,7 +112,7 @@ export function useDatasetContributors() {
 }
 
 /** The dataset's effective AOI (public.v2_dataset_aoi): the one a reviewer picked, else a
- * person's, else the newest model version's. Maps, exports and the later checks all use it. */
+ * manual AOI, else the newest model version's, else a fallback AOI. Maps, exports and the later checks all use it. */
 export function useDatasetAOI(datasetId: number | undefined) {
   return useQuery({
     queryKey: ["dataset-aoi", datasetId],
@@ -137,11 +139,15 @@ export function useDatasetAOIVersions(datasetId: number | undefined) {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("v2_aois")
-        .select("id,source,model_version,created_at,is_whole_image")
+        .select("id,source,model_version,created_at,is_whole_image,v2_aoi_fallbacks(reason)")
         .eq("dataset_id", datasetId!)
         .order("created_at", { ascending: false });
       if (error) throw error;
-      return (data ?? []) as AOIVersion[];
+      // one-to-one, so PostgREST embeds an object or null; the client types it as a list
+      return (data ?? []).map(({ v2_aoi_fallbacks: f, ...aoi }) => ({
+        ...(aoi as Omit<AOIVersion, "fallback">),
+        fallback: Array.isArray(f) ? f.length > 0 : !!f,
+      }));
     },
     enabled: !!datasetId,
   });

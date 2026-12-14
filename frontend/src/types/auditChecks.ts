@@ -240,9 +240,11 @@ export interface IAuditDatasetResult {
   aoi_empty: boolean;
   /** the effective AOI (public.v2_dataset_aoi) */
   aoi_id: number | null;
-  /** a reviewer picked the effective AOI; otherwise it is the default (a person's, else the newest model's) */
+  /** a reviewer picked the effective AOI; otherwise it is the default (a manual AOI, else the newest model's, else a fallback) */
   aoi_selected: boolean;
   aoi_selected_at: string | null;
+  /** the effective AOI is a fallback: a manual AOI that counts only without a model AOI */
+  aoi_fallback: boolean;
   georef_status: GeorefStatus | null;
   georef_offset_m: number | null;
   georef_source: "reviewer" | "check" | null;

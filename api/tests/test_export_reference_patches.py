@@ -123,26 +123,13 @@ def install_fake_db(monkeypatch, tables):
 	monkeypatch.setattr(fetch_module, 'fetch_reference_datasets', lambda _token: [10])
 
 
-def test_fetch_aoi_geometry_uses_latest_manual_correction(monkeypatch):
-	prediction_geometry = {'type': 'Polygon', 'coordinates': [[[0, 0], [1, 0], [0, 0]]]}
-	correction_geometry = {'type': 'Polygon', 'coordinates': [[[2, 2], [3, 2], [2, 2]]]}
-	tables = {
-		'v2_aois': [
-			{
-				'dataset_id': 10,
-				'geometry': prediction_geometry,
-				'created_at': '2026-07-16T10:00:00+00:00',
-			},
-			{
-				'dataset_id': 10,
-				'geometry': correction_geometry,
-				'created_at': '2026-07-16T11:00:00+00:00',
-			},
-		]
-	}
-	install_fake_db(monkeypatch, tables)
+def test_fetch_aoi_geometry_reads_the_effective_aoi(monkeypatch):
+	# public.v2_dataset_aoi ranks a dataset's AOIs and returns the one in effect
+	effective_geometry = {'type': 'Polygon', 'coordinates': [[[2, 2], [3, 2], [2, 2]]]}
+	install_fake_db(monkeypatch, {'v2_dataset_aoi': [{'dataset_id': 10, 'geometry': effective_geometry}]})
 
-	assert export_module.fetch_aoi_geometry('token', 10) == correction_geometry
+	assert export_module.fetch_aoi_geometry('token', 10) == effective_geometry
+	assert export_module.fetch_aoi_geometry('token', 11) is None
 
 
 def test_fetch_validated_patches_includes_single_label_validations_by_default(monkeypatch):
@@ -641,7 +628,7 @@ def test_fetch_geometries_by_label_rejects_unparseable_geometry(monkeypatch):
 
 
 def test_fetch_errors_propagate_instead_of_returning_empty_results(monkeypatch):
-	failing_tables = {'reference_patch_deadwood_geometries', 'v2_aois'}
+	failing_tables = {'reference_patch_deadwood_geometries', 'v2_dataset_aoi'}
 	monkeypatch.setattr(fetch_module, 'use_client', lambda _token: _failing_use_client({}, failing_tables))
 
 	with pytest.raises(RuntimeError, match='database unavailable'):

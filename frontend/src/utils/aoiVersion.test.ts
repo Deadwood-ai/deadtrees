@@ -11,4 +11,10 @@ describe("aoiVersionLabel", () => {
 		expect(aoiVersionLabel({ source: "manual_correction", model_version: null })).toBe("Manual");
 		expect(aoiVersionLabel({ source: "manual", model_version: null })).toBe("Manual");
 	});
+
+	it("names a manual AOI that counts only without a model AOI fallback", () => {
+		expect(aoiVersionLabel({ source: "manual", model_version: null, fallback: true })).toBe("Fallback");
+		// a prediction is never a fallback
+		expect(aoiVersionLabel({ source: "ml_prediction", model_version: "aoi_segmentation_v1", fallback: true })).toBe("Model v1");
+	});
 });

@@ -43,6 +43,7 @@ const result = (over: Partial<IAuditDatasetResult> = {}): IAuditDatasetResult =>
 	aoi_id: 1,
 	aoi_selected: false,
 	aoi_selected_at: null,
+	aoi_fallback: false,
 	georef_status: "estimated",
 	georef_offset_m: 4.2,
 	georef_source: "check",

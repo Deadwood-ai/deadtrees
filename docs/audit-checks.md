@@ -245,19 +245,27 @@ guards the page's map edits (the AOI) and the AOI pick.
 Every AOI is kept: each model version's prediction (`aoi_segmentation_v1`, `_v2`, ...),
 people's corrections and drawn AOIs. A rerun of a model version updates its own AOI in place.
 `public.v2_dataset_aoi` gives each dataset one effective AOI, which the maps, downloads, tile
-search, the later checks and `dataset_outcomes` (`aoi_id`, `aoi_selected`) use:
+search, the later checks and `dataset_outcomes` (`aoi_id`, `aoi_selected`, `aoi_fallback`) use:
 
 1. the AOI an audit reviewer chose in the AOI step, shown as "frozen" (`public.v2_aoi_selections`);
 2. else a manual AOI: a correction, then a drawn AOI;
 3. else the newest model version's prediction;
-4. newest first within each.
+4. else a fallback AOI;
+5. else a prediction without a model version (restored or lidar-derived);
+6. newest first within each.
+
+A fallback AOI (`public.v2_aoi_fallbacks`, with its reason) is a manual AOI that counts only
+while the dataset has no model AOI: one a person drew with no model AOI to start from
+(`no_model_shown`: before the AOI model existed or ran on the dataset), or an unchanged copy
+of a model AOI that the audit page stored before it saved only edits
+(`unchanged_model_copy`). Migrations mark them (DT-1682).
 
 A frozen AOI stays when a new model version arrives; Unfreeze, or deleting the AOI, returns the
 dataset to the default. Saving an edit of the frozen AOI freezes the edited AOI. The Audit
-Review list's AOI column tags frozen and manual AOIs. Its Frozen AOI filter
+Review list's AOI column tags frozen, manual and fallback AOIs. Its Frozen AOI filter
 (`audit.review_list.aoi_selected`) lists the frozen ones, and its AOI in use filter
-(`audit.review_list.aoi_version`: `manual`, a model version, `prediction` for a prediction
-without one, or no AOI) lists datasets by the AOI that counts.
+(`audit.review_list.aoi_version`: `manual`, a model version, `fallback`, `prediction` for a
+prediction without a version, or no AOI) lists datasets by the AOI that counts.
 
 Apart from the audit, the list's Other group has:
 
