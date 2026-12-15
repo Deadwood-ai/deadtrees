@@ -14,7 +14,7 @@ import pandas as pd
 from shared.logging import UnifiedLogger
 from shared.settings import settings
 from shared.db import use_service_client
-from shared.pagination import fetch_all_rows, iter_pages
+from shared.pagination import fetch_all_rows, iter_pages_by_creation
 from shared.models import Label, Dataset, LicenseEnum, LabelDataEnum, LabelSourceEnum
 from shared.labels import get_model_preferences
 
@@ -382,14 +382,15 @@ def label_to_geopackage(label_file, label: Label, on_page: Callable[[int], None]
 		layer_exists = layer_name in existing_layers
 		total_geometries = 0
 
-		# Stream each page to disk to keep memory bounded.
-		pages = iter_pages(
+		# Stream each page to disk to keep memory bounded. Each page continues after the last
+		# row: with an offset in id order, Postgres walked the whole table's id index for the
+		# first pages of a large label and ran past the statement timeout (DT-1685).
+		pages = iter_pages_by_creation(
 			lambda: client.table(geom_table)
 			.select('*')
 			.eq('label_id', label.id)
 			# Treat NULL as "not deleted" (IS NOT TRUE); the column has no NOT NULL constraint.
 			.not_.is_('is_deleted', 'true')
-			.order('id')
 		)
 		for page in pages:
 			total_geometries += len(page)
