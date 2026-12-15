@@ -1,6 +1,5 @@
-import { useState } from "react";
 import { Button, Tooltip, Checkbox, Space, Progress, message } from "antd";
-import { DownloadOutlined } from "@ant-design/icons";
+import { CloseOutlined, DownloadOutlined } from "@ant-design/icons";
 import { Settings } from "../../config";
 import type { IDataset } from "../../types/dataset";
 import { supabase } from "../../hooks/useSupabase";
@@ -47,7 +46,6 @@ export default function DownloadSection({
   const { isMobile } = useDesktopOnlyFeature();
   const { track } = useAnalytics("dataset_detail");
   const { data: myAccess } = useMyDatasetAccess(dataset.id);
-  const [progress, setProgress] = useState<number | null>(null);
   // The server decides: orthophotos need public visibility, ownership or a download
   // grant; predictions are also open on view-only datasets.
   const orthophotoAllowed = myAccess?.can_download ?? dataset.data_access === "public";
@@ -126,15 +124,16 @@ export default function DownloadSection({
       ? `${Settings.API_URL}/download/datasets/${dataset.id}/labels.gpkg`
       : `${Settings.API_URL}/download/datasets/${dataset.id}/dataset.zip`;
 
-    const downloadMsg = message.loading({
-      content: `Preparing ${shouldUseLabelsDownload ? "predictions" : "complete dataset"} for download...`,
-      duration: 0,
-    });
-    const stopPreparing = () => {
-      downloadMsg();
+    // One message per download: it shows the preparation, then turns into the result.
+    const messageKey = `dataset-download-${dataset.id}`;
+    const preparing = `Preparing ${shouldUseLabelsDownload ? "predictions" : "complete dataset"} for download...`;
+    const showPreparing = (progress: number | null) =>
+      message.loading({ key: messageKey, duration: 0, content: <PreparingMessage text={preparing} progress={progress} /> });
+    const fail = (reason: string) => {
       finishDownload();
-      setProgress(null);
+      showFailure(messageKey, reason);
     };
+    showPreparing(null);
 
     getAuthHeaders()
       .then((headers) =>
@@ -164,53 +163,48 @@ export default function DownloadSection({
                   throw new Error("Missing download URL in status response");
                 }
 
-                stopPreparing();
+                finishDownload();
                 track("dataset_download_completed", {
                   dataset_id: dataset.id,
                   download_type: downloadType,
                 });
                 window.location.href = downloadUrl;
                 message.success({
+                  key: messageKey,
                   content: `${shouldUseLabelsDownload ? "Predictions" : "Dataset"} download started!`,
                   duration: 5,
                 });
               } else if (statusData.status === "failed") {
-                stopPreparing();
                 track("dataset_download_failed", {
                   dataset_id: dataset.id,
                   download_type: downloadType,
                   failure_reason: statusData.message || "preparation_failed",
                 });
-                message.error({
-                  content: statusData.message || "Download preparation failed. Please try again.",
-                  duration: 5,
-                });
+                fail(statusData.message || "Download preparation failed. Please try again.");
               } else {
-                setProgress(typeof statusData.progress === "number" ? statusData.progress : null);
+                showPreparing(typeof statusData.progress === "number" ? statusData.progress : null);
                 setTimeout(checkStatus, 1000);
               }
             })
             .catch((error) => {
-              stopPreparing();
               track("dataset_download_failed", {
                 dataset_id: dataset.id,
                 download_type: downloadType,
                 failure_reason: error.message,
               });
-              message.error({ content: `The download stopped. ${error.message}`, duration: 8 });
+              fail(`The download stopped. ${error.message}`);
             });
         };
 
         checkStatus();
       })
       .catch((error) => {
-        stopPreparing();
         track("dataset_download_failed", {
           dataset_id: dataset.id,
           download_type: downloadType,
           failure_reason: error.message,
         });
-        message.error({ content: `The download couldn’t start. ${error.message}`, duration: 8 });
+        fail(`The download couldn’t start. ${error.message}`);
       });
   };
 
@@ -270,15 +264,6 @@ export default function DownloadSection({
                   : "Download Complete Dataset"}
             </Button>
           </Tooltip>
-          {progress !== null && isDownloading && currentDownloadId === dataset.id.toString() && (
-            <Progress
-              percent={Math.floor(progress * 100)}
-              size="small"
-              status="active"
-              aria-label="Download preparation progress"
-              data-testid="dataset-download-progress"
-            />
-          )}
           {hasExportableLabels && (
             <Tooltip title="Only download the vector data containing tree mortality predictions, without the orthophoto">
               <Checkbox
@@ -295,6 +280,46 @@ export default function DownloadSection({
       </div>
     </div>
   );
+}
+
+// The share of the file prepared so far (0 to 1) goes below the text, once the server reports it.
+function PreparingMessage({ text, progress }: { text: string; progress: number | null }) {
+  return (
+    <span className="inline-block min-w-[16rem] text-left align-top">
+      {text}
+      {progress !== null && (
+        <Progress
+          percent={Math.floor(progress * 100)}
+          size="small"
+          status="active"
+          aria-label="Download preparation progress"
+          data-testid="dataset-download-progress"
+        />
+      )}
+    </span>
+  );
+}
+
+// A failed download keeps its message until it is closed, so someone coming back to the tab
+// still sees why nothing was downloaded.
+function showFailure(key: string, reason: string) {
+  message.error({
+    key,
+    duration: 0,
+    content: (
+      <span data-testid="dataset-download-failure">
+        {reason}
+        <Button
+          type="text"
+          size="small"
+          className="ml-2"
+          icon={<CloseOutlined />}
+          aria-label="Close message"
+          onClick={() => message.destroy(key)}
+        />
+      </span>
+    ),
+  });
 }
 
 // Gateways answer outages with HTML, so there is no server detail to show.

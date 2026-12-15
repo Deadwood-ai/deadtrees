@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { useState } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { message } from "antd";
 import type { IDataset } from "../../types/dataset";
 
 vi.mock("../../config", () => ({ Settings: { API_URL: "http://api.test" } }));
@@ -46,13 +47,16 @@ beforeAll(() => {
 });
 
 afterEach(() => {
+  message.destroy();
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 describe("DownloadSection", () => {
-  it("shows how much of the predictions file is prepared until the job ends (DT-1681)", async () => {
+  it("shows how much of the predictions file is prepared below the preparing text (DT-1681, DT-1685)", async () => {
     const statuses = [
+      { status: "processing", job_id: "labels_666", progress: 0.4 },
       { status: "processing", job_id: "labels_666", progress: 0.4 },
       { status: "failed", job_id: "labels_666", message: "Stopped" },
     ];
@@ -66,7 +70,37 @@ describe("DownloadSection", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Download Predictions/ }));
 
-    expect((await screen.findByTestId("dataset-download-progress")).textContent).toContain("40%");
-    await waitFor(() => expect(screen.queryByTestId("dataset-download-progress")).toBeNull(), { timeout: 3000 });
+    const bar = await screen.findByTestId("dataset-download-progress");
+    expect(bar.textContent).toContain("40%");
+    expect(bar.parentElement?.textContent).toContain("Preparing predictions for download...");
+    await screen.findByTestId("dataset-download-failure", {}, { timeout: 5000 });
+    expect(screen.queryByTestId("dataset-download-progress")).toBeNull();
+  });
+
+  it("keeps a failure until it is closed, for someone coming back to the tab (DT-1685)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        url.endsWith("/labels.gpkg")
+          ? answer({ status: "processing", job_id: "labels_666" })
+          : answer({ status: "failed", job_id: "labels_666", message: "Stopped" }),
+      ),
+    );
+    render(<Section />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Download Predictions/ }));
+    expect((await screen.findByTestId("dataset-download-failure")).textContent).toContain("Stopped");
+    expect(screen.queryByText("Preparing predictions for download...")).toBeNull();
+
+    // jsdom runs no CSS transition: a closing message stays in the page, marked as leaving.
+    const notice = screen.getByTestId("dataset-download-failure").closest(".ant-message-notice-wrapper")!;
+    await act(() => vi.advanceTimersByTimeAsync(10 * 60 * 1000));
+    expect(notice.className).not.toContain("leave");
+
+    fireEvent.click(screen.getByRole("button", { name: "Close message" }));
+    await waitFor(() => expect(notice.className).toContain("leave-active"));
+    fireEvent.transitionEnd(notice);
+    await waitFor(() => expect(screen.queryByTestId("dataset-download-failure")).toBeNull());
   });
 });
