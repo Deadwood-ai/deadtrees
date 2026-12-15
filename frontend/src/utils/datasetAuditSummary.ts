@@ -1,5 +1,5 @@
 /** The dataset page's audit rows in words, for data users: the decision, the georeferencing and
- * how many of the sample crops each prediction gets wrong. */
+ * how many of the 51 m tiles each prediction gets wrong, as the patch classifier sees them. */
 
 import type { IDatasetAuditSummary, ReviewItem } from "../types/auditChecks";
 import { GEOREF_CHECK_NO_REFERENCE, GEOREF_LABELS, GEOREF_PASS_M } from "./auditReview";
@@ -32,31 +32,9 @@ export function georefFinding(summary: IDatasetAuditSummary | null | undefined):
   }
 }
 
-/** A prediction's sample crops with major and minor errors, or null when none were checked. */
+/** A prediction's tiles with major and minor errors out of the tiles inside the AOI (ambiguous
+ * ones not counted), or null when none were scored. */
 export function predictionFinding(total: number | null, major: number | null, minor: number | null): string | null {
   if (!total) return null;
   return `${major ?? 0}/${total} major, ${minor ?? 0} minor`;
 }
-
-/** A model's sentence for data users: without the error type codes it cites ("(m2)", or
- * "(m1, low confidence)" as "(low confidence)") and without pixel positions in the crop, which
- * the page does not show ("(about x 520-625, y 60-210)", "near x 812-852, y 465-482"). */
-export const readableReason = (sentence: string) =>
-  sentence
-    // positions: "x 520-625, y 60-210", "(350,205)", "(about 260-320, 730-800)"
-    .replace(/\s*(?:at|near|around)?\s*(?:about\s+)?x\s*\d+(?:\s*-\s*\d+)?\s*,?\s*y\s*\d+(?:\s*-\s*\d+)?/gi, "")
-    .replace(/\s*(?:at|near|around)?\s*(?:about\s+)?\(\s*(?:about\s+)?\d+(?:\s*-\s*\d+)?\s*,\s*\d+(?:\s*-\s*\d+)?\s*\)/gi, "")
-    .replace(/\(([^)]*)\)/g, (_, inner: string) => {
-      const rest = inner
-        .split(/[,;]/)
-        .map((part) => part.trim())
-        .filter((part) => part && !/^(about|and|possible|e\.g\.)?$/i.test(part) && !/^(possible\s+)?m\d+(\s+(absent|not present))?$/i.test(part));
-      return rest.length ? `(${rest.join(", ")})` : "";
-    })
-    .replace(/\s+([.,;:])/g, "$1")
-    .replace(/\s{2,}/g, " ")
-    .trim();
-
-/** What the model said on a crop, for data users: its summary, else its error sentences. */
-export const cropReasoning = (crop: { summary?: string | null; errors: string[] }) =>
-  crop.summary?.trim() || crop.errors.map(readableReason).join(" ");

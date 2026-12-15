@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { IGateOutput } from "../types/auditChecks";
-import { AUDIT_SECTIONS, evaluationAnswerText, gateText, judgeName, stepCrop } from "./auditChecks";
+import { AUDIT_SECTIONS, evaluationAnswerText, gateText, stepCrop } from "./auditChecks";
 
 const NO_ISSUES = { cog_issue: false, thumbnail_issue: false };
 
@@ -21,13 +21,6 @@ describe("the dataset evaluation in words", () => {
   });
 });
 
-describe("a judge's name (prediction quality)", () => {
-  it("is short", () => {
-    expect(judgeName("luna-medium")).toBe("Luna");
-    expect(judgeName("haiku-5.5")).toBe("Haiku");
-  });
-});
-
 describe("tiles", () => {
   it("steps through the tiles and wraps around", () => {
     const tiles = [{ id: 2 }, { id: 9 }, { id: 5 }];
@@ -37,6 +30,8 @@ describe("tiles", () => {
     expect(stepCrop(tiles, 5, 1)).toBe(2);
     expect(stepCrop(tiles, 2, -1)).toBe(5);
     expect(stepCrop([], null, 1)).toBeNull();
+    // the classifier's tiles are keyed by their window
+    expect(stepCrop([{ id: "0,0" }, { id: "512,0" }], "512,0", 1)).toBe("0,0");
   });
 });
 
@@ -45,5 +40,7 @@ describe("section definitions", () => {
     expect(AUDIT_SECTIONS.map((s) => s.id)).toEqual(["evaluation", "aoi", "georef", "date", "phenology", "forest", "deadwood"]);
     expect(AUDIT_SECTIONS.map((s) => s.reviewItem).filter(Boolean)).toEqual(["evaluation", "aoi", "georef", "date"]);
     expect(AUDIT_SECTIONS.filter((s) => s.layer).map((s) => s.layer)).toEqual(["forest_cover", "deadwood"]);
+    // the prediction steps show the classifier's tiles on the map
+    expect(AUDIT_SECTIONS.filter((s) => s.layer).map((s) => s.map?.kind)).toEqual(["tiles", "tiles"]);
   });
 });

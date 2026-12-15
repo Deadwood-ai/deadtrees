@@ -18,7 +18,7 @@ export default function GateImages({ gate, showScores, wide = false }: GateImage
 	const natives = gate.views.filter((v) => v.kind === "native" && v.image);
 	const img = (key: string, path: string, caption: string, className: string) => (
 		<figure key={key} className={`relative m-0 overflow-hidden rounded bg-black ${className}`}>
-			{grant && <img src={auditImageUrl(grant, path)} alt={caption} className="h-full w-full object-contain" />}
+			{grant && <img src={auditImageUrl(grant, { storage_path: path })} alt={caption} className="h-full w-full object-contain" />}
 			<figcaption className="absolute left-1 top-1 rounded bg-black/60 px-1 text-[11px] text-white">{caption}</figcaption>
 		</figure>
 	);

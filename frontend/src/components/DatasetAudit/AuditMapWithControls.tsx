@@ -12,6 +12,7 @@ import { MAP_FLOATING_TOP_CLASS } from "../../theme/mapLayout";
 import { hasForestCoverPredictionOutput } from "../../utils/predictionAvailability";
 import AuditCheckMap, { type IAuditCheckMapProps } from "./checks/AuditCheckMap";
 import MapMeasure from "./MapMeasure";
+import type { IShownPredictions } from "./useShownPredictions";
 
 interface AuditMapWithControlsProps {
 	dataset: IDataset;
@@ -19,6 +20,8 @@ interface AuditMapWithControlsProps {
 	onToolbarStateChange: (state: AOIToolbarState) => void;
 	/** the open audit section's map mode */
 	checkMap: IAuditCheckMapProps;
+	/** which model's prediction each layer shows, picked in the layer panel or a prediction step */
+	predictions: IShownPredictions;
 }
 
 export interface AuditMapWithControlsHandle {
@@ -47,7 +50,7 @@ export interface AuditMapWithControlsHandle {
  * check. Suggested edits and editing the predictions live on the Edits & flags page.
  */
 const AuditMapWithControls = forwardRef<AuditMapWithControlsHandle, AuditMapWithControlsProps>(
-	({ dataset, onAOIChange, onToolbarStateChange, checkMap }, ref) => {
+	({ dataset, onAOIChange, onToolbarStateChange, checkMap, predictions }, ref) => {
 		const mapRef = useRef<DatasetAuditMapHandle>(null);
 
 		// Get layer control state from context
@@ -108,6 +111,9 @@ const AuditMapWithControls = forwardRef<AuditMapWithControlsHandle, AuditMapWith
 			setCheckLayersReady((n) => n + 1);
 		}, []);
 
+		// the layer panel floats over the map's right side: a zoomed-to tile stays clear of it
+		const controlsRef = useRef<HTMLDivElement>(null);
+
 		// while measuring, a click on the map is a measure point, not a popover or a crop
 		const [measuring, setMeasuring] = useState(false);
 		const [aoiActive, setAoiActive] = useState(false);
@@ -121,7 +127,7 @@ const AuditMapWithControls = forwardRef<AuditMapWithControlsHandle, AuditMapWith
 
 		return (
 			<div className="relative h-full w-full flex-1">
-				<div className={`absolute right-4 ${MAP_FLOATING_TOP_CLASS} z-50 pointer-events-auto`}>
+				<div ref={controlsRef} className={`absolute right-4 ${MAP_FLOATING_TOP_CLASS} z-50 pointer-events-auto`}>
 					<DatasetLayerControlPanel
 						mapStyle={layerControl.mapStyle}
 						onMapStyleChange={setMapStyle}
@@ -136,6 +142,15 @@ const AuditMapWithControls = forwardRef<AuditMapWithControlsHandle, AuditMapWith
 						hasForestCover={hasForestCover}
 						hasDeadwood={hasDeadwood}
 						hasAOI={true}
+						canAudit
+						deadwoodVariants={predictions.variants.deadwood}
+						forestVariants={predictions.variants.forest_cover}
+						selectedDeadwoodLabelId={predictions.shown.deadwood}
+						onDeadwoodVariantChange={(id) => predictions.select("deadwood", id)}
+						selectedForestLabelId={predictions.shown.forest_cover}
+						onForestVariantChange={(id) => predictions.select("forest_cover", id)}
+						preferredDeadwoodLabelId={predictions.preferred.deadwood}
+						preferredForestLabelId={predictions.preferred.forest_cover}
 						opacity={layerControl.layerOpacity}
 						setOpacity={setLayerOpacity}
 						isLoggedIn={true}
@@ -149,6 +164,7 @@ const AuditMapWithControls = forwardRef<AuditMapWithControlsHandle, AuditMapWith
 						map={olMapRef.current}
 						orthoLayer={orthoLayerRef.current}
 						measuring={measuring}
+						controls={controlsRef}
 						{...checkMap}
 					/>
 				)}
@@ -159,6 +175,7 @@ const AuditMapWithControls = forwardRef<AuditMapWithControlsHandle, AuditMapWith
 					data={dataset}
 					onMapReady={handleMapReady}
 					onOrthoLayerReady={handleOrthoLayerReady}
+					labelIds={predictions.shown}
 					enableAOIEditing
 					onAOIChange={onAOIChange}
 					onToolbarStateChange={handleToolbarStateChange}

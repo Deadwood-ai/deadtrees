@@ -1,8 +1,6 @@
 """Inputs of the stages and audit checks that run from stored outputs (date estimate,
 georeferencing check, dataset evaluation, prediction quality)."""
 
-import hashlib
-import json
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
@@ -11,8 +9,6 @@ import httpx
 import rasterio
 from rasterio.errors import RasterioIOError
 
-from shapely import wkb
-from shapely.geometry import shape
 
 from shared.logger import logger
 from shared.logging import LogContext
@@ -124,25 +120,12 @@ def stored_aoi(client, dataset_id: int) -> dict | None:
 	return select_aoi(rows[0] if rows else None)
 
 
-def aoi_key(aoi: dict | None) -> str | None:
-	"""A stable short id of an AOI, for the inputs an audit run records."""
-	if not aoi:
-		return None
-	return hashlib.sha256(json.dumps(aoi, sort_keys=True).encode()).hexdigest()[:16]
-
-
-def read_geometry(value):
-	"""A geometry column as shapely; PostgREST returns it as GeoJSON or EWKB hex."""
-	return shape(value) if isinstance(value, dict) else wkb.loads(bytes.fromhex(value))
-
-
 def tile_rows(client, dataset_id: int) -> list[dict]:
-	"""The dataset's CLIP tiles (none before the embedding stage has run): id, pixel window
-	and the footprint as shapely."""
+	"""The dataset's CLIP tiles (none before the embedding stage has run): id and pixel window."""
 	# Page by id through the (dataset_id, id) index. Ordered by id with only the dataset index,
 	# Postgres walked the primary key through other datasets' tiles.
 	pages = iter_pages_by_id(
 		lambda select: client.table(settings.tile_embeddings_table).select(select).eq('dataset_id', dataset_id),
-		'id,pixel_x0,pixel_y0,pixel_x1,pixel_y1,geometry',
+		'id,pixel_x0,pixel_y0,pixel_x1,pixel_y1',
 	)
-	return [{**row, 'geometry': read_geometry(row['geometry'])} for page in pages for row in page]
+	return [row for page in pages for row in page]

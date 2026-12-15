@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { SATELLITE_MAP_STYLE } from "../../hooks/useDatasetDetailsMapProvider";
-import { Segmented, Slider, Checkbox, Button, Divider, Tooltip, Select } from "antd";
+import { Segmented, Slider, Checkbox, Button, Divider, Tooltip } from "antd";
 import {
   FlagOutlined,
   EditOutlined,
@@ -11,6 +11,7 @@ import {
 import { mapColors } from "../../theme/mapColors";
 import { standingDeadwoodLayerExplanation } from "../../utils/standingDeadwoodInfo";
 import { ILabel } from "../../types/labels";
+import ModelVariantSelect from "./ModelVariantSelect";
 
 interface DatasetLayerControlPanelProps {
   // Basemap
@@ -41,6 +42,9 @@ interface DatasetLayerControlPanelProps {
   onDeadwoodVariantChange?: (id: number) => void;
   selectedForestLabelId?: number | null;
   onForestVariantChange?: (id: number) => void;
+  /** the preferred model's labels, marked in the variant drop-downs */
+  preferredDeadwoodLabelId?: number | null;
+  preferredForestLabelId?: number | null;
   // Opacity (controls forest cover + deadwood layers)
   opacity: number;
   setOpacity: (value: number) => void;
@@ -58,19 +62,6 @@ const basemapOptions = [
   { value: "streets-v12", label: "Streets" },
   { value: SATELLITE_MAP_STYLE, label: "Imagery" },
 ];
-
-// Label a model-prediction variant by its module + checkpoint so auditors can
-// tell different checkpoints of the same module apart (they share `module`).
-const variantOptionLabel = (label: ILabel): string => {
-  const module = label.model_config?.module;
-  const checkpoint = label.model_config?.checkpoint_name;
-  if (typeof module === "string" && typeof checkpoint === "string") {
-    return `${module} · ${checkpoint}`;
-  }
-  if (typeof checkpoint === "string") return checkpoint;
-  if (typeof module === "string") return module;
-  return `Label #${label.id}`;
-};
 
 const DatasetLayerControlPanel = ({
   mapStyle,
@@ -95,6 +86,8 @@ const DatasetLayerControlPanel = ({
   onDeadwoodVariantChange,
   selectedForestLabelId,
   onForestVariantChange,
+  preferredDeadwoodLabelId,
+  preferredForestLabelId,
   opacity,
   setOpacity,
   onReportClick,
@@ -143,16 +136,11 @@ const DatasetLayerControlPanel = ({
               </Checkbox>
             </div>
             {canAudit && forestVariants && forestVariants.length >= 1 && (
-              <Select
-                size="small"
-                value={selectedForestLabelId ?? forestVariants[0]?.id}
+              <ModelVariantSelect
+                variants={forestVariants}
+                value={selectedForestLabelId}
                 onChange={onForestVariantChange}
-                className="w-full text-xs"
-                popupMatchSelectWidth={false}
-                options={forestVariants.map((l) => ({
-                  value: l.id,
-                  label: variantOptionLabel(l),
-                }))}
+                preferredId={preferredForestLabelId}
               />
             )}
           </div>
@@ -181,16 +169,11 @@ const DatasetLayerControlPanel = ({
               </div>
             </div>
             {canAudit && deadwoodVariants && deadwoodVariants.length >= 1 && (
-              <Select
-                size="small"
-                value={selectedDeadwoodLabelId ?? deadwoodVariants[0]?.id}
+              <ModelVariantSelect
+                variants={deadwoodVariants}
+                value={selectedDeadwoodLabelId}
                 onChange={onDeadwoodVariantChange}
-                className="w-full text-xs"
-                popupMatchSelectWidth={false}
-                options={deadwoodVariants.map((l) => ({
-                  value: l.id,
-                  label: variantOptionLabel(l),
-                }))}
+                preferredId={preferredDeadwoodLabelId}
               />
             )}
           </div>

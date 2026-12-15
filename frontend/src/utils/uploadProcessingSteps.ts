@@ -22,6 +22,9 @@ const GEOTIFF_PROCESSING_STEPS = [
   "georef_check_v2",
   // Evaluation gate: auto-keep, or a person reviews the upload (reads the stored COG).
   "evaluation_gate_v1",
+  // Patch classifier: prediction quality of every CLIP tile (reads the stored COG, the CLIP
+  // tiles, the AOI and the predictions).
+  "patch_quality_v1",
 ];
 
 const RAW_IMAGES_PROCESSING_STEPS = [

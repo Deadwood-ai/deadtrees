@@ -27,6 +27,8 @@ AUDIT_IMAGE_DIR = 'audit'
 
 class AuditImageAccess(BaseModel):
 	files_url: str
+	# tiles rendered on request (routers/audit_tiles.py), behind the same ticket
+	render_url: str
 	expires_at: int
 
 
@@ -35,7 +37,9 @@ def issue_audit_image_access(token: Annotated[str, Depends(oauth2_scheme)]):
 	"""A signed link prefix for the audit images, for auditors only."""
 	user = require_user(token)
 	ticket, expires_at = sign_core_team_ticket(user.id, TICKET_RESOURCE, 'Audit images are limited to auditors')
-	return AuditImageAccess(files_url=f'/audit/images/files/{ticket}', expires_at=expires_at)
+	return AuditImageAccess(
+		files_url=f'/audit/images/files/{ticket}', render_url=f'/audit/images/render/{ticket}', expires_at=expires_at
+	)
 
 
 @router.api_route('/audit/images/files/{ticket}/{relative_path:path}', methods=['GET', 'HEAD'])

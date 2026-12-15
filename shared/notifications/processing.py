@@ -45,6 +45,7 @@ AUDIT_ONLY_TASKS = frozenset(
 		TaskTypeEnum.georef_check_v1,
 		TaskTypeEnum.georef_check_v2,
 		TaskTypeEnum.evaluation_gate_v1,
+		TaskTypeEnum.patch_quality_v1,
 	}
 )
 

@@ -34,6 +34,8 @@ DOY_MODEL_ARCHIVE_URL := $(ASSETS_BASE_URL)/models/doy_estimation_v2.tar.gz
 # RoMa v2 safetensors + DINOv3 hub code, at $(ASSETS_BASE_URL)/models/<version>.tar.gz
 # evaluation gate (scripts/package_evaluation_gate_model.py): view classifier arrays + CLIP ViT-B/16
 GATE_MODEL_ARCHIVE_URL := $(ASSETS_BASE_URL)/models/evaluation_gate_v1.tar.gz
+# patch classifier (scripts/package_patch_quality_model.py): DINOv2 ViT-B/14 + three heads
+PATCH_QUALITY_MODEL_ARCHIVE_URL := $(ASSETS_BASE_URL)/models/patch_quality_v1.tar.gz
 
 # Target files
 TEST_DATA := $(TEST_DATA_DIR)/test-data.tif
@@ -55,6 +57,8 @@ DOY_MODEL_ARCHIVE := $(MODELS_DIR)/doy_estimation_v2.tar.gz
 GEOREF_MODELS := $(foreach v,georef_check_v1 georef_check_v2,$(MODELS_DIR)/$(v)/manifest.json)
 GATE_MODEL := $(MODELS_DIR)/evaluation_gate_v1/manifest.json
 GATE_MODEL_ARCHIVE := $(MODELS_DIR)/evaluation_gate_v1.tar.gz
+PATCH_QUALITY_MODEL := $(MODELS_DIR)/patch_quality_v1/manifest.json
+PATCH_QUALITY_MODEL_ARCHIVE := $(MODELS_DIR)/patch_quality_v1.tar.gz
 
 # Download URL $(2) to file $(1). An HTTP error fails the target, and an
 # interrupted or empty download never takes the target's name, so a later
@@ -94,12 +98,13 @@ create-dirs:
 	@mkdir -p data/trash
 
 download-assets: create-dirs $(TEST_DATA) $(TEST_DATA_SMALL) $(MODEL) $(COMBINED_MODEL) $(AOI_MODELS) $(GADM) $(TEST_DATA_REAL_LABELS) $(TEST_RAW_DRONE_ZIP) $(TEST_ODM_MINIMAL_ZIP) $(DTE_TEST_FILES)
-download-processor-assets: create-dirs $(BIOME) $(PHENOLOGY_DATA) $(WORLDVIEW_FIXTURE) $(DOY_MODEL) $(GEOREF_MODELS) $(GATE_MODEL)
+download-processor-assets: create-dirs $(BIOME) $(PHENOLOGY_DATA) $(WORLDVIEW_FIXTURE) $(DOY_MODEL) $(GEOREF_MODELS) $(GATE_MODEL) $(PATCH_QUALITY_MODEL)
 download-combined-model: $(COMBINED_MODEL)
 download-aoi-model: $(AOI_MODELS)
 download-doy-model: $(DOY_MODEL)
 download-georef-model: $(GEOREF_MODELS)
 download-gate-model: $(GATE_MODEL)
+download-patch-quality-model: $(PATCH_QUALITY_MODEL)
 
 setup-local-test-ssh:
 	@mkdir -p $(LOCAL_TEST_SSH_DIR)
@@ -217,6 +222,16 @@ $(GATE_MODEL):
 	@test -s $(GATE_MODEL_ARCHIVE).extract/evaluation_gate_v1/manifest.json
 	@rm -rf $(dir $@) && mv $(GATE_MODEL_ARCHIVE).extract/evaluation_gate_v1 $(dir $@)
 	@rm -rf $(GATE_MODEL_ARCHIVE) $(GATE_MODEL_ARCHIVE).extract
+
+$(PATCH_QUALITY_MODEL):
+	@mkdir -p $(MODELS_DIR)
+	@echo "Downloading patch classifier model..."
+	@$(call download,$(PATCH_QUALITY_MODEL_ARCHIVE),$(PATCH_QUALITY_MODEL_ARCHIVE_URL))
+	@rm -rf $(PATCH_QUALITY_MODEL_ARCHIVE).extract && mkdir -p $(PATCH_QUALITY_MODEL_ARCHIVE).extract
+	@tar -xzf $(PATCH_QUALITY_MODEL_ARCHIVE) -C $(PATCH_QUALITY_MODEL_ARCHIVE).extract
+	@test -s $(PATCH_QUALITY_MODEL_ARCHIVE).extract/patch_quality_v1/manifest.json
+	@rm -rf $(dir $@) && mv $(PATCH_QUALITY_MODEL_ARCHIVE).extract/patch_quality_v1 $(dir $@)
+	@rm -rf $(PATCH_QUALITY_MODEL_ARCHIVE) $(PATCH_QUALITY_MODEL_ARCHIVE).extract
 
 clean:
 	rm -rf $(ASSETS_DIR)/*

@@ -56,6 +56,7 @@ STAGE_KEY_ALIASES = {
 	'georef_check_v1': 'georef_check',
 	'georef_check_v2': 'georef_check',
 	'evaluation_gate_v1': 'evaluation_gate',
+	'patch_quality_v1': 'patch_quality',
 	'processing': 'unknown',
 }
 
@@ -80,6 +81,7 @@ def get_stage_display_name(stage: str) -> str:
 		'doy_estimation': 'Acquisition date',
 		'georef_check': 'Georeferencing check',
 		'evaluation_gate': 'Evaluation gate',
+		'patch_quality': 'Patch quality',
 		'processing': 'Processing',
 		'unknown': 'Unknown stage',
 	}

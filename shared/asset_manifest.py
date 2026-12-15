@@ -42,6 +42,15 @@ EVALUATION_GATE_MODEL_FILES = (
 		)
 	),
 )
+# patch classifier (prediction quality per tile): the frozen DINOv2 backbone and three heads
+# (scripts/package_patch_quality_model.py)
+PATCH_QUALITY_MODEL_DIR_NAME = 'patch_quality_v1'
+PATCH_QUALITY_TASK_TYPE = 'patch_quality_v1'
+PATCH_QUALITY_MODEL_FILES = (
+	'manifest.json',
+	'dinov2_vitb14_reg4.safetensors',
+	*(f'head_s{seed}.safetensors' for seed in range(3)),
+)
 
 GADM_ASSET_PATH = 'gadm/gadm_410.gpkg'
 BIOME_ASSET_PATH = 'biom/terres_ecosystems.gpkg'
@@ -98,6 +107,8 @@ def required_processor_asset_files(task_blacklist: set[str] | frozenset[str] = f
 			files.extend(f'models/{version}/{name}' for name in GEOREF_CHECK_MODEL_FILES)
 	if EVALUATION_GATE_TASK_TYPE not in task_blacklist:
 		files.extend(f'models/{EVALUATION_GATE_MODEL_DIR_NAME}/{name}' for name in EVALUATION_GATE_MODEL_FILES)
+	if PATCH_QUALITY_TASK_TYPE not in task_blacklist:
+		files.extend(f'models/{PATCH_QUALITY_MODEL_DIR_NAME}/{name}' for name in PATCH_QUALITY_MODEL_FILES)
 	if METADATA_TASK_TYPE not in task_blacklist:
 		files.extend(GEOPACKAGE_SPECS)
 		files.extend((f'{PHENOLOGY_ASSET_PATH}/.zgroup', f'{PHENOLOGY_ASSET_PATH}/.zmetadata'))

@@ -7,17 +7,9 @@ import type { AuditCheckKey, AuditImageKind, AuditVerdict, EvaluationDecision, G
 export type AuditSectionId = "evaluation" | "aoi" | "georef" | "date" | "phenology" | "forest" | "deadwood";
 export type CropImageKind = Extract<AuditImageKind, "raw" | "deadwood_overlay" | "forest_cover_overlay">;
 
-/** What the map shows while a section is open: the georeferencing matches, or the crops the check
- * looked at (the evaluation gate's native views, the prediction check's tiles). */
-export type IAuditSectionMap =
-  | { kind: "georef" }
-  | {
-      kind: "crops";
-      /** the stored images of a tile the reviewer can switch between */
-      images: CropImageKind[];
-      /** the step opens with "what the model saw" shown (the first of `images`) */
-      showModelView?: boolean;
-    };
+/** What the map shows while a section is open: the georeferencing matches, the crops the
+ * evaluation gate looked at (its native views), or the patch classifier's tiles of a prediction. */
+export type IAuditSectionMap = { kind: "georef" } | { kind: "crops" } | { kind: "tiles" };
 
 /** Map layers a step switches on (true) or off (false) while its section is open. */
 export interface ISectionLayers {
@@ -39,7 +31,7 @@ export interface IAuditSectionDef {
   id: AuditSectionId;
   title: string;
   checkKey: AuditCheckKey | null;
-  /** the prediction layer reviewers answer per tile (the prediction steps) */
+  /** the prediction layer whose tiles the step shows (the prediction steps) */
   layer: PredictionLayer | null;
   map: IAuditSectionMap | null;
   /** the map layers the step needs: shown while its section is open, the others hidden */
@@ -72,7 +64,7 @@ export const AUDIT_SECTIONS: IAuditSectionDef[] = [
     title: "Dataset evaluation",
     checkKey: "dataset_evaluation",
     layer: null,
-    map: { kind: "crops", images: ["raw"] },
+    map: { kind: "crops" },
     shows: ORTHO_ONLY,
     reviewItem: "evaluation",
   },
@@ -80,21 +72,17 @@ export const AUDIT_SECTIONS: IAuditSectionDef[] = [
   { id: "georef", title: "Georeferencing", checkKey: "georef", layer: null, map: { kind: "georef" }, shows: ORTHO_ONLY, reviewItem: "georef" },
   { id: "date", title: "Acquisition date", checkKey: "acquisition_date", layer: null, map: null, shows: ORTHO_ONLY, reviewItem: "date" },
   { id: "phenology", title: "Phenology", checkKey: null, layer: null, map: null, shows: ORTHO_ONLY, reviewItem: null },
-  // the prediction check, one layer after the other: each step shows only its own layer. Deadwood,
-  // the hardest, comes last.
+  // the patch classifier's verdicts, one layer after the other: each step shows only its own
+  // layer. Deadwood, the hardest, comes last.
   ...(["forest_cover", "deadwood"] as const).map(
     (layer): IAuditSectionDef => ({
       id: layer === "deadwood" ? "deadwood" : "forest",
       title: layer === "deadwood" ? "Deadwood prediction" : "Tree cover prediction",
       checkKey: "prediction_quality",
       layer,
-      map: {
-        kind: "crops",
-        images: [layer === "deadwood" ? "deadwood_overlay" : "forest_cover_overlay", "raw"],
-        showModelView: true,
-      },
+      map: { kind: "tiles" },
       shows: { aoi: true, deadwood: layer === "deadwood", forestCover: layer === "forest_cover" },
-      // never reviewed per dataset: a sample is
+      // never reviewed: a person's tile verdicts are notes and benchmark labels
       reviewItem: null,
     }),
   ),
@@ -111,6 +99,9 @@ export type AuditTone = "ok" | "warn" | "bad" | "todo";
 
 /** A verdict in a word. */
 export const VERDICT_WORD: Record<AuditVerdict, string> = { ok: "OK", minor: "Minor", major: "Major", ambiguous: "Ambiguous", not_assessable: "Can't tell" };
+
+/** A verdict's colour on the map, in lists and on the crop strip: OK green, minor amber, major red, ambiguous purple, can't tell grey. */
+export const VERDICT_COLOR: Record<AuditVerdict, string> = { ok: "#16a34a", minor: "#f59e0b", major: "#dc2626", ambiguous: "#9333ea", not_assessable: "#9ca3af" };
 
 export type EvaluationFlag = "cog_issue" | "thumbnail_issue";
 
@@ -154,11 +145,8 @@ export function gateText(gate: IGateOutput): string {
   return `${call}: score ${gateScore(gate.score)}, threshold ${gateScore(gate.threshold)} (${gate.target} % target)`;
 }
 
-/** A judge's short name: "luna-medium" → "Luna", "haiku-5.5" → "Haiku". */
-export const judgeName = (judge: string | null) => (judge ? judge.split("-")[0].replace(/^\w/, (c) => c.toUpperCase()) : "Model");
-
 /** The tile before or after the selected one, wrapping around; the first (or last) when none is selected. */
-export function stepCrop(crops: { id: number }[], cropId: number | null, by: 1 | -1): number | null {
+export function stepCrop<K>(crops: { id: K }[], cropId: K | null, by: 1 | -1): K | null {
   if (!crops.length) return null;
   const index = crops.findIndex((c) => c.id === cropId);
   const from = index >= 0 ? index : by > 0 ? -1 : 0;

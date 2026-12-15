@@ -1,20 +1,19 @@
-import { useEffect, useMemo, useState } from "react";
-import { Button, Checkbox, Segmented } from "antd";
+import { useEffect, useMemo, useState, type RefObject } from "react";
+import { Button, Checkbox } from "antd";
 import { LeftOutlined, RightOutlined } from "@ant-design/icons";
 import type { Map as OLMap } from "ol";
 import type BaseLayer from "ol/layer/Base";
-import type { IAuditCheckEvidence, ICheckImage } from "../../../types/auditChecks";
+import { Fill, Stroke, Style, Text } from "ol/style";
+import type { IAuditCheckEvidence, IAuditTile } from "../../../types/auditChecks";
 import type { IGeorefCheck } from "../../../types/georefCheck";
-import { stepCrop, type CropImageKind, type IAuditSectionDef } from "../../../utils/auditChecks";
+import { stepCrop, type IAuditSectionDef } from "../../../utils/auditChecks";
 import CropImage from "../review/CropImage";
-import AuditCropReview, { type AuditCropReviewProps } from "./AuditCropReview";
 import { DEFAULT_GEOREF_TOGGLES, georefReferenceOptions, useGeorefLayers } from "./useGeorefLayers";
 import GeorefMapControls from "./GeorefMapControls";
-import { useCropSquares, zoomToCrop } from "./useCropSquares";
+import { useMapSquares, zoomToSquare } from "./useMapSquares";
 import { useSectionLayers } from "./useSectionLayers";
-import { useAuditShortcuts } from "./useAuditShortcuts";
-import { useDatasetDetailsMap } from "../../../hooks/useDatasetDetailsMapProvider";
-import { canReviewCrops, cropReviewOpen, modelViewImage } from "./auditCheckView";
+import { gateViewImage } from "./auditCheckView";
+import PredictionTiles, { type IPredictionTilesProps } from "./PredictionTiles";
 
 /** What the audit map needs to show the open section's check. */
 export interface IAuditCheckMapProps {
@@ -24,11 +23,8 @@ export interface IAuditCheckMapProps {
 	evidence: IAuditCheckEvidence | undefined;
 	cropId: number | null;
 	onSelectCrop: (cropId: number) => void;
-	/** the crop review of a prediction step: where answers go, and the map instead of the crops (M) */
-	cropReview: Pick<AuditCropReviewProps, "datasetId" | "reviews" | "judgements" | "disabled" | "onNextStep"> & {
-		mapOnly: boolean;
-		setMapOnly: (mapOnly: boolean) => void;
-	};
+	/** a prediction step's classifier tiles, the selected one and where its verdicts go */
+	tiles: IPredictionTilesProps;
 }
 
 interface AuditCheckMapProps extends IAuditCheckMapProps {
@@ -36,61 +32,55 @@ interface AuditCheckMapProps extends IAuditCheckMapProps {
 	orthoLayer: BaseLayer | null;
 	/** the map's clicks are measure points */
 	measuring: boolean;
+	/** the layer panel floating over the map's right side */
+	controls: RefObject<HTMLElement | null>;
 }
 
 const ignoreSelect = () => {};
 
-const IMAGE_LABELS: Record<CropImageKind, string> = { raw: "Raw", deadwood_overlay: "Deadwood", forest_cover_overlay: "Forest" };
+const CROP_COLOR = "#7fd3e6";
 
-/** Puts the audit map into the open section's mode (reference, fitted shift and matches, or the
- * judged crops) and shows the mode's controls, including what the model saw. The controls'
+/** An evaluation gate's view: a square numbered as in the step, white while selected. */
+function cropStyle(_: IAuditTile, index: number, selected: boolean) {
+	const color = selected ? "#ffffff" : CROP_COLOR;
+	return new Style({
+		// a near-transparent fill keeps the whole square clickable
+		fill: new Fill({ color: selected ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.01)" }),
+		stroke: new Stroke({ color, width: selected ? 4 : 2 }),
+		text: new Text({
+			text: String(index + 1),
+			font: "bold 14px system-ui, sans-serif",
+			fill: new Fill({ color: "#fff" }),
+			stroke: new Stroke({ color: "rgba(0,0,0,0.6)", width: 3 }),
+		}),
+	});
+}
+
+/** Puts the audit map into the open section's mode (reference, fitted shift and matches, the
+ * evaluation gate's views, or the classifier's tiles) and shows the mode's controls. The controls'
  * settings live here and start afresh with each section (the parent keys this by section). */
-export default function AuditCheckMap({ map, orthoLayer, measuring, section, georefCheck, evidence, cropId, onSelectCrop, cropReview }: AuditCheckMapProps) {
+export default function AuditCheckMap({ map, orthoLayer, measuring, controls, section, georefCheck, evidence, cropId, onSelectCrop, tiles }: AuditCheckMapProps) {
 	const mode = section?.map ?? null;
-	const cropMode = mode?.kind === "crops" ? mode : null;
 	const [provider, setProvider] = useState<string>();
 	const [georefShow, setGeorefShow] = useState(DEFAULT_GEOREF_TOGGLES);
 	const [droneOpacity, setDroneOpacity] = useState(60);
-	const [showModelView, setShowModelView] = useState(!!(section?.map?.kind === "crops" && section.map.showModelView));
-	// the step's own layer first: what the model saw of that prediction
-	const [imageKind, setImageKind] = useState<CropImageKind>(section?.map?.kind === "crops" ? section.map.images[0] : "raw");
+	const [showGateView, setShowGateView] = useState(false);
 
 	const georef = mode?.kind === "georef" ? georefCheck : null;
 	const references = useMemo(() => (georef ? georefReferenceOptions(georef) : []), [georef]);
 	const shownProvider = provider ?? references[0]?.value;
 	// keyed on the rows, not the evidence object: an answer must not rebuild the squares or move the map
-	const tiles = evidence?.tiles;
-	const crops = useMemo(() => (cropMode && tiles?.length ? tiles : null), [cropMode, tiles]);
+	const views = evidence?.tiles;
+	const crops = useMemo(() => (mode?.kind === "crops" && views?.length ? views : null), [mode?.kind, views]);
 
 	useSectionLayers(section?.shows ?? null);
-
-	// T switches raw image and prediction at once: the crop view of what the model saw and the
-	// step's prediction layer on the map
-	const { layerControl, setShowDeadwood, setShowForestCover } = useDatasetDetailsMap();
-	const overlay = cropMode?.images.find((kind) => kind !== "raw");
-	const togglePrediction = () => {
-		if (!overlay || !section?.shows) return;
-		const showing = imageKind !== "raw";
-		setShowModelView(true);
-		setImageKind(showing ? "raw" : overlay);
-		if (section.shows.deadwood) setShowDeadwood(!showing);
-		if (section.shows.forestCover) setShowForestCover(!showing);
-	};
-	const reviewing = cropReviewOpen(cropReview, section, evidence);
-	// on the map, T switches the prediction and M goes back to the crop review
-	useAuditShortcuts(
-		{ t: overlay ? togglePrediction : undefined, m: canReviewCrops(section, evidence) ? () => cropReview.setMapOnly(false) : undefined },
-		!!cropMode && !reviewing,
-	);
-	const predictionShown = section?.shows?.deadwood ? layerControl.showDeadwood : section?.shows?.forestCover ? layerControl.showForestCover : false;
 	useGeorefLayers({ map, orthoLayer, check: georef, provider: shownProvider, show: georefShow, droneOpacity });
-	useCropSquares({ map, crops, selectedId: cropId, onSelect: measuring ? ignoreSelect : onSelectCrop });
+	useMapSquares({ map, squares: crops, selectedId: cropId, style: cropStyle, onSelect: measuring ? ignoreSelect : onSelectCrop });
 
 	const index = crops ? crops.findIndex((c) => c.id === cropId) : -1;
-	// the map follows the crop only while you see it: back on the map (M) it zooms to the current one
 	useEffect(() => {
-		if (index >= 0 && !reviewing) zoomToCrop(map, crops?.[index]);
-	}, [map, crops, index, reviewing]);
+		if (index >= 0) zoomToSquare(map, crops?.[index].geometry);
+	}, [map, crops, index]);
 
 	const step = (by: 1 | -1) => {
 		const next = stepCrop(crops ?? [], cropId, by);
@@ -98,25 +88,13 @@ export default function AuditCheckMap({ map, orthoLayer, measuring, section, geo
 	};
 
 	if (!section || !mode) return null;
-	if (reviewing && evidence) {
-		return (
-			<div className="pointer-events-auto absolute bottom-6 left-3 right-4 top-24 z-50 flex rounded-xl bg-white p-3 shadow-xl md:left-[calc(420px+2rem)]">
-				<AuditCropReview
-					{...cropReview}
-					section={section}
-					evidence={evidence}
-					cropId={cropId}
-					onSelectCrop={onSelectCrop}
-					onShowMap={() => cropReview.setMapOnly(true)}
-				/>
-			</div>
-		);
-	}
+	if (mode.kind === "tiles") return <PredictionTiles map={map} measuring={measuring} controls={controls} {...tiles} />;
+	const image = gateViewImage(evidence, cropId);
 	return (
 		<div className="pointer-events-auto absolute bottom-6 left-3 z-50 flex max-h-[70vh] w-72 flex-col gap-2 overflow-y-auto rounded-xl bg-white/95 p-3 text-xs shadow-lg backdrop-blur-sm md:left-[calc(420px+2rem)]">
 			<div className="text-sm font-semibold">
 				Map mode: {section.title}
-				{cropMode ? " crops" : ""}
+				{mode.kind === "crops" ? " crops" : ""}
 			</div>
 			{mode.kind === "georef" && !georef && <div className="text-gray-500">No georeferencing check to show.</div>}
 			{georef && (
@@ -131,50 +109,22 @@ export default function AuditCheckMap({ map, orthoLayer, measuring, section, geo
 					onDroneOpacity={setDroneOpacity}
 				/>
 			)}
-			{cropMode && !crops && <div className="text-gray-500">This check has no stored crops yet.</div>}
-			{canReviewCrops(section, evidence) && (
-				<Button size="small" type="primary" onClick={() => cropReview.setMapOnly(false)}>
-					Back to the crop review (M)
-				</Button>
+			{mode.kind === "crops" && !crops && <div className="text-gray-500">This check has no stored crops yet.</div>}
+			{crops && (
+				<div className="flex items-center justify-between">
+					<Button size="small" icon={<LeftOutlined />} aria-label="Previous crop" onClick={() => step(-1)} />
+					<span>{index >= 0 ? `Crop ${index + 1} of ${crops.length}` : `${crops.length} crops · click one`}</span>
+					<Button size="small" icon={<RightOutlined />} aria-label="Next crop" onClick={() => step(1)} />
+				</div>
 			)}
-			{cropMode && crops && (
-				<>
-					<div className="flex items-center justify-between">
-						<Button size="small" icon={<LeftOutlined />} aria-label="Previous crop" onClick={() => step(-1)} />
-						<span>{index >= 0 ? `Crop ${index + 1} of ${crops.length}` : `${crops.length} crops · click one`}</span>
-						<Button size="small" icon={<RightOutlined />} aria-label="Next crop" onClick={() => step(1)} />
-					</div>
-				</>
-			)}
-			{cropMode && (
-				<Checkbox className="border-t border-gray-100 pt-2" checked={showModelView} onChange={(e) => setShowModelView(e.target.checked)}>
-					Show what the model saw
+			{mode.kind === "crops" && (
+				<Checkbox className="border-t border-gray-100 pt-2" checked={showGateView} onChange={(e) => setShowGateView(e.target.checked)}>
+					Show what the gate saw
 				</Checkbox>
 			)}
-			{cropMode && showModelView && (
-				<>
-					{cropMode.images.length > 1 && cropId !== null && (
-						<>
-							<Segmented
-								size="small"
-								block
-								value={imageKind}
-								options={cropMode.images.map((kind) => ({ label: IMAGE_LABELS[kind], value: kind }))}
-								onChange={(v) => setImageKind(v as CropImageKind)}
-							/>
-							<div className="text-[11px] text-gray-500">
-								T: raw or prediction, here and on the map (map prediction {predictionShown ? "on" : "off"})
-							</div>
-						</>
-					)}
-					<ModelImage image={modelViewImage(evidence, cropId, imageKind)} hasCrop={cropId !== null} />
-				</>
-			)}
+			{mode.kind === "crops" &&
+				showGateView &&
+				(image ? <CropImage image={image} /> : <div className="text-gray-500">{cropId !== null ? "No stored image for this crop." : "No stored overview; pick a crop."}</div>)}
 		</div>
 	);
-}
-
-function ModelImage({ image, hasCrop }: { image: ICheckImage | null; hasCrop: boolean }) {
-	if (!image) return <div className="text-gray-500">{hasCrop ? "No stored image for this crop." : "No stored overview; pick a crop."}</div>;
-	return <CropImage image={image} />;
 }

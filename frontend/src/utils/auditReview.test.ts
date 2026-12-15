@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { IAuditDatasetResult, IGateOutput, ITileCall } from "../types/auditChecks";
+import type { IAuditDatasetResult, IGateOutput } from "../types/auditChecks";
 import {
 	evaluationCell,
 	evaluationReview,
 	georefCheckSentence,
 	georefText,
 	initialDraft,
-	layerProgress,
 	majorShare,
 	openReviewItems,
 	reviewAnswers,
@@ -256,26 +255,5 @@ describe("Save: the dataset reviews", () => {
 			review: expect.objectContaining({ check_key: "dataset_evaluation", decision: "exclude", exclude_reason: "blurry" }),
 			problems: [],
 		});
-	});
-});
-
-describe("a prediction layer's progress", () => {
-	const call = (tile_id: number, over: Partial<ITileCall> = {}): ITileCall => ({
-		dataset_id: 7,
-		run_id: 14,
-		tile_id,
-		layer: "deadwood",
-		prediction_label_id: 55,
-		verdict: "ok",
-		by_person: false,
-		review_id: null,
-		judgement_id: null,
-		...over,
-	});
-
-	it("counts the tiles a person answered and the ambiguous ones, per layer", () => {
-		const calls = [call(1), call(2, { by_person: true, verdict: "ambiguous", review_id: 9 }), call(3, { layer: "forest_cover" })];
-		expect(layerProgress(calls, "deadwood")).toEqual({ crops: 2, answered: 1, ambiguous: 1 });
-		expect(layerProgress([], "deadwood")).toBeNull();
 	});
 });

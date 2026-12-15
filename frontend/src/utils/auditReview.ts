@@ -10,14 +10,13 @@ import type {
   GateWhy,
   GeorefStatus,
   IAuditDatasetResult,
-  ITileCall,
   PredictionLayer,
   ReviewItem,
 } from "../types/auditChecks";
 import { auditSection, type AuditSectionId, type AuditTone } from "./auditChecks";
 
 /** The review items in page order (audit.dataset_outcomes.review_required keeps the same order).
- * The prediction layers are never one: they are reviewed on a sample. */
+ * The prediction layers are never one: the patch classifier's verdicts need no review. */
 export const REVIEW_ITEMS: ReviewItem[] = ["evaluation", "aoi", "georef", "date"];
 
 export const REVIEW_ITEM_LABELS: Record<ReviewItem, string> = {
@@ -127,7 +126,7 @@ export function georefCheckSentence(result: Pick<IAuditDatasetResult, "georef_st
   }
 }
 
-/** A share of crops as a whole percentage, or null without crops. */
+/** A share of tiles as a whole percentage, or null without tiles. */
 export const share = (part: number | null | undefined, total: number | null | undefined) =>
   total ? Math.round(((part ?? 0) / total) * 100) : null;
 
@@ -148,7 +147,7 @@ export function layerResult(result: IAuditDatasetResult | null | undefined, laye
   return { total, major: result[`${layer}_major`] ?? 0, minor: result[`${layer}_minor`] ?? 0, ok: result[`${layer}_ok`] ?? 0 };
 }
 
-/** The larger of the two layers' major crop shares (0 to 100), or null when neither ran. */
+/** The larger of the two layers' major tile shares (0 to 100), or null when neither was scored. */
 export function majorShare(result: IAuditDatasetResult): number | null {
   const shares = (["deadwood", "forest_cover"] as const)
     .map((layer) => layerResult(result, layer))
@@ -258,24 +257,6 @@ export function initialDraft(result: IAuditDatasetResult | null | undefined): IR
     // the date advice changed after a reviewer's answer: the reviewer answers afresh
     dateReplace: result?.review_required.includes("date") ? null : (result?.date_replace ?? null),
     dateNote: "",
-  };
-}
-
-/** How far the review of a prediction layer goes: the tiles the check called and the ones a person answered. */
-export interface ILayerProgress {
-  crops: number;
-  answered: number;
-  /** answered ambiguous: no one can reliably tell; not in the layer's counts */
-  ambiguous: number;
-}
-
-export function layerProgress(calls: ITileCall[], layer: PredictionLayer): ILayerProgress | null {
-  const own = calls.filter((c) => c.layer === layer);
-  if (!own.length) return null;
-  return {
-    crops: own.length,
-    answered: own.filter((c) => c.by_person).length,
-    ambiguous: own.filter((c) => c.verdict === "ambiguous").length,
   };
 }
 
