@@ -1361,7 +1361,7 @@ def _fail_labels_export(monkeypatch):
 	"""Inject a failure after the job has started writing its temp file."""
 	from api.src.routers import download as download_router
 
-	def fail(dataset_id, scope, target):
+	def fail(dataset_id, scope, target, progress=None):
 		Path(target).write_bytes(b'partial geopackage')
 		raise RuntimeError('synthetic labels generation error')
 

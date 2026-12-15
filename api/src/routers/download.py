@@ -110,6 +110,8 @@ class DownloadStatus(BaseModel):
 	job_id: str
 	message: str = ''
 	download_path: str = ''
+	# Share of the file prepared so far, from 0 to 1, while a build that reports it is processing.
+	progress: float | None = None
 
 
 def parse_dataset_id(dataset_id: str) -> int:
@@ -264,7 +266,12 @@ def _status_response(
 			download_path=export_url(job, user_id),
 		)
 	if status.state == JobState.PROCESSING:
-		return DownloadStatus(status=DownloadStatusEnum.PROCESSING, job_id=job_id, message=f'{noun} is being prepared')
+		message = f'{noun} is being prepared'
+		if status.progress is not None:
+			message += f' ({status.progress:.0%})'
+		return DownloadStatus(
+			status=DownloadStatusEnum.PROCESSING, job_id=job_id, message=message, progress=status.progress
+		)
 	# A missing job was never started, expired, or belongs to content that has since changed.
 	message = status.message or f'{noun} is not being prepared. Please request the download again.'
 	return DownloadStatus(status=DownloadStatusEnum.FAILED, job_id=job_id, message=message)
@@ -431,7 +438,7 @@ async def get_labels(
 	)
 	job, scope = await _labels_job(dataset_id_int, token)
 	record_download_request(user.id, [dataset_id_int], 'labels')
-	build = partial(create_consolidated_geopackage, dataset_id_int, scope)
+	build = partial(create_consolidated_geopackage, dataset_id_int, scope, progress=job.report_progress)
 	manifest = Manifest(ExportKind.LABELS, (dataset_id_int,))
 	return _start_job(job, background_tasks, build, manifest, f'labels_{dataset_id_int}', 'Labels GeoPackage', user.id)
 

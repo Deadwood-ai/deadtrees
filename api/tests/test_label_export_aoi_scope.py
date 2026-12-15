@@ -17,15 +17,15 @@ SQUARE = {'type': 'Polygon', 'coordinates': [[[8, 48], [8.1, 48], [8.1, 48.1], [
 
 
 class FakeQuery:
-	"""Applies `eq` filters and `range` to in-memory rows; other calls pass through."""
+	"""Applies `eq` filters and `range` to in-memory rows and counts them; other calls pass through."""
 
 	def __init__(self, rows):
 		self.rows = rows
 		self.filters = []
 		self.offset = 0
-		self.limit = None
+		self.row_limit = None
 
-	def select(self, *_):
+	def select(self, *_, **__):
 		return self
 
 	def eq(self, column, value):
@@ -43,15 +43,19 @@ class FakeQuery:
 		return self
 
 	def range(self, start, end):
-		self.offset, self.limit = start, end - start + 1
+		self.offset, self.row_limit = start, end - start + 1
+		return self
+
+	def limit(self, count):
+		self.row_limit = count
 		return self
 
 	def execute(self):
-		rows = [row for row in self.rows if all(row.get(col) == val for col, val in self.filters)]
-		rows = rows[self.offset :]
-		if self.limit is not None:
-			rows = rows[: self.limit]
-		return SimpleNamespace(data=rows)
+		matching = [row for row in self.rows if all(row.get(col) == val for col, val in self.filters)]
+		rows = matching[self.offset :]
+		if self.row_limit is not None:
+			rows = rows[: self.row_limit]
+		return SimpleNamespace(data=rows, count=len(matching))
 
 
 class FakeClient:

@@ -1,4 +1,5 @@
-import { Button, Tooltip, Checkbox, Space, message } from "antd";
+import { useState } from "react";
+import { Button, Tooltip, Checkbox, Space, Progress, message } from "antd";
 import { DownloadOutlined } from "@ant-design/icons";
 import { Settings } from "../../config";
 import type { IDataset } from "../../types/dataset";
@@ -28,6 +29,8 @@ interface DownloadApiResponse {
   download_path?: string;
   message?: string;
   detail?: string;
+  // Share of the file prepared so far (0 to 1), while the server reports it.
+  progress?: number | null;
 }
 
 export default function DownloadSection({
@@ -44,6 +47,7 @@ export default function DownloadSection({
   const { isMobile } = useDesktopOnlyFeature();
   const { track } = useAnalytics("dataset_detail");
   const { data: myAccess } = useMyDatasetAccess(dataset.id);
+  const [progress, setProgress] = useState<number | null>(null);
   // The server decides: orthophotos need public visibility, ownership or a download
   // grant; predictions are also open on view-only datasets.
   const orthophotoAllowed = myAccess?.can_download ?? dataset.data_access === "public";
@@ -126,6 +130,11 @@ export default function DownloadSection({
       content: `Preparing ${shouldUseLabelsDownload ? "predictions" : "complete dataset"} for download...`,
       duration: 0,
     });
+    const stopPreparing = () => {
+      downloadMsg();
+      finishDownload();
+      setProgress(null);
+    };
 
     getAuthHeaders()
       .then((headers) =>
@@ -155,8 +164,7 @@ export default function DownloadSection({
                   throw new Error("Missing download URL in status response");
                 }
 
-                downloadMsg();
-                finishDownload();
+                stopPreparing();
                 track("dataset_download_completed", {
                   dataset_id: dataset.id,
                   download_type: downloadType,
@@ -167,8 +175,7 @@ export default function DownloadSection({
                   duration: 5,
                 });
               } else if (statusData.status === "failed") {
-                downloadMsg();
-                finishDownload();
+                stopPreparing();
                 track("dataset_download_failed", {
                   dataset_id: dataset.id,
                   download_type: downloadType,
@@ -179,12 +186,12 @@ export default function DownloadSection({
                   duration: 5,
                 });
               } else {
+                setProgress(typeof statusData.progress === "number" ? statusData.progress : null);
                 setTimeout(checkStatus, 1000);
               }
             })
             .catch((error) => {
-              downloadMsg();
-              finishDownload();
+              stopPreparing();
               track("dataset_download_failed", {
                 dataset_id: dataset.id,
                 download_type: downloadType,
@@ -197,8 +204,7 @@ export default function DownloadSection({
         checkStatus();
       })
       .catch((error) => {
-        downloadMsg();
-        finishDownload();
+        stopPreparing();
         track("dataset_download_failed", {
           dataset_id: dataset.id,
           download_type: downloadType,
@@ -264,6 +270,15 @@ export default function DownloadSection({
                   : "Download Complete Dataset"}
             </Button>
           </Tooltip>
+          {progress !== null && isDownloading && currentDownloadId === dataset.id.toString() && (
+            <Progress
+              percent={Math.floor(progress * 100)}
+              size="small"
+              status="active"
+              aria-label="Download preparation progress"
+              data-testid="dataset-download-progress"
+            />
+          )}
           {hasExportableLabels && (
             <Tooltip title="Only download the vector data containing tree mortality predictions, without the orthophoto">
               <Checkbox
