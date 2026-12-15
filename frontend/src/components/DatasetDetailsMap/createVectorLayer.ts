@@ -5,10 +5,11 @@ import VectorSource from "ol/source/Vector";
 import { Fill, Stroke, Style } from "ol/style";
 import MVT from "ol/format/MVT";
 import GeoJSON from "ol/format/GeoJSON";
-import { Polygon } from "ol/geom";
+import { MultiPolygon, Polygon } from "ol/geom";
 import type Geometry from "ol/geom/Geometry";
 import { supabase } from "../../hooks/useSupabase";
 import { base64ToArrayBuffer } from "../../utils/base64ToArrayBuffer";
+import { aoiMaskPolygons } from "../../utils/aoiGeometry";
 import Feature from "ol/Feature";
 import VectorTile from "ol/VectorTile";
 import type { FeatureLike } from "ol/Feature";
@@ -260,76 +261,17 @@ export const createAOIVectorLayer = (geometry: GeoJSON.MultiPolygon | GeoJSON.Po
 
 export const createAOIMaskLayer = (geometry: GeoJSON.MultiPolygon | GeoJSON.Polygon) => {
   const maskSource = new VectorSource();
-  const format = new GeoJSON();
 
   try {
-    // Create a large polygon covering the entire world
-    const worldExtent = [-20037508, -20037508, 20037508, 20037508]; // Web Mercator world bounds
-
-    // Convert AOI geometry to Web Mercator coordinates for hole creation
-    const holes: number[][][] = [];
-
-    if (geometry.type === "MultiPolygon") {
-      // For MultiPolygon, each polygon becomes a hole
-      geometry.coordinates.forEach((polygonCoords) => {
-        const polygonGeometry: GeoJSON.Polygon = {
-          type: "Polygon",
-          coordinates: polygonCoords,
-        };
-
-        const tempFeature = format.readFeature(polygonGeometry, {
-          dataProjection: "EPSG:4326",
-          featureProjection: "EPSG:3857",
-        });
-
-        if (tempFeature && !Array.isArray(tempFeature)) {
-          const geom = tempFeature.getGeometry();
-          if (geom && geom.getType() === "Polygon") {
-            // @ts-expect-error - OpenLayers Polygon type
-            const coords = geom.getCoordinates();
-            if (coords && coords[0]) {
-              holes.push(coords[0]);
-            }
-          }
-        }
-      });
-    } else if (geometry.type === "Polygon") {
-      // For single Polygon, it becomes the hole
-      const tempFeature = format.readFeature(geometry, {
-        dataProjection: "EPSG:4326",
-        featureProjection: "EPSG:3857",
-      });
-
-      if (tempFeature && !Array.isArray(tempFeature)) {
-        const geom = tempFeature.getGeometry();
-        if (geom && geom.getType() === "Polygon") {
-          // @ts-expect-error - OpenLayers Polygon type
-          const coords = geom.getCoordinates();
-          if (coords && coords[0]) {
-            holes.push(coords[0]);
-          }
-        }
-      }
-    }
-
-    // Create the mask polygon: world extent with AOI holes
-    const maskCoordinates = [
-      [
-        [worldExtent[0], worldExtent[1]], // bottom-left
-        [worldExtent[2], worldExtent[1]], // bottom-right
-        [worldExtent[2], worldExtent[3]], // top-right
-        [worldExtent[0], worldExtent[3]], // top-left
-        [worldExtent[0], worldExtent[1]], // close
-      ],
-      ...holes, // Add all AOI areas as holes
-    ];
-
-    // Create the mask feature directly in Web Mercator
-    const maskFeature = new Feature({
-      geometry: new Polygon(maskCoordinates),
-    });
-
-    maskSource.addFeature(maskFeature);
+    const aoi = new GeoJSON().readGeometry(geometry, {
+      dataProjection: "EPSG:4326",
+      featureProjection: "EPSG:3857",
+    }) as Polygon | MultiPolygon;
+    const parts = aoi instanceof MultiPolygon ? aoi.getCoordinates() : [aoi.getCoordinates()];
+    // Web Mercator world bounds
+    const [minX, minY, maxX, maxY] = [-20037508, -20037508, 20037508, 20037508];
+    const world = [[minX, minY], [maxX, minY], [maxX, maxY], [minX, maxY], [minX, minY]];
+    maskSource.addFeature(new Feature({ geometry: new MultiPolygon(aoiMaskPolygons(parts, world)) }));
   } catch (error) {
     console.error("Error creating AOI mask:", error);
   }
