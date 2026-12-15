@@ -7,6 +7,7 @@ from processor.src.georef_check.check import GeorefCheck
 from processor.src.georef_check.evidence import (
 	Assessment,
 	Grid,
+	SAMPLE_PAIRS,
 	ReferenceEvidence,
 	combine,
 	footprint_samples,
@@ -43,7 +44,7 @@ def test_reference_measures_the_shift_and_votes_by_the_15m_line(shift_m, vote):
 	assert e.p90_m == pytest.approx(shift_m, abs=0.5)
 	assert len(e.holdout_p90_m) == 4
 	assert e.vote == vote
-	assert e.support > 0.9 and 0 < len(e.sample_pairs) <= 200
+	assert e.support > 0.9 and len(e.sample_pairs) == SAMPLE_PAIRS
 
 
 @pytest.mark.unit
@@ -65,8 +66,21 @@ def test_matches_clustered_in_one_corner_do_not_qualify():
 
 	assert not e.qualified and e.reason == 'clustered_matches'
 	# the viewer still gets its matches, with the fit's inliers marked
-	assert 0 < len(e.sample_pairs) <= 200 and {p[4] for p in e.sample_pairs} <= {0.0, 1.0}
-	assert sum(p[4] for p in e.sample_pairs) == min(e.inliers, 200)
+	assert len(e.sample_pairs) == SAMPLE_PAIRS and {p[4] for p in e.sample_pairs} <= {0.0, 1.0}
+
+
+@pytest.mark.unit
+def test_stored_matches_keep_the_share_of_rejected_matches():
+	# 1000 matches agree on a 4 m shift, 2000 point anywhere (repetitive canopy)
+	footprint, edge = _footprint()
+	a, b, scores = _matches(4.0)
+	rng = np.random.default_rng(1)
+	b[1000:] = np.column_stack((rng.uniform(0, GRID.width, 2000), rng.uniform(0, GRID.height, 2000)))
+	e = measure_reference('esri', 'esri', a, b, scores, footprint, edge, GRID)
+
+	assert e.reason == 'inconsistent_matches' and e.inliers > SAMPLE_PAIRS
+	agreeing = sum(p[4] for p in e.sample_pairs) / len(e.sample_pairs)
+	assert agreeing == pytest.approx(e.inlier_fraction, abs=0.08)
 
 
 def _ref(provider, vote, p90, support=0.95, edge=0.95):
