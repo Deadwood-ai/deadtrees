@@ -11,6 +11,7 @@ from shapely.affinity import affine_transform
 from shapely.geometry import Polygon
 
 from .crs import get_utm_string_from_latlon
+from .geometry_validation import repair_polygon
 from .nodata import has_alpha_band, resolve_nodata_policy
 
 
@@ -104,6 +105,107 @@ def mask_to_polygons_in_blocks(dataset, class_value, block_size, padding):
 			geometries = shapes(block, mask=matches, transform=dataset.window_transform(padded))
 			yield window_bounds(core, dataset.transform), [shapely_shape(geom) for geom, _ in geometries]
 
+
+# A block clip that GEOS cannot compute in floating point is retried on this grid, in the
+# metres of the mask CRS (15646). Snap rounding is robust for valid input; 1 mm is far below
+# a pixel. Pieces this close across a block line count as meeting.
+BLOCK_CLIP_GRID_SIZE = 0.001
+# The block cuts are only needed where a forest would be one polygon too heavy for the map
+# tiles and the export. Pieces that meet across block lines are joined back into one polygon
+# while the pieces have this many vertices in all; a larger forest keeps its cuts, which
+# otherwise show as straight lines through the forest (DT-1681). At 16 bytes per vertex that
+# is 1.6 MB, far below the 100 MB polygons that broke the map and the export (DT-1668).
+MAX_JOINED_BLOCK_VERTICES = 100_000
+
+
+def mask_to_polygons_cut_where_large(dataset, class_value, block_size, padding, postprocess):
+	"""Polygonize pixels matching class_value in blocks, cut only through large forests.
+
+	No step handles a whole forest at once: one polygon with 87k holes and 5M vertices kept
+	post-processing busy for hours (DT-1379). Each block's polygons, which cover its
+	``padding`` margin, go through ``postprocess`` (area filter, simplification) and are
+	clipped to the block, so neighbours meet without gaps. Pieces that meet across block
+	lines are then joined again unless the forest has more than ``MAX_JOINED_BLOCK_VERTICES``.
+	The dataset CRS must be metric. Returns polygons in it.
+	"""
+	pieces = []
+	for core_bounds, block_polygons in mask_to_polygons_in_blocks(dataset, class_value, block_size, padding):
+		# A full intersection, not clip_by_rect: GEOS's rectangle clipping can build a
+		# three-point ring where a boundary runs along the block edge (13412).
+		block = shapely.box(*core_bounds)
+		for polygon in postprocess(block_polygons):
+			for part in explode_polygons(_clip_to_block(polygon, block)):
+				pieces.extend((piece, core_bounds) for piece in explode_polygons(repair_polygon(part)))
+	return _join_across_blocks(pieces, MAX_JOINED_BLOCK_VERTICES)
+
+
+def explode_polygons(geom):
+	"""Flatten a geometry into its constituent (non-empty) Polygons."""
+	if geom is None or geom.is_empty:
+		return []
+	if geom.geom_type == 'Polygon':
+		return [geom]
+	if geom.geom_type in ('MultiPolygon', 'GeometryCollection'):
+		return [p for g in geom.geoms for p in explode_polygons(g)]
+	return []
+
+
+def _clip_to_block(polygon, block):
+	"""``polygon`` intersected with ``block``.
+
+	GEOS's floating-point overlay raises a TopologyException on an invalid polygon, and
+	rarely on near-coincident edges of a valid one. Only then is the polygon repaired
+	and clipped again with snap rounding, so the common path costs no validity check.
+	"""
+	try:
+		return polygon.intersection(block)
+	except shapely.errors.GEOSException:
+		return shapely.intersection(repair_polygon(polygon), block, grid_size=BLOCK_CLIP_GRID_SIZE)
+
+
+def _join_across_blocks(pieces, max_vertices):
+	"""Join the pieces of each forest that the block lines cut, up to ``max_vertices``.
+
+	``pieces`` are ``(polygon, core_bounds)`` pairs. Pieces of different blocks that meet
+	form one forest; a forest whose pieces have at most ``max_vertices`` vertices in all
+	becomes one polygon, a larger one stays in its pieces. Only pieces that reach their
+	block's edge can meet another block, so the rest are never compared.
+	"""
+	polygons = [polygon for polygon, _ in pieces]
+	cores = [core for _, core in pieces]
+	on_edge = [i for i, (polygon, core) in enumerate(pieces) if _reaches_block_edge(polygon, core)]
+	edge_polygons = np.array([polygons[i] for i in on_edge], dtype=object)
+	near = shapely.STRtree(edge_polygons).query(edge_polygons, predicate='dwithin', distance=BLOCK_CLIP_GRID_SIZE)
+
+	parent = list(range(len(polygons)))
+
+	def forest_of(i):
+		while parent[i] != i:
+			parent[i] = parent[parent[i]]
+			i = parent[i]
+		return i
+
+	for a, b in zip(*near):
+		i, j = on_edge[a], on_edge[b]
+		if cores[i] != cores[j]:
+			parent[forest_of(i)] = forest_of(j)
+
+	forests = {}
+	for i, polygon in enumerate(polygons):
+		forests.setdefault(forest_of(i), []).append(polygon)
+	joined = []
+	for members in forests.values():
+		if len(members) > 1 and shapely.get_num_coordinates(members).sum() <= max_vertices:
+			joined.extend(explode_polygons(shapely.union_all(members, grid_size=BLOCK_CLIP_GRID_SIZE)))
+		else:
+			joined.extend(members)
+	return joined
+
+
+def _reaches_block_edge(polygon, core):
+	minx, miny, maxx, maxy = polygon.bounds
+	core_minx, core_miny, core_maxx, core_maxy = core
+	return min(minx - core_minx, miny - core_miny, core_maxx - maxx, core_maxy - maxy) <= BLOCK_CLIP_GRID_SIZE
 
 def mask_to_polygons(mask, dataset_reader):
 	"""Convert a binary mask into polygons in the dataset CRS."""

@@ -11,6 +11,7 @@ pytestmark = pytest.mark.unit
 
 from processor.src.deadwood_treecover_combined_v2.inference import combined_inference
 from processor.src.deadwood_treecover_combined_v2.inference.combined_inference import CombinedInference
+from processor.src.utils import segmentation
 from processor.src.utils.geometry_validation import RINGWISE_REPAIR_MIN_HOLES, repair_polygon
 
 
@@ -178,7 +179,7 @@ def test_treecover_in_blocks_keeps_the_area_and_no_polygon_spans_blocks(monkeypa
 	monkeypatch.setattr(combined_inference, 'reproject_polygons', lambda polygons, src, dst: polygons)
 	monkeypatch.setattr(combined_inference, 'TREECOVER_BLOCK_SIZE', 128)
 	monkeypatch.setattr(combined_inference, 'TREECOVER_BLOCK_PADDING', 32)
-	monkeypatch.setattr(combined_inference, 'MAX_JOINED_TREECOVER_VERTICES', 0)  # keep every cut
+	monkeypatch.setattr(segmentation, 'MAX_JOINED_BLOCK_VERTICES', 0)  # keep every cut
 	inference = CombinedInference.__new__(CombinedInference)
 	crs = CRS.from_epsg(32634)
 	messages = []
@@ -206,7 +207,7 @@ def _block_treecover(monkeypatch, tmp_path, mask, max_vertices):
 	monkeypatch.setattr(combined_inference, 'reproject_polygons', lambda polygons, src, dst: polygons)
 	monkeypatch.setattr(combined_inference, 'TREECOVER_BLOCK_SIZE', 128)
 	monkeypatch.setattr(combined_inference, 'TREECOVER_BLOCK_PADDING', 32)
-	monkeypatch.setattr(combined_inference, 'MAX_JOINED_TREECOVER_VERTICES', max_vertices)
+	monkeypatch.setattr(segmentation, 'MAX_JOINED_BLOCK_VERTICES', max_vertices)
 	inference = CombinedInference.__new__(CombinedInference)
 	crs = CRS.from_epsg(32634)
 	whole = inference._polygons_from_mask(str(path), 1, 'treecover', crs, crs, lambda _: None)
@@ -307,7 +308,7 @@ def test_a_patch_touching_the_block_edge_in_one_vertex_is_clipped_without_error(
 
 	monkeypatch.setattr(combined_inference, 'reproject_polygons', lambda polygons, src, dst: polygons)
 	monkeypatch.setattr(
-		combined_inference,
+		segmentation,
 		'mask_to_polygons_in_blocks',
 		lambda ds, value, size, padding: [(EDGE_TOUCHING_BLOCK, [shapely.from_wkt(EDGE_TOUCHING_PATCH)])],
 	)
@@ -334,7 +335,7 @@ def test_an_invalid_polygon_is_repaired_and_clipped_without_error(monkeypatch, t
 		invalid.intersection(shapely.box(*block_bounds))
 
 	monkeypatch.setattr(combined_inference, 'reproject_polygons', lambda polygons, src, dst: polygons)
-	monkeypatch.setattr(combined_inference, 'mask_to_polygons_in_blocks', lambda ds, value, size, padding: [(block_bounds, [invalid])])
+	monkeypatch.setattr(segmentation, 'mask_to_polygons_in_blocks', lambda ds, value, size, padding: [(block_bounds, [invalid])])
 	monkeypatch.setattr(CombinedInference, '_simplify_polygons', lambda self, polygons: polygons)
 	path = tmp_path / 'mask.tif'
 	_write_mask(path, np.ones((2, 2), dtype=np.uint8))

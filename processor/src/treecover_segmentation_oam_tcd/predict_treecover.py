@@ -15,7 +15,7 @@ from shared.logging import LogContext, LogCategory
 from shared.db import login
 from ..utils.prediction_labels import replace_model_prediction_label
 from ..utils.segmentation import (
-	mask_to_polygons_scanline,
+	mask_to_polygons_cut_where_large,
 	reproject_polygons,
 	filter_polygons_by_area,
 	get_utm_string_from_latlon,
@@ -43,6 +43,12 @@ TCD_OUTPUT_CRS = 'EPSG:4326'  # WGS84 for database storage
 
 
 MINIMUM_POLYGON_AREA = config['minimum_polygon_area']
+# Tree cover is polygonized in blocks and cut only through large forests (DT-1681): one
+# forest of 666 was a single 217 MB polygon that the map and the export could not load.
+TREECOVER_BLOCK_SIZE = 2048  # pixels; about 200 m at 10 cm
+# The area filter sees each polygon within its padded block. Anything reaching the block
+# crosses the 64 px margin, so it covers at least 64 px (0.64 m²) and passes the filter.
+TREECOVER_BLOCK_PADDING = 64  # pixels
 
 
 def _tcd_grid(src) -> str:
@@ -132,6 +138,20 @@ def _reproject_orthomosaic_for_tcd(input_tif: str, output_path: str) -> str:
 			)
 
 	return output_path
+
+
+def _treecover_polygons(dataset) -> list:
+	"""Tree cover polygons of the binary mask ``dataset``, in its CRS.
+
+	The mask is on the TCD grid in the local UTM zone, so areas are in m².
+	"""
+	return mask_to_polygons_cut_where_large(
+		dataset,
+		1,
+		TREECOVER_BLOCK_SIZE,
+		TREECOVER_BLOCK_PADDING,
+		lambda polygons: filter_polygons_by_area(polygons, MINIMUM_POLYGON_AREA),
+	)
 
 
 def predict_treecover(dataset_id: int, file_path: Path, user_id: str, token: str):
@@ -270,15 +290,22 @@ def predict_treecover(dataset_id: int, file_path: Path, user_id: str, token: str
 					LogContext(category=LogCategory.TREECOVER, token=token, dataset_id=dataset_id),
 				)
 
-		# Step 6: Polygon Conversion - polygonize the binary mask GeoTIFF scanline by
-		# scanline so the full raster is never loaded into memory.
+		# Step 6: Polygon Conversion - polygonize the binary mask block by block, so the
+		# full raster is never loaded and no step handles a whole forest at once.
 		logger.info(
 			'Converting binary mask to polygons',
 			LogContext(category=LogCategory.TREECOVER, token=token, dataset_id=dataset_id),
 		)
 
+		started = time.time()
 		with rasterio.open(str(treecover_mask_path)) as dataset:
-			polygons = mask_to_polygons_scanline(dataset, 1)
+			source_crs = dataset.crs
+			polygons = _treecover_polygons(dataset)
+		logger.info(
+			f'Polygonized tree cover in {TREECOVER_BLOCK_SIZE} px blocks: {len(polygons)} polygons of at least '
+			f'{MINIMUM_POLYGON_AREA} m² in {time.time() - started:.0f} s',
+			LogContext(category=LogCategory.TREECOVER, token=token, dataset_id=dataset_id),
+		)
 
 		if len(polygons) == 0:
 			logger.warning(
@@ -287,48 +314,8 @@ def predict_treecover(dataset_id: int, file_path: Path, user_id: str, token: str
 			)
 			return
 
-		# Choose metric CRS for area filtering, then reproject to WGS84
-		logger.info(
-			'Preparing polygons for area filtering and reprojection',
-			LogContext(category=LogCategory.TREECOVER, token=token, dataset_id=dataset_id),
-		)
-
-		with rasterio.open(str(confidence_map_path)) as dataset:
-			source_crs = dataset.crs
-			bounds = dataset.bounds
-			center_x = (bounds.left + bounds.right) / 2.0
-			center_y = (bounds.bottom + bounds.top) / 2.0
-
-		# Select area CRS
-		area_crs = None
-		try:
-			if source_crs and not source_crs.is_geographic:
-				area_crs = source_crs.to_string()
-			else:
-				area_crs = get_utm_string_from_latlon(center_y, center_x)
-		except Exception:
-			area_crs = source_crs.to_string() if source_crs else 'EPSG:3857'
-
-		if area_crs and source_crs and area_crs != source_crs.to_string():
-			polygons = reproject_polygons(polygons, source_crs, area_crs)
-
-		logger.info(
-			f'Filtering {len(polygons)} polygons by minimum area of {MINIMUM_POLYGON_AREA}m²',
-			LogContext(category=LogCategory.TREECOVER, token=token, dataset_id=dataset_id),
-		)
-		polygons = filter_polygons_by_area(polygons, MINIMUM_POLYGON_AREA)
-		if len(polygons) == 0:
-			logger.warning(
-				'No tree cover polygons detected after area filtering',
-				LogContext(category=LogCategory.TREECOVER, token=token, dataset_id=dataset_id),
-			)
-			return
-
 		# Reproject to WGS84 for storage
-		if area_crs:
-			polygons = reproject_polygons(polygons, area_crs, TCD_OUTPUT_CRS)
-		else:
-			polygons = reproject_polygons(polygons, source_crs, TCD_OUTPUT_CRS)
+		polygons = reproject_polygons(polygons, source_crs, TCD_OUTPUT_CRS)
 
 		# Step 6.5: Validate and fix geometries before saving (CRITICAL for frontend performance)
 		logger.info(

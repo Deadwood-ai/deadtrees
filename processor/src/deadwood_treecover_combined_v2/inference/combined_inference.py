@@ -17,9 +17,11 @@ from transformers import SegformerConfig, SegformerForSemanticSegmentation
 from processor.src.utils.geometry_validation import repair_polygon
 from processor.src.utils.inference_dataset import MASK_TIFF_LAYOUT, InferenceDataset, normalize_imagenet, predict_tiles
 from processor.src.utils.segmentation import (
+    MAX_JOINED_BLOCK_VERTICES,
+    explode_polygons,
     filter_polygons_by_area,
     image_reprojector,
-    mask_to_polygons_in_blocks,
+    mask_to_polygons_cut_where_large,
     mask_to_polygons_scanline,
     reproject_polygons,
 )
@@ -50,98 +52,16 @@ CHAIKIN_ITERATIONS = 1      # corner-cutting smoothing passes after VW
 # segments first keeps every boundary within 25 cm of the simplified one.
 MAX_SMOOTHING_SEGMENT = 1.0  # m
 
-# Treecover is polygonized in fixed blocks so post-processing never handles a whole
-# forest at once: one polygon with 87k holes and 5M vertices kept it busy for hours and
-# is too heavy for the database and map (DT-1379). Each block is read with a margin,
-# simplified, then clipped to the block, so neighbours meet without gaps.
+# Treecover is polygonized in fixed blocks and cut only through large forests (see
+# mask_to_polygons_cut_where_large). Each block is read with a margin, simplified, then
+# clipped to the block, so neighbours meet without gaps.
 TREECOVER_BLOCK_SIZE = 4096  # pixels; about 200 m at the 5 cm inference resolution
 TREECOVER_BLOCK_PADDING = 128  # pixels; well beyond how far VW and Chaikin move a boundary
 # The area filter sees each polygon within its padded block. Anything reaching the block
 # crosses the 128 px margin, so it covers at least 128 px and passes the 0.1 m² filter at
 # any resolution from 5 cm up. Clipping may leave smaller pieces along the block lines;
 # they are parts of larger polygons and are kept, so no forest goes missing at a seam.
-# A clip that GEOS cannot compute in floating point is retried on this grid, in metres
-# (15646). Snap rounding is robust for valid input; 1 mm is far below a 5 cm pixel.
-BLOCK_CLIP_GRID_SIZE = 0.001
-# The cuts are only needed where a forest would be one polygon too heavy for the map tiles
-# and the export. Pieces that meet across block lines are joined back into one polygon
-# while the pieces have this many vertices in all; a larger forest keeps its cuts, which
-# otherwise show as straight lines through the forest (DT-1681). A block of dense forest
-# holds about 30,000 vertices, so forests of up to about three such blocks are joined. At
-# 16 bytes per vertex that is 1.6 MB, far below the 100 MB polygons that broke the map
-# and the export (DT-1668).
-MAX_JOINED_TREECOVER_VERTICES = 100_000
 
-
-def _explode_polygons(geom):
-    """Flatten a geometry into its constituent (non-empty) Polygons."""
-    if geom is None or geom.is_empty:
-        return []
-    if geom.geom_type == 'Polygon':
-        return [geom]
-    if geom.geom_type in ('MultiPolygon', 'GeometryCollection'):
-        return [p for g in geom.geoms for p in _explode_polygons(g)]
-    return []
-
-
-def _clip_to_block(polygon, block):
-    """``polygon`` intersected with ``block``.
-
-    GEOS's floating-point overlay raises a TopologyException on an invalid polygon, and
-    rarely on near-coincident edges of a valid one. Only then is the polygon repaired
-    and clipped again with snap rounding, so the common path costs no validity check.
-    """
-    try:
-        return polygon.intersection(block)
-    except shapely.errors.GEOSException:
-        return shapely.intersection(repair_polygon(polygon), block, grid_size=BLOCK_CLIP_GRID_SIZE)
-
-
-def _join_across_blocks(pieces, max_vertices):
-    """Join the pieces of each forest that the block lines cut, up to ``max_vertices``.
-
-    ``pieces`` are ``(polygon, core_bounds)`` pairs. Pieces of different blocks that meet
-    form one forest; a forest whose pieces have at most ``max_vertices`` vertices in all
-    becomes one polygon, a larger one stays in its pieces. Only pieces that reach their
-    block's edge can meet another block, so the rest are never compared. Pieces count as
-    meeting, and are joined, on the clip grid: a clip on that grid can leave the two sides
-    of a block line that far apart.
-    """
-    polygons = [polygon for polygon, _ in pieces]
-    cores = [core for _, core in pieces]
-    on_edge = [i for i, (polygon, core) in enumerate(pieces) if _reaches_block_edge(polygon, core)]
-    edge_polygons = np.array([polygons[i] for i in on_edge], dtype=object)
-    near = shapely.STRtree(edge_polygons).query(edge_polygons, predicate='dwithin', distance=BLOCK_CLIP_GRID_SIZE)
-
-    parent = list(range(len(polygons)))
-
-    def forest_of(i):
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
-    for a, b in zip(*near):
-        i, j = on_edge[a], on_edge[b]
-        if cores[i] != cores[j]:
-            parent[forest_of(i)] = forest_of(j)
-
-    forests = {}
-    for i, polygon in enumerate(polygons):
-        forests.setdefault(forest_of(i), []).append(polygon)
-    joined = []
-    for members in forests.values():
-        if len(members) > 1 and shapely.get_num_coordinates(members).sum() <= max_vertices:
-            joined.extend(_explode_polygons(shapely.union_all(members, grid_size=BLOCK_CLIP_GRID_SIZE)))
-        else:
-            joined.extend(members)
-    return joined
-
-
-def _reaches_block_edge(polygon, core):
-    minx, miny, maxx, maxy = polygon.bounds
-    core_minx, core_miny, core_maxx, core_maxy = core
-    return min(minx - core_minx, miny - core_miny, core_maxx - maxx, core_maxy - maxy) <= BLOCK_CLIP_GRID_SIZE
 
 
 def _chaikin_ring(coords, iterations):
@@ -198,8 +118,8 @@ def _simplify_and_smooth(polygon):
             return [polygon]
         simplified = shapely.segmentize(simplified, MAX_SMOOTHING_SEGMENT)
         smoothed = []
-        for part in _explode_polygons(simplified):
-            smoothed.extend(_explode_polygons(_chaikin_polygon(part, CHAIKIN_ITERATIONS)))
+        for part in explode_polygons(simplified):
+            smoothed.extend(explode_polygons(_chaikin_polygon(part, CHAIKIN_ITERATIONS)))
         return smoothed if smoothed else [polygon]
     except Exception:
         return [polygon]
@@ -345,23 +265,15 @@ class CombinedInference:
 
     def _treecover_polygons_in_blocks(self, mask_path, inference_crs, orig_crs, progress):
         started = time.monotonic()
-        pieces = []
         with rasterio.open(mask_path) as ds:
-            for core_bounds, block_polygons in mask_to_polygons_in_blocks(
-                ds, 1, TREECOVER_BLOCK_SIZE, TREECOVER_BLOCK_PADDING
-            ):
-                # A full intersection, not clip_by_rect: GEOS's rectangle clipping can build
-                # a three-point ring where a boundary runs along the block edge (13412).
-                block = shapely.box(*core_bounds)
-                for polygon in self._simplify_polygons(block_polygons):
-                    for part in _explode_polygons(_clip_to_block(polygon, block)):
-                        pieces.extend((piece, core_bounds) for piece in _explode_polygons(repair_polygon(part)))
-        polygons = _join_across_blocks(pieces, MAX_JOINED_TREECOVER_VERTICES)
+            polygons = mask_to_polygons_cut_where_large(
+                ds, 1, TREECOVER_BLOCK_SIZE, TREECOVER_BLOCK_PADDING, self._simplify_polygons
+            )
         largest = max((len(p.interiors) for p in polygons), default=0)
         progress(
-            f'Polygonized and simplified treecover in {TREECOVER_BLOCK_SIZE} px blocks: {len(pieces)} pieces, '
-            f'joined across block lines up to {MAX_JOINED_TREECOVER_VERTICES} vertices into {len(polygons)} polygons, '
-            f'up to {largest} holes in one, in {time.monotonic() - started:.0f} s'
+            f'Polygonized and simplified treecover in {TREECOVER_BLOCK_SIZE} px blocks, joined across block lines '
+            f'up to {MAX_JOINED_BLOCK_VERTICES} vertices: {len(polygons)} polygons, up to {largest} holes in one, '
+            f'in {time.monotonic() - started:.0f} s'
         )
         return reproject_polygons(polygons, inference_crs, orig_crs)
 
