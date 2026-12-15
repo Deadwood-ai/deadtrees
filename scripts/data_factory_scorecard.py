@@ -134,7 +134,7 @@ with input as (
           when 'aoi_v1' then 'aoi_segmentation' when 'aoi_v2' then 'aoi_segmentation' when 'embeddings_v1' then 'embedding_processing'
           when 'doy_estimation_v1' then 'doy_estimation' when 'georef_check_v1' then 'georef_check'
           when 'georef_check_v2' then 'georef_check'
-          when 'evaluation_gate_v1' then 'evaluation_gate'
+          when 'evaluation_gate_v1' then 'evaluation_gate' when 'patch_quality_v1' then 'patch_quality'
           when 'processing' then 'unknown' else raw end
          from (select lower(coalesce(nullif(s.error_stage,''),
           substring(s.error_message from '^Processing container crashed during (\w+)'),
