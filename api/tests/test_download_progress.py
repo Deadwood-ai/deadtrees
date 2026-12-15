@@ -9,6 +9,8 @@ from api.tests.test_label_export_aoi_scope import SQUARE, FakeClient
 from shared.models import Label, LabelDataEnum, LabelSourceEnum, LabelTypeEnum
 from shared.settings import settings
 
+AT = '2026-12-15T12:00:00+00:00'
+
 
 def test_a_running_build_reports_its_progress_and_clears_it_when_done(tmp_path):
 	job = PreparedFileJob(tmp_path / 'labels.gpkg')
@@ -55,8 +57,8 @@ def test_processing_status_shows_the_share_prepared(tmp_path):
 
 
 def test_the_export_reports_every_page_against_the_total_of_all_labels(tmp_path, monkeypatch):
-	deadwood = [{'id': i, 'label_id': 10, 'geometry': SQUARE, 'properties': {}} for i in range(1, 2501)]
-	forest = [{'id': i, 'label_id': 11, 'geometry': SQUARE, 'properties': {}} for i in range(1, 501)]
+	deadwood = [{'id': i, 'label_id': 10, 'created_at': AT, 'geometry': SQUARE, 'properties': {}} for i in range(1, 2501)]
+	forest = [{'id': i, 'label_id': 11, 'created_at': AT, 'geometry': SQUARE, 'properties': {}} for i in range(1, 501)]
 	tables = {settings.deadwood_geometries_table: deadwood, settings.forest_cover_geometries_table: forest}
 
 	@contextmanager
