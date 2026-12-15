@@ -42,6 +42,7 @@ const stages: Record<string, string> = {
   doy_estimation: "acquisition date estimation",
   georef_check: "georeferencing check",
   evaluation_gate: "image quality check",
+  patch_quality: "prediction quality check",
 };
 
 export function stageLabel(stage: string | null | undefined): string | undefined {

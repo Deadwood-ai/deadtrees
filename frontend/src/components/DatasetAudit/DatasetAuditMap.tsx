@@ -3,6 +3,7 @@ import type { Map } from "ol";
 import type TileLayerWebGL from "ol/layer/WebGLTile.js";
 
 import { IDataset } from "../../types/dataset";
+import type { PredictionLayer } from "../../types/auditChecks";
 import { useDatasetLabelTypes } from "../../hooks/useDatasetLabelTypes";
 import { useDatasetDetailsMap } from "../../hooks/useDatasetDetailsMapProvider";
 import { useDatasetAOI } from "../../hooks/useDatasetAudit";
@@ -25,6 +26,9 @@ interface DatasetAuditMapProps {
 	data: IDataset;
 	onMapReady?: (map: Map) => void;
 	onOrthoLayerReady?: (layer: TileLayerWebGL) => void;
+
+	/** the prediction label each layer shows in place of its preferred one (the Audit Review's pick) */
+	labelIds?: Partial<Record<PredictionLayer, number | null>>;
 
 	// Editing state - controls which layers to show
 	isEditing?: boolean;
@@ -88,6 +92,7 @@ const DatasetAuditMap = forwardRef<DatasetAuditMapHandle, DatasetAuditMapProps>(
 	data,
 	onMapReady,
 	onOrthoLayerReady,
+	labelIds,
 	isEditing = false,
 	enableAOIEditing = false,
 	onAOIChange,
@@ -167,8 +172,8 @@ const DatasetAuditMap = forwardRef<DatasetAuditMapHandle, DatasetAuditMapProps>(
 		refresh: refreshVectors,
 	} = useVectorLayers({
 		map: mapRef.current,
-		deadwoodLabelId: deadwood.data?.id,
-		forestCoverLabelId: forestCover.data?.id,
+		deadwoodLabelId: labelIds?.deadwood ?? deadwood.data?.id,
+		forestCoverLabelId: labelIds?.forest_cover ?? forestCover.data?.id,
 		isForestCoverDone: hasForestCoverPredictionOutput(data),
 		showCorrectionStyling: true,
 		filterCorrectionStatus: 'all', // Show all polygons including pending deletions

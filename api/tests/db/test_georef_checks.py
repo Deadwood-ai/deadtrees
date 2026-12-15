@@ -44,14 +44,16 @@ def write_check(db, dataset, decision, level, p90=None, refs=None, reason=None):
 	"""Store a check the way the processor stage does."""
 	act_as(db, processor_user(db), PROCESSOR_EMAIL)
 	db.execute(
-		'SELECT public.store_georef_check(%s::jsonb)', (json.dumps(check_json(dataset, decision, level, p90, refs, reason)),)
+		'SELECT public.store_georef_check(%s::jsonb)',
+		(json.dumps(check_json(dataset, decision, level, p90, refs, reason)),),
 	)
 	as_admin(db)
 
 
 def georef_output(db, dataset):
 	return db.execute(
-		'SELECT georef_status, georef_offset_m, review_required FROM audit.dataset_outcomes WHERE dataset_id=%s', (dataset,)
+		'SELECT georef_status, georef_offset_m, review_required FROM audit.dataset_outcomes WHERE dataset_id=%s',
+		(dataset,),
 	).fetchone()
 
 
@@ -59,11 +61,10 @@ def test_the_check_stores_only_its_row_and_the_audit_reads_it(db):
 	dataset = create_dataset(db, create_user(db))
 	write_check(db, dataset, 'uncertain', 'conflict')
 	assert db.execute(RESULT, (dataset,)).fetchone() == ('needs_review', 'check', ['georef'])
-	# a rerun replaces the row; the output is worked out again at once, no audit run is stored
+	# a rerun replaces the row; the output is worked out again at once
 	write_check(db, dataset, 'good', 'strong', 2.7)
 	assert db.execute(RESULT, (dataset,)).fetchone() == ('estimated', 'check', [])
-	assert db.execute('SELECT count(*) FROM audit.runs WHERE dataset_id=%s', (dataset,)).fetchone() == (0,)
-	assert db.execute("SELECT count(*) FROM audit.check_versions WHERE check_key='georef'").fetchone() == (0,)
+	assert db.execute('SELECT count(*) FROM public.v2_georef_checks WHERE dataset_id=%s', (dataset,)).fetchone() == (1,)
 
 
 def test_the_check_estimates_an_offset_and_judges_none(db):
@@ -97,7 +98,9 @@ def test_no_reference_imagery_is_said_and_needs_no_review(db):
 	write_check(db, dataset, 'uncertain', 'insufficient', refs=[], reason='no_qualified_reference')
 	assert georef_output(db, dataset) == ('no_reference', None, [])
 	# a reference with few matches is no reference either
-	write_check(db, dataset, 'uncertain', 'insufficient', refs=[reference(None, inliers=12, inlier_fraction=0.2, cells=1)])
+	write_check(
+		db, dataset, 'uncertain', 'insufficient', refs=[reference(None, inliers=12, inlier_fraction=0.2, cells=1)]
+	)
 	assert georef_output(db, dataset) == ('no_reference', None, [])
 
 
@@ -192,9 +195,7 @@ def test_each_check_version_is_a_known_stage_that_redoes_the_shared_done_flag(db
 
 def queue_retry(db, dataset, attempt=1, delay="interval '1 hour'"):
 	act_as(db, processor_user(db), PROCESSOR_EMAIL)
-	db.execute(
-		f"SELECT public.queue_georef_retry(%s, 'georef_check_v2', %s, now() + {delay})", (dataset, attempt)
-	)
+	db.execute(f"SELECT public.queue_georef_retry(%s, 'georef_check_v2', %s, now() + {delay})", (dataset, attempt))
 	as_admin(db)
 
 
@@ -212,9 +213,9 @@ def test_a_retry_waits_out_of_sight_of_the_workers_and_is_queued_once(db):
 	visible = 'SELECT count(*) FROM public.v2_queue_positions WHERE dataset_id=%s'
 	assert db.execute(visible, (dataset,)).fetchone() == (0,)
 	db.execute("UPDATE public.v2_queue SET not_before = now() - interval '1 minute' WHERE dataset_id=%s", (dataset,))
-	assert db.execute(
-		'SELECT attempt FROM public.v2_queue_positions WHERE dataset_id=%s', (dataset,)
-	).fetchone() == (2,)
+	assert db.execute('SELECT attempt FROM public.v2_queue_positions WHERE dataset_id=%s', (dataset,)).fetchone() == (
+		2,
+	)
 
 
 def test_only_the_processor_queues_retries_and_only_of_the_georeferencing_check(db):

@@ -399,6 +399,8 @@ export default function DatasetDetailsView({ dataset }: DatasetDetailsViewProps)
               onDeadwoodVariantChange={setSelectedDeadwoodLabelId}
               selectedForestLabelId={effectiveSelectedForestLabelId}
               onForestVariantChange={setSelectedForestLabelId}
+              preferredDeadwoodLabelId={preferredDeadwoodLabel?.id}
+              preferredForestLabelId={preferredForestLabel?.id}
               opacity={layerControl.layerOpacity}
               setOpacity={setLayerOpacity}
               onReportClick={() => setReportModalOpen(true)}
@@ -548,6 +550,8 @@ export default function DatasetDetailsView({ dataset }: DatasetDetailsViewProps)
             onDeadwoodVariantChange={setSelectedDeadwoodLabelId}
             selectedForestLabelId={effectiveSelectedForestLabelId}
             onForestVariantChange={setSelectedForestLabelId}
+            preferredDeadwoodLabelId={preferredDeadwoodLabel?.id}
+            preferredForestLabelId={preferredForestLabel?.id}
             opacity={layerControl.layerOpacity}
             setOpacity={setLayerOpacity}
             onReportClick={() => setReportModalOpen(true)}

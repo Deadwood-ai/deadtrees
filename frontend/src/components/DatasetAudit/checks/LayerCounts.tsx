@@ -1,8 +1,8 @@
 import { share, type ILayerCounts } from "../../../utils/auditReview";
 
 interface LayerCountsProps {
-	counts: ILayerCounts | null;
-	/** what the counts rest on, e.g. "with your answers" */
+	counts: ILayerCounts;
+	/** what the counts rest on, e.g. the tiles they are of */
 	caption?: string;
 }
 
@@ -12,10 +12,9 @@ const PARTS = [
 	["ok", "OK", "text-green-700"],
 ] as const;
 
-/** A prediction layer's crop counts: Total, Major (%), Minor (%), OK (%), and your Ambiguous
- * answers, which are not in the total. */
+/** A prediction's tile counts: Total, Major (%), Minor (%), OK (%), and the Ambiguous tiles, which
+ * are not in the total. */
 export default function LayerCounts({ counts, caption }: LayerCountsProps) {
-	if (!counts) return <span className="text-xs text-gray-500">The check has not judged crops of this layer yet.</span>;
 	return (
 		<span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs" data-testid="audit-layer-counts">
 			<span>

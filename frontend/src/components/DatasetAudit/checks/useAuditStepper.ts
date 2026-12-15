@@ -6,13 +6,13 @@ import { useAuditShortcuts } from "./useAuditShortcuts";
 interface UseAuditStepperOptions {
 	view: IAuditCheckView;
 	setView: (patch: Partial<IAuditCheckView>) => void;
-	/** the crop review is open: Enter is its key */
-	cropReview: boolean;
+	/** a tile's panel is open: Enter is its key */
+	tilePanel: boolean;
 }
 
 /** Going through the review one step at a time: Next, and the keys: Enter opens the next step,
  * Shift+Enter goes back, Ctrl+S saves. */
-export function useAuditStepper({ view, setView, cropReview }: UseAuditStepperOptions) {
+export function useAuditStepper({ view, setView, tilePanel }: UseAuditStepperOptions) {
 	const form = Form.useFormInstance();
 	const goTo = (id: AuditSectionId | null) => openStep(setView, id);
 	const next = (id: AuditSectionId) => nextStep(STEP_ORDER, id);
@@ -20,7 +20,7 @@ export function useAuditStepper({ view, setView, cropReview }: UseAuditStepperOp
 
 	useAuditShortcuts(
 		{
-			Enter: cropReview ? undefined : () => goTo(view.section ? next(view.section) : STEP_ORDER[0]),
+			Enter: tilePanel ? undefined : () => goTo(view.section ? next(view.section) : STEP_ORDER[0]),
 			"shift+Enter": before ? () => goTo(before) : undefined,
 			"mod+s": () => form.submit(),
 		},

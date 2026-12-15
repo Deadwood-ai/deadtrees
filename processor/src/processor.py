@@ -27,6 +27,7 @@ from .aoi_segmentation.versions import V1 as AOI_V1, V2 as AOI_V2
 from .process_embeddings import process_embeddings
 from .process_doy_estimation import process_doy_estimation
 from .process_evaluation_gate import process_evaluation_gate
+from .process_patch_quality import process_patch_quality
 from .georef_check.versions import V1, V2
 from .process_georef_check import process_georef_check
 from .process_metadata import process_metadata
@@ -212,6 +213,7 @@ PIPELINE_STAGE_MAP = [
 	(TaskTypeEnum.georef_check_v1, 'is_georef_check_done', 'georef_check'),
 	(TaskTypeEnum.georef_check_v2, 'is_georef_check_done', 'georef_check'),
 	(TaskTypeEnum.evaluation_gate_v1, 'is_evaluation_gate_done', 'evaluation_gate'),
+	(TaskTypeEnum.patch_quality_v1, 'is_patch_quality_done', 'patch_quality'),
 ]
 
 
@@ -420,6 +422,7 @@ EVIDENCE_STAGES = (
 	(TaskTypeEnum.georef_check_v1, partial(process_georef_check, V1), LogCategory.GEOREF, 'georeferencing check', 'georef_check'),
 	(TaskTypeEnum.georef_check_v2, partial(process_georef_check, V2), LogCategory.GEOREF, 'georeferencing check', 'georef_check'),
 	(TaskTypeEnum.evaluation_gate_v1, process_evaluation_gate, LogCategory.EVALUATION_GATE, 'evaluation gate', 'evaluation_gate'),
+	(TaskTypeEnum.patch_quality_v1, process_patch_quality, LogCategory.PATCH_QUALITY, 'patch quality', 'patch_quality'),
 )  # fmt: skip
 
 

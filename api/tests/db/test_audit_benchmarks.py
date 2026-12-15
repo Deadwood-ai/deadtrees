@@ -5,16 +5,9 @@
 import psycopg
 
 from api.tests.db.test_acquisition_date_estimates import act_as, as_admin, create_dataset, create_user, db  # noqa: F401
-from api.tests.db.test_audit_checks import (
-	add_labels,
-	create_operator,
-	pq_run,
-	raises,
-	register_version,
-	tile_ids,
-	tile_judgement,
-)
+from api.tests.db.test_audit_checks import add_labels, audit_tile, create_operator, raises
 from api.tests.db.test_dataset_evaluation import write_gate
+from api.tests.db.test_patch_quality import add_grid, store
 
 
 def draw(db, user, benchmark, skipped=()):
@@ -44,42 +37,39 @@ def label_dataset(db, operator, dataset, decision='keep'):
 
 
 def only(db, datasets):
-	"""Keep the draw to these datasets: every other dataset's prediction quality run goes."""
+	"""Keep the draw to these datasets: every other dataset's patch classifier scoring goes."""
 	as_admin(db)
-	db.execute("DELETE FROM audit.runs WHERE check_key='prediction_quality' AND NOT dataset_id = ANY(%s)", (list(datasets),))
+	db.execute('DELETE FROM public.v2_patch_quality WHERE NOT dataset_id = ANY(%s)', (list(datasets),))
 
 
-def test_a_tile_benchmark_draws_unticked_tiles_with_a_call_on_its_layer(db):
+def test_a_tile_benchmark_draws_unticked_tiles_the_classifier_scored_on_its_layer(db):
 	operator, owner = create_operator(db), create_user(db)
 	dataset, excluded = create_dataset(db, owner), create_dataset(db, owner)
+	for scored in (dataset, excluded):
+		add_grid(db, scored, 3)
 	labels = add_labels(db, dataset)
-	version = register_version(db, version='pq-draw')
-	run = pq_run(
-		db,
-		dataset,
-		version,
-		labels,
-		[
-			tile_judgement(1, 'deadwood', 'haiku-5.5', 'ok'),
-			tile_judgement(2, 'deadwood', 'haiku-5.5', 'major'),
-			tile_judgement(3, 'deadwood', 'haiku-5.5', 'not_assessable'),  # no call
-			tile_judgement(3, 'forest_cover', 'haiku-5.5', 'ok'),
-		],
+	# deadwood: two tiles inside the AOI and one at its edge; forest cover: the first tile only
+	store(db, dataset, labels['deadwood'], [0.2, 0.9, 0.5], aoi_shares=[1.0, 1.0, 0.5])
+	store(db, dataset, labels['forest_cover'], [0.1])
+	store(db, excluded, add_labels(db, excluded)['deadwood'], [0.5])
+	db.execute(
+		"INSERT INTO audit.dataset_human_reviews(dataset_id,check_key,decision) VALUES (%s,'dataset_evaluation','exclude')",
+		(excluded,),
 	)
-	pq_run(db, excluded, version, add_labels(db, excluded), [tile_judgement(1, 'deadwood', 'haiku-5.5', 'ok')])
-	db.execute("INSERT INTO audit.dataset_human_reviews(dataset_id,check_key,decision) VALUES (%s,'dataset_evaluation','exclude')", (excluded,))
 	only(db, (dataset, excluded))
-	first, second, third = tile_ids(db, run)
+	first, second = (audit_tile(db, operator, dataset, x0) for x0 in (0, 512))
 
 	assert {draw(db, operator, 'deadwood')[0] for _ in range(10)} <= {(dataset, first), (dataset, second)}
 	assert draw(db, operator, 'deadwood', [first]) == [(dataset, second)]
-	assert draw(db, operator, 'forest_cover') == [(dataset, third)]
+	assert draw(db, operator, 'forest_cover') == [(dataset, first)]
 	# a labeled target is ticked and not drawn again; when nothing is left there is no row
 	label_tile(db, operator, dataset, second, labels['deadwood'])
 	assert draw(db, operator, 'deadwood', [first]) == []
 	# taking it out again clears the tick; the label stays a review of the tile
 	act_as(db, operator)
-	assert db.execute('SELECT audit.remove_benchmark_target(%s,%s,%s)', ('deadwood', dataset, second)).fetchone() == (1,)
+	assert db.execute('SELECT audit.remove_benchmark_target(%s,%s,%s)', ('deadwood', dataset, second)).fetchone() == (
+		1,
+	)
 	as_admin(db)
 	assert db.execute(
 		'SELECT verdict::text, in_benchmark FROM audit.tile_human_reviews WHERE tile_id=%s', (second,)
@@ -98,13 +88,17 @@ def test_the_dataset_benchmark_draws_datasets_the_gate_scored(db):
 	# the operator's label is also the dataset's review
 	label_dataset(db, operator, second, 'exclude')
 	assert draw(db, operator, 'dataset_evaluation', [first]) == []
-	assert db.execute('SELECT decision::text, source FROM audit.evaluation_decisions WHERE dataset_id=%s', (second,)).fetchone() == (
+	assert db.execute(
+		'SELECT decision::text, source FROM audit.evaluation_decisions WHERE dataset_id=%s', (second,)
+	).fetchone() == (
 		'exclude',
 		'reviewer',
 	)
 	act_as(db, operator)
 	assert db.execute('SELECT audit.remove_benchmark_target(%s,%s)', ('dataset_evaluation', second)).fetchone() == (1,)
-	assert db.execute('SELECT audit.remove_benchmark_target(%s,%s)', ('dataset_evaluation', unevaluated)).fetchone() == (0,)
+	assert db.execute(
+		'SELECT audit.remove_benchmark_target(%s,%s)', ('dataset_evaluation', unevaluated)
+	).fetchone() == (0,)
 	as_admin(db)
 	assert db.execute(
 		'SELECT decision::text, in_benchmark FROM audit.current_dataset_human_reviews WHERE dataset_id=%s', (second,)
@@ -112,10 +106,19 @@ def test_the_dataset_benchmark_draws_datasets_the_gate_scored(db):
 
 
 def test_only_operators_draw_and_remove_targets(db):
-	auditor, operator, dataset = create_user(db, can_audit=True), create_operator(db), create_dataset(db, create_user(db))
+	auditor, operator, dataset = (
+		create_user(db, can_audit=True),
+		create_operator(db),
+		create_dataset(db, create_user(db)),
+	)
 	act_as(db, auditor)
 	raises(db, psycopg.errors.InsufficientPrivilege, "SELECT * FROM audit.draw_target('deadwood','{}')")
-	raises(db, psycopg.errors.InsufficientPrivilege, "SELECT audit.remove_benchmark_target('dataset_evaluation',%s)", (dataset,))
+	raises(
+		db,
+		psycopg.errors.InsufficientPrivilege,
+		"SELECT audit.remove_benchmark_target('dataset_evaluation',%s)",
+		(dataset,),
+	)
 	act_as(db, operator)
 	raises(db, psycopg.errors.InvalidParameterValue, "SELECT * FROM audit.draw_target('georef','{}')")
 	raises(db, psycopg.errors.InvalidParameterValue, "SELECT audit.remove_benchmark_target('deadwood',%s)", (dataset,))

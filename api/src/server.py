@@ -20,6 +20,7 @@ from .routers import (
 	disturbance_benchmark,
 	labeling,
 	audit_images,
+	audit_tiles,
 )
 
 from .access.tickets import redact_file_tickets
@@ -103,6 +104,7 @@ app.include_router(labeling.router)
 
 # add the auditor-only images of the automated audit checks
 app.include_router(audit_images.router)
+app.include_router(audit_tiles.router)
 
 # add the download routes to the app
 # app.include_router(download.download_app)

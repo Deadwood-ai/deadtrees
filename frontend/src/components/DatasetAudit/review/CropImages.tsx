@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import type { ICheckImage } from "../../../types/auditChecks";
+import type { IShownImage } from "../../../types/auditChecks";
 import CropImage from "./CropImage";
 
 interface CropImagesProps {
-	raw: ICheckImage | null;
-	prediction: ICheckImage | null;
+	raw: IShownImage | null;
+	prediction: IShownImage | null;
 	/** what the prediction shows, e.g. "Deadwood prediction" */
 	predictionLabel: string;
 	/** both images next to each other (V), or one at a time */
@@ -14,7 +14,7 @@ interface CropImagesProps {
 	/** how strongly the prediction shows over the raw image: 0 raw only, 1 the prediction image alone */
 	opacity: number;
 	/** a new crop starts unzoomed */
-	resetKey: number | null;
+	resetKey: number | string | null;
 }
 
 interface IZoom {
@@ -27,8 +27,8 @@ interface IZoom {
 const NO_ZOOM: IZoom = { scale: 1, x: 50, y: 50 };
 const MAX_SCALE = 6;
 
-/** A crop as the models saw it: the raw image and the prediction over it, one at a time or side
- * by side. The prediction pane lays the stored prediction image over the raw one at the chosen
+/** A tile's crop: the raw image and the prediction over it, one at a time or side by side. The
+ * prediction pane lays the prediction image over the raw one at the chosen
  * opacity, so the imagery under the prediction stays visible. The wheel zooms both at once into
  * the point under the cursor, so the same spot can be compared. */
 export default function CropImages({ raw, prediction, predictionLabel, sideBySide, showPrediction, opacity, resetKey }: CropImagesProps) {

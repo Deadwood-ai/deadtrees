@@ -24,6 +24,7 @@ ALL_DONE_FLAGS = (
 	'is_doy_estimation_done',
 	'is_georef_check_done',
 	'is_evaluation_gate_done',
+	'is_patch_quality_done',
 )
 
 

@@ -24,13 +24,28 @@ const image = (id: number, run_id: number, dataset_id: number, tile_id: number |
   width: 1,
   height: 1,
 });
-// tile 10N sits on dataset 50N; the prediction check's run on 501 is 55, on 502 54 (an older one), on 503 56, on 504 57
-const TILE_RUNS: Record<number, number> = { 101: 55, 102: 54, 103: 56, 104: 57 };
-const TILE_IMAGES = [101, 102, 103, 104].flatMap((tile) => [
+// tile 10N sits on dataset 50N. The old audit's runs rendered the benchmark's tiles 101 (run 55)
+// and 102 (run 54); the tiles the database draws next, 103 and 104, have no stored pictures yet
+const TILE_RUNS: Record<number, number> = { 101: 55, 102: 54 };
+const TILE_IMAGES = [101, 102].flatMap((tile) => [
   image(tile * 10, TILE_RUNS[tile], tile + 400, tile, "raw"),
   image(tile * 10 + 1, TILE_RUNS[tile], tile + 400, tile, "deadwood_overlay", 7001),
   image(tile * 10 + 2, TILE_RUNS[tile], tile + 400, tile, "forest_cover_overlay", 7002),
 ]);
+// audit.tiles: each tile's window in the embedding grid
+const windowOf = (tile: number) => ({ pixel_x0: (tile - 100) * 512, pixel_y0: 1024 });
+const TILES = [101, 102, 103, 104].map((id) => ({ id, ...windowOf(id) }));
+// the patch classifier's preferred scorings of each dataset (deadwood label 7001, tree cover 7002,
+// each scored with the other as context) and its verdicts: tile 101's deadwood major, the rest ok
+const SCORINGS = [501, 502, 503, 504].flatMap((dataset_id) => [
+  { scoring_id: dataset_id * 10 + 1, dataset_id, label_id: 7001, context_label_id: 7002, layer: "deadwood", is_preferred: true },
+  { scoring_id: dataset_id * 10 + 2, dataset_id, label_id: 7002, context_label_id: 7001, layer: "forest_cover", is_preferred: true },
+]);
+const VERDICTS = SCORINGS.map((s) => {
+  const tile = s.dataset_id - 400;
+  const major = tile === 101 && s.layer === "deadwood";
+  return { scoring_id: s.scoring_id, ...windowOf(tile), aoi_share: 1, verdict: major ? "major" : "ok", p_ok: major ? 0.1 : 0.9, p_minor: 0.05, p_major: major ? 0.8 : 0.03, p_ambiguous: 0.02 };
+});
 // the evaluation gate's rows: 601 (in the benchmark) and 602 (not yet), each with its overview
 // and two native views
 const square = { type: "Polygon", coordinates: [[[13.4, 52.5], [13.401, 52.5], [13.401, 52.501], [13.4, 52.501], [13.4, 52.5]]] };
@@ -93,27 +108,13 @@ const DATASET_LABELS = [
     created_at: "2026-11-20T10:00:00Z",
   },
 ];
-const judgement = (id: number, tile_id: number, layer: string, judge: string, verdict: string) => ({
-  id,
-  run_id: TILE_RUNS[tile_id],
-  tile_id,
-  layer,
-  judge,
-  verdict,
-  problems: { m1_dead_missed: { likelihood: verdict === "major" ? 85 : 5 } },
-  summary: `${judge} says ${verdict}`,
-});
-// Luna called tile 101's deadwood major; Haiku judged the tiles not in the benchmark yet
-const JUDGEMENTS = [
-  judgement(9, 101, "deadwood", "luna-medium", "major"),
-  ...[103, 104].flatMap((t, i) => [judgement(20 + i * 2, t, "deadwood", "haiku-4.5", "minor"), judgement(21 + i * 2, t, "forest_cover", "haiku-4.5", "ok")]),
-];
-
-// the reviews of a test (seeded, then the inserts), the inserts alone, and the rpc calls made
+// the reviews of a test (seeded, then the inserts), the inserts alone, the rpc calls made, and the
+// tiles whose pictures were frozen (with how many labels were saved before)
 let tileReviews: Row[] = [];
 let datasetReviews: Row[] = [];
 let saved: Row[] = [];
 let rpcCalls: { name: string; body: Row }[] = [];
+let frozen: Row[] = [];
 
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", headers: { "content-range": "0-0/1" }, json: body });
 
@@ -155,8 +156,19 @@ async function mockSupabase(page: Page, { operator = false, labeled = false, exc
   tileReviews = labeled ? TILE_LABELS.map((r) => ({ ...r })) : [];
   datasetReviews = labeled ? DATASET_LABELS.map((r) => ({ ...r })) : [];
   await installLocalSession(page, { user: auditor, supabaseUrl: localSupabaseUrl, refreshToken: "benchmark-local-e2e", acceptCookies: true });
-  await page.route("**/audit/images/access", (route) => json(route, { files_url: "/bench-files", expires_at: Math.floor(Date.now() / 1000) + 3600 }));
+  await page.route("**/audit/images/access", (route) => json(route, { files_url: "/bench-files", render_url: "/bench-render", expires_at: Math.floor(Date.now() / 1000) + 3600 }));
   await page.route("**/bench-files/**", (route) => route.fulfill({ contentType: "image/png", body: PIXEL }));
+  await page.route("**/bench-render/**", (route) => route.fulfill({ contentType: "image/png", body: PIXEL }));
+  // the API stores the tile's raw crop and, per label, its overlay and mask
+  await page.route("**/audit/tiles/freeze", (route) => {
+    const body = route.request().postDataJSON() as { dataset_id: number; tile_id: number; label_ids: number[] };
+    frozen.push({ ...body, savedBefore: saved.length });
+    const picture = (id: number, kind: string, prediction_label_id: number | null) => ({ id, tile_id: body.tile_id, prediction_label_id, kind, storage_path: `audit/benchmark/${body.tile_id}/${id}.png`, width: 1, height: 1 });
+    const layerOf = (label: number) => (label === 7001 ? "deadwood" : "forest_cover");
+    return json(route, {
+      images: [picture(body.tile_id * 100, "raw", null), ...body.label_ids.flatMap((l, i) => [picture(body.tile_id * 100 + 2 * i + 1, `${layerOf(l)}_overlay`, l), picture(body.tile_id * 100 + 2 * i + 2, `${layerOf(l)}_mask`, l)])],
+    });
+  });
   await page.route(`${localSupabaseUrl}/rest/v1/**`, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -189,7 +201,10 @@ async function mockSupabase(page: Page, { operator = false, labeled = false, exc
       dataset_human_reviews: () => datasetReviews,
       current_dataset_human_reviews: currentDatasetReviews,
       images: () => TILE_IMAGES,
-      tile_vlm_judgements: () => JUDGEMENTS,
+      tiles: () => TILES,
+      patch_quality_layers: () => SCORINGS,
+      // the page asks for the tiles' windows (an or= filter the mock leaves to the page)
+      v2_patch_quality_tiles: () => VERDICTS,
       v2_evaluation_gates: () => GATES,
       // the gate's calls; with excluded: the audit decision on dataset 502 is exclude
       dataset_outcomes: () => [
@@ -207,6 +222,7 @@ test.describe("benchmark labeling", () => {
   test.beforeEach(() => {
     saved = [];
     rpcCalls = [];
+    frozen = [];
   });
 
   const drawn = () => rpcCalls.filter((c) => c.name === "draw_target").map((c) => c.body.p_skipped);
@@ -236,13 +252,15 @@ test.describe("benchmark labeling", () => {
     await page.goto("/dataset-audit?tab=benchmark");
     await page.getByTestId("benchmark-card-deadwood").getByRole("button", { name: "Label new random tiles" }).click();
     await expect(page).toHaveURL(/\/dataset-audit\/benchmark\/deadwood\?mode=new/);
-    // one random tile at a time, drawn by the database
+    // one random tile at a time, drawn by the database, as the API renders it: nothing is stored yet
     await expect(page.getByTestId("crop-images").getByRole("img")).toHaveCount(2);
+    await expect(page.getByTestId("crop-images").getByRole("img").first()).toHaveAttribute("src", /bench-render\/503\/1536\/1024\/raw\.jpg$/);
+    await expect(page.getByTestId("crop-images").getByRole("img").last()).toHaveAttribute("src", /bench-render\/503\/1536\/1024\/overlay-7001\.jpg$/);
     await expect(page.getByTestId("crop-position")).toHaveCount(0);
     await expect(page.getByTestId("benchmark-position")).toHaveCount(0);
-    // blind: nothing of the models before the label, and no problem pre-ticked
+    // blind: nothing of the classifier before the label, and no problem pre-ticked
     await expect(page.getByText("Labeled blind")).toBeVisible();
-    await expect(page.getByTestId("audit-crop-findings")).toHaveCount(0);
+    await expect(page.getByTestId("classifier-verdict")).toHaveCount(0);
 
     // A: dead trees missed yes, 3 major, Enter saves the tile; the deadwood benchmark asks nothing of tree cover
     await page.keyboard.press("a");
@@ -254,9 +272,11 @@ test.describe("benchmark labeling", () => {
       expect.objectContaining({ dataset_id: 503, tile_id: 103, layer: "deadwood", prediction_label_id: 7001, verdict: "major", problems: { m1_dead_missed: true }, in_benchmark: true }),
     );
     expect(saved[0]).not.toHaveProperty("evidence_key");
+    // its pictures were frozen first: the raw crop, the deadwood prediction and the tree cover one the classifier saw with it
+    expect(frozen).toEqual([{ dataset_id: 503, tile_id: 103, label_ids: [7001, 7002], savedBefore: 0 }]);
 
     // the next random tile is drawn, blind again; 4 stores ambiguous
-    await expect(page.getByTestId("crop-images").getByRole("img").first()).toHaveAttribute("src", /bench\/1040\.png/);
+    await expect(page.getByTestId("crop-images").getByRole("img").first()).toHaveAttribute("src", /bench-render\/504\/2048\/1024\/raw\.jpg$/);
     await expect(page.getByText("Labeled blind")).toBeVisible();
     await page.keyboard.press("4");
     await page.keyboard.press("Enter");
@@ -271,14 +291,15 @@ test.describe("benchmark labeling", () => {
     await mockSupabase(page, { operator: true });
     await page.goto("/dataset-audit/benchmark/deadwood?mode=new");
     const raw = page.getByTestId("crop-images").getByRole("img").first();
-    await expect(raw).toHaveAttribute("src", /bench\/1030\.png/);
+    await expect(raw).toHaveAttribute("src", /bench-render\/503\//);
     await page.keyboard.press("k");
-    await expect(raw).toHaveAttribute("src", /bench\/1040\.png/);
+    await expect(raw).toHaveAttribute("src", /bench-render\/504\//);
     await page.getByTestId("benchmark-skip").click();
     await expect(page.getByText("No tiles left that are not in the benchmark yet.")).toBeVisible();
-    // the skipped tiles go to the draw
+    // the skipped tiles go to the draw, and nothing of them is stored
     expect(drawn()).toEqual([[], [103], [103, 104]]);
     expect(saved).toHaveLength(0);
+    expect(frozen).toHaveLength(0);
   });
 
   test("the tree cover benchmark labels tree cover only", async ({ page }) => {
@@ -290,6 +311,7 @@ test.describe("benchmark labeling", () => {
     await page.keyboard.press("Enter");
     await expect.poll(() => saved.length).toBe(1);
     expect(saved[0]).toMatchObject({ layer: "forest_cover", verdict: "ok", prediction_label_id: 7002, in_benchmark: true });
+    expect(frozen).toEqual([{ dataset_id: 503, tile_id: 103, label_ids: [7002, 7001], savedBefore: 0 }]);
     expect(drawn()[0]).toEqual([]);
     expect(rpcCalls[0].body.p_benchmark).toBe("forest_cover");
   });
@@ -339,7 +361,9 @@ test.describe("benchmark labeling", () => {
     await page.goto("/dataset-audit/benchmark/deadwood?mode=review&target=tile-101");
     await expect(page.getByTestId("crop-position")).toHaveText("Crop 1 of 2");
     await expect(page.getByTestId("benchmark-labeled-by")).toContainText("second-labeler");
-    await expect(page.getByTestId("audit-crop-findings").first()).toContainText("Luna");
+    // a labeled tile shows the classifier's verdict on it
+    await expect(page.getByTestId("classifier-verdict")).toContainText("Major");
+    await expect(page.getByTestId("classifier-verdict")).toContainText("p major 0.80");
     // major needs a failure mode: none of the listed ones, so O and in your own words
     await page.keyboard.press("3");
     await page.keyboard.press("Enter");
@@ -396,6 +420,8 @@ test.describe("benchmark labeling", () => {
     await page.getByTestId("benchmark-undo-remove").click();
     await expect.poll(() => saved.length).toBe(1);
     expect(saved[0]).toMatchObject({ tile_id: 102, layer: "deadwood", verdict: "major", problems: { m1_dead_missed: true }, in_benchmark: true });
+    // the tile keeps the old audit's pictures: nothing is frozen
+    expect(frozen).toEqual([]);
     await expect(page.getByTestId("benchmark-position")).toHaveText("1 / 2");
     await expect(page.getByTestId("benchmark-undo-remove")).toHaveCount(0);
   });

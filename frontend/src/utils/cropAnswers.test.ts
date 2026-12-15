@@ -1,18 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ITileJudgement } from "../types/auditChecks";
 import { draftReview, needsFailureMode, savedLayer, suggestedLayer, toggledProblem, withNote, withProblem, withVerdict, type ILayerDraft } from "./cropAnswers";
-
-const judgement = (over: Partial<ITileJudgement>): ITileJudgement => ({
-	id: 1,
-	run_id: 10,
-	tile_id: 3,
-	layer: "deadwood",
-	judge: "luna",
-	verdict: "minor",
-	problems: null,
-	summary: null,
-	...over,
-});
 
 describe("draftReview: what a tile review stores", () => {
 	it("keeps the verdict and tags the problems you saw true, the unsure ones unsure", () => {
@@ -26,24 +13,17 @@ describe("draftReview: what a tile review stores", () => {
 });
 
 describe("suggestedLayer", () => {
-	const models = [
-		judgement({ problems: { m1_dead_missed: { likelihood: 80, area_pct: 12 }, m3_dw_on_non_vegetation: { likelihood: 20 } } }),
-		judgement({ id: 2, judge: "haiku", verdict: "ok", problems: { m4_dw_on_lying_wood: { likelihood: 55 } } }),
-		judgement({ id: 3, tile_id: 9, problems: { m2_dw_on_live_vegetation: { likelihood: 99 } } }),
-	];
-
-	it("starts from the call, with what a model saw (50 or more) ticked", () => {
-		expect(suggestedLayer(models, 3, "deadwood", "major")).toEqual({ verdict: "major", problems: { m1_dead_missed: "yes", m4_dw_on_lying_wood: "yes" }, note: "" });
-		// the deciding model said minor without an error type likely enough to tick: still minor
-		expect(suggestedLayer(models, 3, "forest_cover", "minor")).toEqual({ verdict: "minor", problems: {}, note: "" });
-		// an ok call means none of the error types
-		expect(suggestedLayer(models, 3, "deadwood", "ok")).toEqual({ verdict: "ok", problems: {}, note: "" });
-		expect(suggestedLayer(models, 3, "deadwood", "ambiguous").verdict).toBe("ambiguous");
+	it("starts from the classifier's verdict, with no failure mode ticked", () => {
+		expect(suggestedLayer("major", "deadwood")).toEqual({ verdict: "major", problems: {}, note: "" });
+		expect(suggestedLayer("ok", "deadwood")).toEqual({ verdict: "ok", problems: {}, note: "" });
+		// the classifier names no failure mode: a major start still needs one
+		expect(needsFailureMode(suggestedLayer("major", "deadwood"))).toBe(true);
+		// ambiguous: no one can tell, so every failure mode is unsure
+		expect(suggestedLayer("ambiguous", "forest_cover").problems).toEqual({ m5_fc_trees_missed: "unsure", m6_fc_on_non_trees: "unsure", m9_fc_gaps_filled: "unsure", m7_fc_artifact: "unsure", m11_fc_trees_partial: "unsure" });
 	});
 
-	it("without a call: minor when a model saw a problem, ok when none saw one", () => {
-		expect(suggestedLayer(models, 3, "deadwood", null).verdict).toBe("minor");
-		expect(suggestedLayer(models, 3, "forest_cover", null)).toEqual({ verdict: "ok", problems: {}, note: "" });
+	it("starts ok without a verdict (a blind benchmark label)", () => {
+		expect(suggestedLayer(null, "deadwood")).toEqual({ verdict: "ok", problems: {}, note: "" });
 	});
 });
 

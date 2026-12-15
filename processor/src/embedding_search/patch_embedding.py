@@ -120,6 +120,12 @@ def _iter_tiles(open_vrt, reader_threads: int = READER_THREADS) -> Iterator[Tupl
 		vrt.close()
 
 
+def open_grid(tif_path: str | Path):
+	"""The ortho reprojected to the tile grid: its UTM zone at exactly GSD_M. Tile windows are
+	PATCH_SIZE squares of it; the patch classifier (patch_quality_v1) reads the same grid."""
+	return image_reprojector(str(tif_path), min_res=GSD_M, max_res=GSD_M)
+
+
 def embed_orthophoto_tiles(
 	tif_path: str | Path,
 	bundle: ModelBundle,
@@ -130,9 +136,8 @@ def embed_orthophoto_tiles(
 	if not tif_path.exists():
 		raise FileNotFoundError(f'Orthophoto not found: {tif_path}')
 
-	# Force exactly GSD_M resolution by clamping both the min and max resolution.
 	def open_vrt():
-		return image_reprojector(str(tif_path), min_res=GSD_M, max_res=GSD_M)
+		return open_grid(tif_path)
 
 	results: List[PatchEmbedding] = []
 	images: List[Image.Image] = []

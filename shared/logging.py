@@ -31,6 +31,7 @@ class LogCategory(Enum):
 	DOY = 'doy'  # Acquisition-date (day-of-year) estimation
 	GEOREF = 'georef'  # Georeferencing check against satellite references
 	EVALUATION_GATE = 'evaluation_gate'  # Evaluation gate: auto-keep or review
+	PATCH_QUALITY = 'patch_quality'  # Patch classifier: prediction quality per tile
 	METADATA = 'metadata'  # Metadata processing
 
 	# System Operations

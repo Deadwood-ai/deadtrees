@@ -94,6 +94,7 @@ class StatusEnum(str, Enum):
 	doy_estimation = 'doy_estimation'
 	georef_check = 'georef_check'
 	evaluation_gate = 'evaluation_gate'
+	patch_quality = 'patch_quality'
 	audit_in_progress = 'audit_in_progress'
 
 
@@ -145,6 +146,7 @@ class TaskTypeEnum(str, Enum):
 	georef_check_v1 = 'georef_check_v1'  # Measure the georeferencing offset against satellite imagery
 	georef_check_v2 = 'georef_check_v2'  # The same with fine-tuned matcher weights
 	evaluation_gate_v1 = 'evaluation_gate_v1'  # Score the upload: auto-keep, or a person reviews it
+	patch_quality_v1 = 'patch_quality_v1'  # Score every tile's predictions for a major error
 	geotiff = 'geotiff'  # Convert to geotiff
 	metadata = 'metadata'  # Extract metadata
 	odm_processing = 'odm_processing'  # ODM raw image processing
@@ -171,6 +173,7 @@ class TaskTypeEnum(str, Enum):
 			'georef_check_v1': 'Georeferencing check (v1)',
 			'georef_check_v2': 'Georeferencing check',
 			'evaluation_gate_v1': 'Evaluation gate',
+			'patch_quality_v1': 'Patch quality',
 			'geotiff': 'GeoTIFF',
 			'metadata': 'Metadata',
 			'odm_processing': 'ODM',
@@ -237,6 +240,7 @@ class Status(BaseModel):
 	is_doy_estimation_done: bool = False
 	is_georef_check_done: bool = False
 	is_evaluation_gate_done: bool = False
+	is_patch_quality_done: bool = False
 	is_metadata_done: bool = False
 	is_odm_done: bool = False
 	has_error: bool = False

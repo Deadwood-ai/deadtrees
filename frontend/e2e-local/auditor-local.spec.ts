@@ -302,29 +302,24 @@ const georefCheck = {
   updated_at: "2026-10-02T06:00:00Z",
 };
 
-// the prediction check's current run on the dataset to review: two tiles, judged by Haiku and Luna
-const square = [[[13.4, 52.5], [13.401, 52.5], [13.401, 52.501], [13.4, 52.501], [13.4, 52.5]]];
+// the patch classifier's scorings of the dataset to review: the preferred deadwood model and a
+// second one, over the same two grid tiles (the major one first, the other with its audit tile)
+const square = (x: number) => ({ type: "Polygon", coordinates: [[[13.4 + x, 52.5], [13.401 + x, 52.5], [13.401 + x, 52.501], [13.4 + x, 52.501], [13.4 + x, 52.5]]] });
+const scoring = (scoring_id: number, label_id: number, model: string, is_preferred: boolean, major: number) => ({
+  scoring_id, dataset_id: completeDataset.id, label_id, layer: "deadwood", model, is_preferred, context_label_id: 7101, model_version: "patch_quality_v1",
+  tiles: 2, inside: 2, ok: 2 - major, minor: 0, major, ambiguous: 0, completed_at: "2026-12-15T10:00:00Z",
+});
 const auditRows: Record<string, Array<Record<string, unknown>>> = {
-  current_runs: [{ dataset_id: completeDataset.id, check_key: "prediction_quality", run_id: 55 }],
-  tiles: [41, 42].map((id) => ({ id, dataset_id: completeDataset.id, geometry: { type: "Polygon", coordinates: square } })),
-  images: [41, 42].flatMap((tile) =>
-    ["raw", "deadwood_overlay"].map((kind, i) => ({ id: tile * 10 + i, run_id: 55, dataset_id: completeDataset.id, tile_id: tile, prediction_label_id: i ? 7001 : null, kind, storage_path: `audit/t/${tile}-${kind}.png`, width: 1, height: 1 })),
-  ),
-  tile_vlm_judgements: [41, 42].flatMap((tile) => [
-    { id: tile, run_id: 55, tile_id: tile, layer: "deadwood", judge: "haiku-4.5", verdict: tile === 41 ? "major" : "ok", problems: { m1_dead_missed: { likelihood: tile === 41 ? 90 : 5 } }, summary: "Dead crowns unmarked." },
-    // Luna shares no prefix with Haiku, but only the call's judgement_id says who decides
-    { id: tile + 100, run_id: 55, tile_id: tile, layer: "deadwood", judge: "luna-medium", verdict: "ok", problems: {}, summary: "Looks fine." },
-  ]),
+  patch_quality_layers: [scoring(55, 7001, "deadwood_segmentation_v1_moehring", true, 1), scoring(56, 7002, "deadwood_treecover_combined_v2", false, 0)],
 };
-/** audit.tile_calls: a person's review of the prediction, else Haiku's answer (its judgement_id). */
-const tileCalls = () =>
-  [41, 42].map((tile) => {
-    const review = savedTileReviews.filter((r) => r.tile_id === tile).at(-1);
-    return { dataset_id: completeDataset.id, run_id: 55, tile_id: tile, layer: "deadwood", prediction_label_id: 7001, verdict: review?.verdict ?? (tile === 41 ? "major" : "ok"), by_person: !!review, review_id: review?.id ?? null, judgement_id: tile };
-  });
+const patchQualityTiles = [
+  { pixel_x0: 512, pixel_y0: 0, geometry: square(0.001), aoi_share: 1, verdict: "major", p_ok: 0.05, p_minor: 0.1, p_major: 0.8, p_ambiguous: 0.05, tile_id: null },
+  { pixel_x0: 0, pixel_y0: 0, geometry: square(0), aoi_share: 0.95, verdict: "ok", p_ok: 0.9, p_minor: 0.05, p_major: 0.03, p_ambiguous: 0.02, tile_id: 41 },
+];
 
 let savedAnswerPayloads: Array<Record<string, unknown>> = [];
 let savedTileReviews: Array<Record<string, unknown>> = [];
+let ensuredTiles: Array<Record<string, unknown>> = [];
 let legacyAuditWrites = 0;
 let auditLeaseCalls: Array<{ rpc: string; body: Record<string, unknown> }> = [];
 let auditWriteLeaseHeaders: Array<string | undefined> = [];
@@ -509,10 +504,6 @@ const fulfillSupabaseRequest = async (
     await fulfillJson(route, auditRows[resource]);
     return;
   }
-  if (resource === "tile_calls") {
-    await fulfillJson(route, tileCalls());
-    return;
-  }
   if (resource === "tile_human_reviews") {
     const review = method === "POST" ? { ...(request.postDataJSON() as Record<string, unknown>) } : null;
     if (review) savedTileReviews.push({ id: 700 + savedTileReviews.length, created_at: "2026-01-06T00:00:00Z", ...review });
@@ -554,6 +545,13 @@ const fulfillSupabaseRequest = async (
 };
 
 const fulfillRpc = async (route: Route, rpcName: string | undefined) => {
+  if (rpcName === "patch_quality_tiles") return fulfillJson(route, patchQualityTiles);
+  // the audit tile of a grid tile, made on first use
+  if (rpcName === "ensure_tile") {
+    ensuredTiles.push(route.request().postDataJSON() as Record<string, unknown>);
+    return fulfillJson(route, 42);
+  }
+
   if (rpcName === "review_list_options") {
     await fulfillJson(route, {
       countries: ["Germany"],
@@ -651,6 +649,7 @@ test.describe("auditor local e2e", () => {
   test.beforeEach(() => {
     savedAnswerPayloads = [];
     savedTileReviews = [];
+    ensuredTiles = [];
     legacyAuditWrites = 0;
     savedAoiPayloads = [];
     auditLeaseCalls = [];
@@ -960,7 +959,7 @@ test.describe("auditor local e2e", () => {
   test("the evaluation step shows the gate's call and what it saw", async ({ page }) => {
     await installAuthenticatedUser(page, { canAudit: true });
     await page.route(/arcgisonline\.com|wayback\.maptiles\.arcgis\.com|lgl-bw\.de/, (route) => route.fulfill({ status: 204 }));
-    await page.route("**/audit/images/access", (route) => fulfillJson(route, { files_url: "/audit-files", expires_at: Math.floor(Date.now() / 1000) + 3600 }));
+    await page.route("**/audit/images/access", (route) => fulfillJson(route, { files_url: "/audit-files", render_url: "/audit-render", expires_at: Math.floor(Date.now() / 1000) + 3600 }));
     await page.route("**/audit-files/**", (route) => route.fulfill({ status: 404 }));
 
     await page.goto(`/dataset-audit/${completeDataset.id}`);
@@ -1005,35 +1004,40 @@ test.describe("auditor local e2e", () => {
     ).toBeVisible();
   });
 
-  test("the crop review stores a tile answer as a review of the prediction shown, at once", async ({ page }) => {
+  test("a prediction step ranks the classifier's tiles and stores a tile verdict as a review of the scored prediction", async ({ page }) => {
     await installAuthenticatedUser(page, { canAudit: true });
-    await page.route("**/audit/images/access", (route) => fulfillJson(route, { files_url: "/audit-files", expires_at: Math.floor(Date.now() / 1000) + 3600 }));
-    await page.route("**/audit-files/**", (route) => route.fulfill({ status: 404 }));
+    await page.route("**/audit/images/access", (route) => fulfillJson(route, { files_url: "/audit-files", render_url: "/audit-render", expires_at: Math.floor(Date.now() / 1000) + 3600 }));
+    await page.route("**/audit-render/**", (route) => route.fulfill({ status: 404 }));
 
     await page.goto(`/dataset-audit/${completeDataset.id}?section=deadwood`);
     await dismissCookieBanner(page);
-    await expect(page.getByTestId("crop-position")).toHaveText("Crop 1 of 2", { timeout: 20_000 });
-    await expect(page.getByTestId("audit-crop-findings")).toContainText("Haiku (decides)");
-    await expect(page.getByTestId("audit-crop-findings")).not.toContainText("Luna (decides)");
-
-    // the call is major: the answer starts major, with the problem the model saw
+    // the preferred model's prediction first (the other one is in the drop-down), with its counts over the tiles inside the AOI
+    const step = page.getByTestId("audit-prediction-step-deadwood");
+    await expect(step.getByTestId("audit-prediction-model")).toContainText("deadwood_segmentation_v1_moehring (preferred)", { timeout: 20_000 });
+    await expect(step.getByTestId("audit-layer-counts")).toContainText("Major 1 (50%)");
+    // the tiles, the highest p major first; a click opens the tile's panel over the map
+    const rows = step.getByTestId("audit-tile-list").locator("tbody tr");
+    await expect(rows).toHaveCount(2);
+    await rows.first().click();
+    const panel = page.getByTestId("tile-panel");
+    await expect(panel.getByTestId("tile-position")).toHaveText("Tile 1 of 2");
+    await expect(panel.getByTestId("classifier-verdict")).toContainText("p major 0.80");
+    await expect(panel.getByAltText("The tile's raw image")).toHaveAttribute("src", new RegExp(`/audit-render/${completeDataset.id}/512/0/raw\\.jpg$`));
+    await expect(panel.getByAltText("The tile's deadwood overlay image")).toHaveAttribute("src", /\/overlay-7001\.jpg$/);
+    // the verdict starts from the classifier's major, which needs a failure mode: A dead trees missed, Enter saves
+    await page.keyboard.press("Enter");
+    expect(savedTileReviews).toHaveLength(0);
+    await page.keyboard.press("a");
     await page.keyboard.press("Enter");
     await expect.poll(() => savedTileReviews.length).toBe(1);
+    // the tile had no audit tile yet: it gets one first
+    expect(ensuredTiles).toEqual([{ p_dataset_id: completeDataset.id, p_pixel_x0: 512, p_pixel_y0: 0 }]);
     // the database adds who reviewed (the mock adds the id and time)
-    expect(savedTileReviews[0]).toEqual({
-      id: expect.any(Number),
-      created_at: expect.any(String),
-      dataset_id: completeDataset.id,
-      tile_id: 41,
-      layer: "deadwood",
-      prediction_label_id: 7001,
-      verdict: "major",
-      problems: { m1_dead_missed: true },
-      in_benchmark: false,
-    });
-    // the call now rests on the review, and Enter went on to the next tile
-    await expect(page.getByTestId("crop-position")).toHaveText("Crop 2 of 2");
-    await expect(page.getByRole("button", { name: "Crop 1, answered" })).toBeVisible();
+    const review = { dataset_id: completeDataset.id, tile_id: 42, layer: "deadwood", prediction_label_id: 7001, verdict: "major", problems: { m1_dead_missed: true } };
+    expect(savedTileReviews[0]).toEqual({ id: expect.any(Number), created_at: expect.any(String), ...review, note: null, in_benchmark: false });
+    // on to the next tile by p major; the counts stay the classifier's, and Save stores nothing more
+    await expect(panel.getByTestId("tile-position")).toHaveText("Tile 2 of 2");
+    await expect(step.getByTestId("audit-layer-counts")).toContainText("Major 1 (50%)");
     expect(savedAnswerPayloads).toHaveLength(0);
   });
 
