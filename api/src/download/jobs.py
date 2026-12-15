@@ -6,6 +6,8 @@ Files next to the final file ``<name>`` in the downloads directory:
   The running job refreshes its mtime; a marker older than STALE_AFTER_SECONDS means
   the builder died (for example with the process) and the job may be restarted.
 - ``<name>.error``: the failure message of the last build.
+- ``<name>.progress``: how far the running build is, as ``{"done": n, "total": m}``,
+  for builds that report it.
 - ``.<name>.*.tmp/``: a private work directory per build; the result is moved into
   place with os.replace, so ``<name>`` is either absent or complete.
 - ``<name>.manifest.json``: written after the file is in place. It names the export
@@ -68,6 +70,8 @@ class JobState(str, Enum):
 class JobStatus:
 	state: JobState
 	message: str = ''
+	# Share of a processing build that is done, from 0 to 1, when the build reports it.
+	progress: float | None = None
 
 
 @dataclass(frozen=True)
@@ -83,6 +87,10 @@ class PreparedFileJob:
 	@property
 	def inflight_path(self) -> Path:
 		return self.path.with_name(f'{self.path.name}.inflight')
+
+	@property
+	def progress_path(self) -> Path:
+		return self.path.with_name(f'{self.path.name}.progress')
 
 	@property
 	def manifest_path(self) -> Path:
@@ -109,7 +117,7 @@ class PreparedFileJob:
 		age = self._inflight_age()
 		if age is not None:
 			if age <= STALE_AFTER_SECONDS:
-				return JobStatus(JobState.PROCESSING)
+				return JobStatus(JobState.PROCESSING, progress=self._progress())
 			return JobStatus(JobState.FAILED, INTERRUPTED_MESSAGE)
 		try:
 			message = self.error_path.read_text(encoding='utf-8').strip()
@@ -131,6 +139,7 @@ class PreparedFileJob:
 			with os.fdopen(fd, 'w') as marker:
 				json.dump({'pid': os.getpid(), 'started_at': time.time()}, marker)
 			self.error_path.unlink(missing_ok=True)
+			self.progress_path.unlink(missing_ok=True)
 			self.path.unlink(missing_ok=True)  # a leftover without a manifest never counts as complete
 			self.manifest_path.unlink(missing_ok=True)
 		return True
@@ -159,7 +168,20 @@ class PreparedFileJob:
 			heartbeat.join()
 			if work_dir is not None:
 				shutil.rmtree(work_dir, ignore_errors=True)
+			self.progress_path.unlink(missing_ok=True)
 			self.inflight_path.unlink(missing_ok=True)
+
+	def report_progress(self, done: int, total: int) -> None:
+		"""Record that ``done`` of ``total`` units of the running build are written."""
+		_write_atomically(self.progress_path, json.dumps({'done': done, 'total': total}))
+
+	def _progress(self) -> float | None:
+		try:
+			payload = json.loads(self.progress_path.read_text(encoding='utf-8'))
+			done, total = int(payload['done']), int(payload['total'])
+		except (OSError, ValueError, KeyError, TypeError):
+			return None
+		return min(max(done / total, 0.0), 1.0) if total > 0 else None
 
 	def _remove_superseded(self) -> None:
 		if self.supersedes is None:
@@ -191,16 +213,18 @@ class PreparedFileJob:
 			'dataset_ids': sorted(set(manifest.dataset_ids)),
 			'file': _identity(self.path),
 		}
-		fd, temp_name = tempfile.mkstemp(prefix=f'.{self.manifest_path.name}.', dir=self.path.parent)
-		with os.fdopen(fd, 'w', encoding='utf-8') as handle:
-			json.dump(payload, handle)
-		os.replace(temp_name, self.manifest_path)
+		_write_atomically(self.manifest_path, json.dumps(payload))
 
 	def _write_error(self, message: str) -> None:
-		fd, temp_name = tempfile.mkstemp(prefix=f'.{self.error_path.name}.', dir=self.path.parent)
-		with os.fdopen(fd, 'w', encoding='utf-8') as handle:
-			handle.write(message)
-		os.replace(temp_name, self.error_path)
+		_write_atomically(self.error_path, message)
+
+
+def _write_atomically(path: Path, text: str) -> None:
+	"""Replace ``path`` with ``text`` so that readers see the old or the new content, never part."""
+	fd, temp_name = tempfile.mkstemp(prefix=f'.{path.name}.', dir=path.parent)
+	with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+		handle.write(text)
+	os.replace(temp_name, path)
 
 
 def _identity(path: Path) -> list[int]:

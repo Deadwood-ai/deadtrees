@@ -3,6 +3,7 @@ import io
 import tempfile
 import json
 from pathlib import Path
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Set, Tuple, Union
 
@@ -333,14 +334,31 @@ def bundle_multi_dataset(
 # session, and it only reads geometries of labels in the user's ExportScope.
 
 
-def label_to_geopackage(label_file, label: Label) -> io.BytesIO:
-	"""Convert a single label to GeoPackage format"""
+def _geometries_table(label: Label) -> str:
+	if label.label_data == LabelDataEnum.deadwood:
+		return settings.deadwood_geometries_table
+	return settings.forest_cover_geometries_table
+
+
+def count_label_geometries(label: Label) -> int:
+	"""How many geometries label_to_geopackage will write for ``label``."""
+	with use_service_client() as client:
+		response = (
+			client.table(_geometries_table(label))
+			.select('id', count='exact')
+			.eq('label_id', label.id)
+			.not_.is_('is_deleted', 'true')
+			.limit(1)
+			.execute()
+		)
+	return response.count or 0
+
+
+def label_to_geopackage(label_file, label: Label, on_page: Callable[[int], None] = lambda rows: None) -> io.BytesIO:
+	"""Convert a single label to GeoPackage format, calling ``on_page`` with the rows of each written page"""
 	# Geometries of a label from the user's ExportScope (service client, see note above)
 	with use_service_client() as client:
-		if label.label_data == LabelDataEnum.deadwood:
-			geom_table = settings.deadwood_geometries_table
-		else:
-			geom_table = settings.forest_cover_geometries_table
+		geom_table = _geometries_table(label)
 
 		# Check if file already exists to determine if we need to append
 		path = Path(label_file)
@@ -411,6 +429,7 @@ def label_to_geopackage(label_file, label: Label) -> io.BytesIO:
 			else:
 				label_gdf.to_file(label_file, driver='GPKG', layer=layer_name)
 				layer_exists = True
+			on_page(len(page))
 
 			if total_geometries % 10000 == 0:
 				logger.info(f'Fetched and wrote {total_geometries} geometries for label {label.id}')
@@ -629,13 +648,19 @@ def export_dataset_aois(aois: List[Dict], gpkg_file: str):
 	logger.info(f'Added AOI layer with {len(features)} features to geopackage')
 
 
-def create_consolidated_geopackage(dataset_id: int, scope: ExportScope, gpkg_file: Path) -> Path:
+def create_consolidated_geopackage(
+	dataset_id: int,
+	scope: ExportScope,
+	gpkg_file: Path,
+	progress: Callable[[int, int], None] = lambda done, total: None,
+) -> Path:
 	"""Write a single GeoPackage with one layer per label type/source plus the AOI layer.
 
 	Args:
 		dataset_id: The dataset ID to export
 		scope: The labels and AOIs the requesting user may read
 		gpkg_file: Where to write the GeoPackage (must not exist yet)
+		progress: Called with the geometries written so far and the total, after every page
 
 	Raises:
 		ValueError: If the user can read no exportable labels of the dataset
@@ -650,8 +675,17 @@ def create_consolidated_geopackage(dataset_id: int, scope: ExportScope, gpkg_fil
 		)
 
 	logger.info(f'Processing {len(filtered_labels)} labels for dataset {dataset_id}')
+	total = sum(count_label_geometries(label) for label in filtered_labels)
+	written = 0
+	progress(written, total)
+
+	def page_written(rows: int) -> None:
+		nonlocal written
+		written += rows
+		progress(written, total)
+
 	for label in filtered_labels:
-		label_to_geopackage(str(gpkg_file), label)
+		label_to_geopackage(str(gpkg_file), label, page_written)
 	export_dataset_aois(scope.aois, str(gpkg_file))
 
 	logger.info(f'Created consolidated geopackage for dataset {dataset_id} at {gpkg_file}')

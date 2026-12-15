@@ -11,7 +11,7 @@ from processor.src.utils.inference_dataset import MASK_TIFF_LAYOUT, InferenceDat
 from processor.src.utils.segmentation import (
 	filter_polygons_by_area,
 	image_reprojector,
-	mask_to_polygons_scanline,
+	mask_to_polygons_cut_where_large,
 	reproject_polygons,
 )
 from shared.asset_manifest import DEADWOOD_V1_MODEL_CHECKPOINT_NAME
@@ -21,8 +21,25 @@ DEADWOOD_PROBABILITY_THRESHOLD = 0.5
 DEADWOOD_MINIMUM_INFERENCE_RESOLUTION = 0.05
 DEADWOOD_BATCH_SIZE = 2
 DEADWOOD_MINIMUM_POLYGON_AREA = 0.1
+# Deadwood is polygonized in blocks and cut only through large patches (see
+# mask_to_polygons_cut_where_large), like tree cover.
+BLOCK_SIZE = 4096  # pixels; about 200 m at 5 cm
+# The area filter sees each polygon within its padded block. Anything reaching the block
+# crosses the 64 px margin, so it covers at least 64 px (0.16 m² at 5 cm) and passes the filter.
+BLOCK_PADDING = 64  # pixels
 # The checkpoint was saved from a torch.compile'd model.
 COMPILED_KEY_PREFIX = '_orig_mod.'
+
+
+def deadwood_polygons(dataset):
+	"""Deadwood polygons of the binary mask ``dataset``, in its metric CRS."""
+	return mask_to_polygons_cut_where_large(
+		dataset,
+		1,
+		BLOCK_SIZE,
+		BLOCK_PADDING,
+		lambda polygons: filter_polygons_by_area(polygons, DEADWOOD_MINIMUM_POLYGON_AREA),
+	)
 
 
 class DeadwoodInference:
@@ -95,9 +112,7 @@ class DeadwoodInference:
 			vrt_src.close()
 
 			with rasterio.open(tmp_path) as ds:
-				polygons = mask_to_polygons_scanline(ds, 1)
-
-			polygons = filter_polygons_by_area(polygons, DEADWOOD_MINIMUM_POLYGON_AREA)
+				polygons = deadwood_polygons(ds)
 			polygons = reproject_polygons(polygons, src_crs, rasterio.open(input_tif).crs)
 
 			print('done')
