@@ -16,7 +16,7 @@ jobs:
   supabase-migrate:
     name: supabase-migrate
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 240
     permissions:
       contents: read
     env:
