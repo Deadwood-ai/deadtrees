@@ -22,7 +22,6 @@ from processor.src.utils.segmentation import (
     filter_polygons_by_area,
     image_reprojector,
     mask_to_polygons_cut_where_large,
-    mask_to_polygons_scanline,
     reproject_polygons,
 )
 
@@ -52,15 +51,15 @@ CHAIKIN_ITERATIONS = 1      # corner-cutting smoothing passes after VW
 # segments first keeps every boundary within 25 cm of the simplified one.
 MAX_SMOOTHING_SEGMENT = 1.0  # m
 
-# Treecover is polygonized in fixed blocks and cut only through large forests (see
-# mask_to_polygons_cut_where_large). Each block is read with a margin, simplified, then
-# clipped to the block, so neighbours meet without gaps.
-TREECOVER_BLOCK_SIZE = 4096  # pixels; about 200 m at the 5 cm inference resolution
-TREECOVER_BLOCK_PADDING = 128  # pixels; well beyond how far VW and Chaikin move a boundary
+# Deadwood and treecover are polygonized in fixed blocks and cut only through large
+# patches (see mask_to_polygons_cut_where_large). Each block is read with a margin,
+# simplified, then clipped to the block, so neighbours meet without gaps.
+BLOCK_SIZE = 4096  # pixels; about 200 m at the 5 cm inference resolution
+BLOCK_PADDING = 128  # pixels; well beyond how far VW and Chaikin move a boundary
 # The area filter sees each polygon within its padded block. Anything reaching the block
 # crosses the 128 px margin, so it covers at least 128 px and passes the 0.1 m² filter at
 # any resolution from 5 cm up. Clipping may leave smaller pieces along the block lines;
-# they are parts of larger polygons and are kept, so no forest goes missing at a seam.
+# they are parts of larger polygons and are kept, so nothing goes missing at a seam.
 
 
 
@@ -235,13 +234,12 @@ class CombinedInference:
             with rasterio.open(input_tif) as src:
                 orig_crs = src.crs
 
-            # Polygonize directly from the temp files — GDAL reads scanline-by-scanline
-            # so no full-res array is materialised. Deadwood is a subset of treecover;
-            # the treecover file stores 1 wherever class != background so they merge
-            # naturally without a union step.
+            # Polygonize the temp files block by block, so no full-res array is
+            # materialised. Deadwood is a subset of treecover; the treecover file stores
+            # 1 wherever class != background so they merge naturally without a union step.
             progress('Combined inference finished; polygonizing deadwood')
-            deadwood_polygons = self._polygons_from_mask(tmp_class_path, CLASS_DEADWOOD, 'deadwood', src_crs, orig_crs, progress)
-            treecover_polygons = self._treecover_polygons_in_blocks(tmp_treecover_path, src_crs, orig_crs, progress)
+            deadwood_polygons = self._polygons_in_blocks(tmp_class_path, CLASS_DEADWOOD, 'deadwood', src_crs, orig_crs, progress)
+            treecover_polygons = self._polygons_in_blocks(tmp_treecover_path, 1, 'treecover', src_crs, orig_crs, progress)
             return deadwood_polygons, treecover_polygons
 
         finally:
@@ -249,36 +247,17 @@ class CombinedInference:
                 if p and os.path.exists(p):
                     os.unlink(p)
 
-    def _polygons_from_mask(self, mask_path, class_value, name, inference_crs, orig_crs, progress):
+    def _polygons_in_blocks(self, mask_path, class_value, name, inference_crs, orig_crs, progress):
         started = time.monotonic()
         with rasterio.open(mask_path) as ds:
-            polygons = mask_to_polygons_scanline(ds, class_value)
+            polygons = mask_to_polygons_cut_where_large(ds, class_value, BLOCK_SIZE, BLOCK_PADDING, self._simplify_polygons)
         largest = max((len(p.interiors) for p in polygons), default=0)
         progress(
-            f'Polygonized {name}: {len(polygons)} polygons, up to {largest} holes in one, '
-            f'in {time.monotonic() - started:.0f} s; simplifying'
-        )
-        started = time.monotonic()
-        polygons = self._filter_polygons(polygons, inference_crs, orig_crs)
-        progress(f'Simplified {name} to {len(polygons)} polygons in {time.monotonic() - started:.0f} s')
-        return polygons
-
-    def _treecover_polygons_in_blocks(self, mask_path, inference_crs, orig_crs, progress):
-        started = time.monotonic()
-        with rasterio.open(mask_path) as ds:
-            polygons = mask_to_polygons_cut_where_large(
-                ds, 1, TREECOVER_BLOCK_SIZE, TREECOVER_BLOCK_PADDING, self._simplify_polygons
-            )
-        largest = max((len(p.interiors) for p in polygons), default=0)
-        progress(
-            f'Polygonized and simplified treecover in {TREECOVER_BLOCK_SIZE} px blocks, joined across block lines '
+            f'Polygonized and simplified {name} in {BLOCK_SIZE} px blocks, joined across block lines '
             f'up to {MAX_JOINED_BLOCK_VERTICES} vertices: {len(polygons)} polygons, up to {largest} holes in one, '
             f'in {time.monotonic() - started:.0f} s'
         )
         return reproject_polygons(polygons, inference_crs, orig_crs)
-
-    def _filter_polygons(self, polygons, inference_crs, orig_crs):
-        return reproject_polygons(self._simplify_polygons(polygons), inference_crs, orig_crs)
 
     def _simplify_polygons(self, polygons):
         polygons = filter_polygons_by_area(polygons, MINIMUM_POLYGON_AREA)

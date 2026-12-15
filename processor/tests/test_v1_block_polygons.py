@@ -1,4 +1,5 @@
-"""Tree cover v1 is polygonized in blocks, cut only through large forests (DT-1681)."""
+"""The v1 tree cover and deadwood models polygonize in blocks, cut only through large
+patches (DT-1681)."""
 
 import numpy as np
 import pytest
@@ -11,11 +12,25 @@ from processor.src.utils import segmentation
 
 pytestmark = pytest.mark.unit
 
+
+def _deadwood():
+	pytest.importorskip('segmentation_models_pytorch')
+	from processor.src.deadwood_segmentation_v1_moehring.inference import deadwood_inference
+
+	return deadwood_inference, deadwood_inference.deadwood_polygons, deadwood_inference.DEADWOOD_MINIMUM_POLYGON_AREA
+
+
+def _treecover():
+	return predict_treecover, predict_treecover.treecover_polygons, predict_treecover.MINIMUM_POLYGON_AREA
+
+
+MODELS = pytest.mark.parametrize('model', [_treecover, _deadwood], ids=['treecover', 'deadwood'])
+
 BLOCK = 128  # pixels, 12.8 m at 10 cm
 
 
 def _forest_mask(path, size=600):
-	"""A forest at 10 cm with clearings and a few small trees, in UTM like the TCD grid."""
+	"""A forest at 10 cm with clearings and a few small trees, in UTM like the inference grid."""
 	rng = np.random.default_rng(1681)
 	rows, cols = np.ogrid[:size, :size]
 	mask = np.ones((size, size), dtype=np.uint8)
@@ -31,15 +46,14 @@ def _forest_mask(path, size=600):
 		dst.write(mask, 1)
 
 
-def _polygons(path, monkeypatch, max_vertices):
-	monkeypatch.setattr(predict_treecover, 'TREECOVER_BLOCK_SIZE', BLOCK)
-	monkeypatch.setattr(predict_treecover, 'TREECOVER_BLOCK_PADDING', 16)
+def _polygons(model, path, monkeypatch, max_vertices):
+	module, polygonize, minimum_area = model()
+	monkeypatch.setattr(module, 'BLOCK_SIZE', BLOCK)
+	monkeypatch.setattr(module, 'BLOCK_PADDING', 16)
 	monkeypatch.setattr(segmentation, 'MAX_JOINED_BLOCK_VERTICES', max_vertices)
 	with rasterio.open(path) as dataset:
-		whole = segmentation.filter_polygons_by_area(
-			segmentation.mask_to_polygons_scanline(dataset, 1), predict_treecover.MINIMUM_POLYGON_AREA
-		)
-		return whole, predict_treecover._treecover_polygons(dataset)
+		whole = segmentation.filter_polygons_by_area(segmentation.mask_to_polygons_scanline(dataset, 1), minimum_area)
+		return whole, polygonize(dataset)
 
 
 def _in_one_block(polygon):
@@ -52,23 +66,25 @@ def _in_one_block(polygon):
 	return block(minx, maxy) == block(maxx - 0.004, miny + 0.004)
 
 
-def test_forests_under_the_vertex_limit_come_out_as_from_the_whole_mask(monkeypatch, tmp_path):
+@MODELS
+def test_patches_under_the_vertex_limit_come_out_as_from_the_whole_mask(model, monkeypatch, tmp_path):
 	path = tmp_path / 'mask.tif'
 	_forest_mask(path)
-	whole, blocks = _polygons(path, monkeypatch, 10**9)
+	whole, blocks = _polygons(model, path, monkeypatch, 10**9)
 
 	assert all(p.is_valid for p in blocks)
 	assert len(blocks) == len(whole)
 	union = shapely.union_all(blocks)
 	assert sum(p.area for p in blocks) == pytest.approx(union.area)  # no overlaps
-	# No simplification in v1, so the pixel outlines match the whole-mask polygons exactly.
+	# No simplification in the v1 models, so the pixel outlines match the whole-mask polygons exactly.
 	assert union.symmetric_difference(shapely.union_all(whole)).area < 1e-6
 
 
-def test_a_forest_over_the_vertex_limit_keeps_its_block_cuts(monkeypatch, tmp_path):
+@MODELS
+def test_a_patch_over_the_vertex_limit_keeps_its_block_cuts(model, monkeypatch, tmp_path):
 	path = tmp_path / 'mask.tif'
 	_forest_mask(path)
-	whole, blocks = _polygons(path, monkeypatch, 1000)
+	whole, blocks = _polygons(model, path, monkeypatch, 1000)
 
 	assert len(blocks) > len(whole)
 	assert all(_in_one_block(p) or shapely.get_num_coordinates(p) <= 1000 for p in blocks)

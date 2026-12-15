@@ -19,44 +19,29 @@ def _num_points(polygon):
 	return len(polygon.exterior.coords) + sum(len(r.coords) for r in polygon.interiors)
 
 
-def test_filter_polygons_simplifies(monkeypatch):
-	"""_filter_polygons applies VW simplification + Chaikin smoothing: vertex counts
-	drop while the feature is preserved and reprojected."""
+def test_simplify_polygons_simplifies():
+	"""_simplify_polygons applies VW simplification + Chaikin smoothing: vertex counts
+	drop while the feature is preserved."""
 	# Dense circle (~1024 vertices, ~6cm spacing) so VW 0.0625m² reduces it.
 	polygon = Point(0, 0).buffer(10, quad_segs=256)
-	inference_crs = CRS.from_epsg(32634)
-	orig_crs = CRS.from_epsg(4326)
-
-	reproject_call = {}
-
-	def fake_reproject_polygons(polygons, src_crs, dst_crs):
-		reproject_call['src_crs'] = src_crs
-		reproject_call['dst_crs'] = dst_crs
-		return polygons
-
-	monkeypatch.setattr(combined_inference, 'reproject_polygons', fake_reproject_polygons)
 
 	inference = CombinedInference.__new__(CombinedInference)
-	result = inference._filter_polygons([polygon], inference_crs, orig_crs)
+	result = inference._simplify_polygons([polygon])
 
 	assert len(result) == 1
 	# Simplification removed redundant vertices despite the Chaikin pass.
 	assert _num_points(result[0]) < _num_points(polygon)
-	# Simplify happens in the metric inference CRS, then reprojection to the original CRS.
-	assert reproject_call['src_crs'] == inference_crs
-	assert reproject_call['dst_crs'] == orig_crs
 
 
-def test_filter_polygons_preserves_feature_count_when_vw_is_aggressive(monkeypatch):
+def test_simplify_polygons_preserves_feature_count_when_vw_is_aggressive(monkeypatch):
 	"""Even with an area threshold far larger than the polygon, the feature is never
 	silently dropped (it falls back to the original on collapse)."""
 	polygon = Point(0, 0).buffer(10, quad_segs=128)
 
-	monkeypatch.setattr(combined_inference, 'reproject_polygons', lambda polys, s, d: polys)
 	monkeypatch.setattr(combined_inference, 'VW_AREA_THRESHOLD', 1e6)
 
 	inference = CombinedInference.__new__(CombinedInference)
-	result = inference._filter_polygons([polygon], CRS.from_epsg(32634), CRS.from_epsg(4326))
+	result = inference._simplify_polygons([polygon])
 
 	assert len(result) == 1
 	assert not result[0].is_empty
@@ -86,14 +71,15 @@ def test_simplify_and_smooth_returns_polygons():
 	assert all(g.geom_type == 'Polygon' and not g.is_empty for g in result)
 
 
-def test_polygons_from_mask_reports_each_step(monkeypatch, tmp_path):
-	"""Long post-processing on dense forest reports its progress (DT-1379)."""
+def test_polygons_in_blocks_reports_the_step_and_reprojects(monkeypatch, tmp_path):
+	"""Long post-processing on dense forest reports its progress (DT-1379), and the
+	polygons are simplified in the metric inference CRS, then reprojected."""
 	import numpy as np
 	import rasterio
 	from rasterio.transform import from_origin
 
 	mask = np.zeros((40, 40), dtype=np.uint8)
-	mask[5:35, 5:35] = 1
+	mask[5:35, 5:35] = 2
 	mask[15:20, 15:20] = 0  # one hole
 	path = tmp_path / 'mask.tif'
 	with rasterio.open(
@@ -101,17 +87,23 @@ def test_polygons_from_mask_reports_each_step(monkeypatch, tmp_path):
 		crs='EPSG:32634', transform=from_origin(500000, 5000000, 1, 1),
 	) as dst:
 		dst.write(mask, 1)
-	monkeypatch.setattr(combined_inference, 'reproject_polygons', lambda polygons, src, dst: polygons)
+	reproject_call = {}
+
+	def fake_reproject_polygons(polygons, src_crs, dst_crs):
+		reproject_call.update(src_crs=src_crs, dst_crs=dst_crs)
+		return polygons
+
+	monkeypatch.setattr(combined_inference, 'reproject_polygons', fake_reproject_polygons)
 	messages = []
 
 	inference = CombinedInference.__new__(CombinedInference)
-	polygons = inference._polygons_from_mask(
-		str(path), 1, 'treecover', CRS.from_epsg(32634), CRS.from_epsg(4326), messages.append
+	polygons = inference._polygons_in_blocks(
+		str(path), combined_inference.CLASS_DEADWOOD, 'deadwood', CRS.from_epsg(32634), CRS.from_epsg(4326), messages.append
 	)
 
-	assert len(polygons) == 1
-	assert messages[0].startswith('Polygonized treecover: 1 polygons, up to 1 holes in one')
-	assert messages[1].startswith('Simplified treecover to 1 polygons')
+	assert len(polygons) == 1 and len(polygons[0].interiors) == 1
+	assert messages[0].startswith('Polygonized and simplified deadwood in 4096 px blocks')
+	assert reproject_call == {'src_crs': CRS.from_epsg(32634), 'dst_crs': CRS.from_epsg(4326)}
 
 
 def _forest_with_holes(count):
@@ -156,6 +148,14 @@ def _write_mask(path, mask, pixel_size=0.05):
 		dst.write(mask, 1)
 
 
+def _whole_mask(inference, path):
+	"""Simplified polygons of the whole mask at once, as before the blocks."""
+	import rasterio
+
+	with rasterio.open(path) as ds:
+		return inference._simplify_polygons(segmentation.mask_to_polygons_scanline(ds, 1))
+
+
 def _dense_forest_mask():
 	"""A 600 x 600 px forest at 5 cm with clearings that cross the block lines."""
 	import numpy as np
@@ -177,15 +177,15 @@ def test_treecover_in_blocks_keeps_the_area_and_no_polygon_spans_blocks(monkeypa
 	path = tmp_path / 'treecover.tif'
 	_write_mask(path, _dense_forest_mask())
 	monkeypatch.setattr(combined_inference, 'reproject_polygons', lambda polygons, src, dst: polygons)
-	monkeypatch.setattr(combined_inference, 'TREECOVER_BLOCK_SIZE', 128)
-	monkeypatch.setattr(combined_inference, 'TREECOVER_BLOCK_PADDING', 32)
+	monkeypatch.setattr(combined_inference, 'BLOCK_SIZE', 128)
+	monkeypatch.setattr(combined_inference, 'BLOCK_PADDING', 32)
 	monkeypatch.setattr(segmentation, 'MAX_JOINED_BLOCK_VERTICES', 0)  # keep every cut
 	inference = CombinedInference.__new__(CombinedInference)
 	crs = CRS.from_epsg(32634)
 	messages = []
 
-	whole = shapely.union_all(inference._polygons_from_mask(str(path), 1, 'treecover', crs, crs, lambda _: None))
-	blocks = inference._treecover_polygons_in_blocks(str(path), crs, crs, messages.append)
+	whole = shapely.union_all(_whole_mask(inference, path))
+	blocks = inference._polygons_in_blocks(str(path), 1, 'treecover', crs, crs, messages.append)
 
 	def block_of(x, y):
 		return int((x - 500000) // (128 * 0.05)), int((5000000 - y) // (128 * 0.05))
@@ -205,13 +205,13 @@ def _block_treecover(monkeypatch, tmp_path, mask, max_vertices):
 	path = tmp_path / 'treecover.tif'
 	_write_mask(path, mask)
 	monkeypatch.setattr(combined_inference, 'reproject_polygons', lambda polygons, src, dst: polygons)
-	monkeypatch.setattr(combined_inference, 'TREECOVER_BLOCK_SIZE', 128)
-	monkeypatch.setattr(combined_inference, 'TREECOVER_BLOCK_PADDING', 32)
+	monkeypatch.setattr(combined_inference, 'BLOCK_SIZE', 128)
+	monkeypatch.setattr(combined_inference, 'BLOCK_PADDING', 32)
 	monkeypatch.setattr(segmentation, 'MAX_JOINED_BLOCK_VERTICES', max_vertices)
 	inference = CombinedInference.__new__(CombinedInference)
 	crs = CRS.from_epsg(32634)
-	whole = inference._polygons_from_mask(str(path), 1, 'treecover', crs, crs, lambda _: None)
-	return whole, inference._treecover_polygons_in_blocks(str(path), crs, crs, lambda _: None)
+	whole = _whole_mask(inference, path)
+	return whole, inference._polygons_in_blocks(str(path), 1, 'treecover', crs, crs, lambda _: None)
 
 
 def _crosses_a_block_line(polygon, tolerance=0.002):
@@ -319,7 +319,7 @@ def test_a_patch_touching_the_block_edge_in_one_vertex_is_clipped_without_error(
 	inference = CombinedInference.__new__(CombinedInference)
 	crs = CRS.from_epsg(32738)
 
-	assert inference._treecover_polygons_in_blocks(str(path), crs, crs, lambda _: None) == []
+	assert inference._polygons_in_blocks(str(path), 1, 'treecover', crs, crs, lambda _: None) == []
 
 
 def test_an_invalid_polygon_is_repaired_and_clipped_without_error(monkeypatch, tmp_path):
@@ -342,7 +342,7 @@ def test_an_invalid_polygon_is_repaired_and_clipped_without_error(monkeypatch, t
 
 	inference = CombinedInference.__new__(CombinedInference)
 	crs = CRS.from_epsg(32632)
-	polygons = inference._treecover_polygons_in_blocks(str(path), crs, crs, lambda _: None)
+	polygons = inference._polygons_in_blocks(str(path), 1, 'treecover', crs, crs, lambda _: None)
 
 	expected = repair_polygon(invalid).intersection(shapely.box(*block_bounds))
 	assert polygons and all(p.is_valid for p in polygons)

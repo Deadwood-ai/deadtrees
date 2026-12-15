@@ -110,22 +110,24 @@ def mask_to_polygons_in_blocks(dataset, class_value, block_size, padding):
 # metres of the mask CRS (15646). Snap rounding is robust for valid input; 1 mm is far below
 # a pixel. Pieces this close across a block line count as meeting.
 BLOCK_CLIP_GRID_SIZE = 0.001
-# The block cuts are only needed where a forest would be one polygon too heavy for the map
-# tiles and the export. Pieces that meet across block lines are joined back into one polygon
-# while the pieces have this many vertices in all; a larger forest keeps its cuts, which
-# otherwise show as straight lines through the forest (DT-1681). At 16 bytes per vertex that
-# is 1.6 MB, far below the 100 MB polygons that broke the map and the export (DT-1668).
+# The block cuts are only needed where a tree cover or deadwood patch would be one polygon
+# too heavy for the map tiles and the export. Pieces that meet across block lines are joined
+# back into one polygon while the pieces have this many vertices in all; a larger patch keeps
+# its cuts, which otherwise show as straight lines through the forest (DT-1681). At 16 bytes
+# per vertex that is 1.6 MB, far below the 100 MB polygons that broke the map and the export
+# (DT-1668).
 MAX_JOINED_BLOCK_VERTICES = 100_000
 
 
 def mask_to_polygons_cut_where_large(dataset, class_value, block_size, padding, postprocess):
-	"""Polygonize pixels matching class_value in blocks, cut only through large forests.
+	"""Polygonize pixels matching class_value in blocks, cut only through large patches.
 
 	No step handles a whole forest at once: one polygon with 87k holes and 5M vertices kept
 	post-processing busy for hours (DT-1379). Each block's polygons, which cover its
 	``padding`` margin, go through ``postprocess`` (area filter, simplification) and are
 	clipped to the block, so neighbours meet without gaps. Pieces that meet across block
-	lines are then joined again unless the forest has more than ``MAX_JOINED_BLOCK_VERTICES``.
+	lines are then joined again unless the patch has more than ``MAX_JOINED_BLOCK_VERTICES``.
+	Used by every tree cover and deadwood model, so they all cut by the same rule.
 	The dataset CRS must be metric. Returns polygons in it.
 	"""
 	pieces = []

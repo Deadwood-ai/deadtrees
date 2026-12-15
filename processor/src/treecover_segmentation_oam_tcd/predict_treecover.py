@@ -45,10 +45,10 @@ TCD_OUTPUT_CRS = 'EPSG:4326'  # WGS84 for database storage
 MINIMUM_POLYGON_AREA = config['minimum_polygon_area']
 # Tree cover is polygonized in blocks and cut only through large forests (DT-1681): one
 # forest of 666 was a single 217 MB polygon that the map and the export could not load.
-TREECOVER_BLOCK_SIZE = 2048  # pixels; about 200 m at 10 cm
+BLOCK_SIZE = 2048  # pixels; about 200 m at 10 cm
 # The area filter sees each polygon within its padded block. Anything reaching the block
 # crosses the 64 px margin, so it covers at least 64 px (0.64 m²) and passes the filter.
-TREECOVER_BLOCK_PADDING = 64  # pixels
+BLOCK_PADDING = 64  # pixels
 
 
 def _tcd_grid(src) -> str:
@@ -140,7 +140,7 @@ def _reproject_orthomosaic_for_tcd(input_tif: str, output_path: str) -> str:
 	return output_path
 
 
-def _treecover_polygons(dataset) -> list:
+def treecover_polygons(dataset) -> list:
 	"""Tree cover polygons of the binary mask ``dataset``, in its CRS.
 
 	The mask is on the TCD grid in the local UTM zone, so areas are in m².
@@ -148,8 +148,8 @@ def _treecover_polygons(dataset) -> list:
 	return mask_to_polygons_cut_where_large(
 		dataset,
 		1,
-		TREECOVER_BLOCK_SIZE,
-		TREECOVER_BLOCK_PADDING,
+		BLOCK_SIZE,
+		BLOCK_PADDING,
 		lambda polygons: filter_polygons_by_area(polygons, MINIMUM_POLYGON_AREA),
 	)
 
@@ -300,9 +300,9 @@ def predict_treecover(dataset_id: int, file_path: Path, user_id: str, token: str
 		started = time.time()
 		with rasterio.open(str(treecover_mask_path)) as dataset:
 			source_crs = dataset.crs
-			polygons = _treecover_polygons(dataset)
+			polygons = treecover_polygons(dataset)
 		logger.info(
-			f'Polygonized tree cover in {TREECOVER_BLOCK_SIZE} px blocks: {len(polygons)} polygons of at least '
+			f'Polygonized tree cover in {BLOCK_SIZE} px blocks: {len(polygons)} polygons of at least '
 			f'{MINIMUM_POLYGON_AREA} m² in {time.time() - started:.0f} s',
 			LogContext(category=LogCategory.TREECOVER, token=token, dataset_id=dataset_id),
 		)
