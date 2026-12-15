@@ -45,6 +45,7 @@ class Rules:
 
 
 RULES = Rules()
+SAMPLE_PAIRS = 300  # matches stored per reference for the audit viewer
 _GEOD = Geod(ellps='WGS84')
 _TO_LONLAT = Transformer.from_crs('EPSG:3857', 'EPSG:4326', always_xy=True)
 
@@ -100,7 +101,8 @@ class ReferenceEvidence:
 	decides: bool = False
 	reason: str | None = None  # why it does not qualify or decide
 	matrix: list[list[float]] | None = None
-	# up to 200 confident matches, [x_src, y_src, x_ref, y_ref, inlier] in pixels (inlier 1/0)
+	# a random sample of up to SAMPLE_PAIRS confident matches,
+	# [x_src, y_src, x_ref, y_ref, inlier] in pixels (inlier 1/0)
 	sample_pairs: list[list[float]] = field(default_factory=list)
 
 	def as_dict(self) -> dict:
@@ -212,15 +214,11 @@ def measure_reference(
 	return e
 
 
-def _sample_pairs(a: np.ndarray, b: np.ndarray, inliers: np.ndarray, limit: int = 200) -> list[list[float]]:
-	"""Matches for the audit viewer, every reference alike: inliers first, then
-	the other confident matches, each spread evenly over its kind."""
-
-	def spread(idx: np.ndarray, n: int) -> np.ndarray:
-		return idx[np.linspace(0, len(idx) - 1, min(len(idx), n)).astype(int)] if len(idx) and n > 0 else idx[:0]
-
-	kept = spread(np.flatnonzero(inliers), limit)
-	pick = np.concatenate([kept, spread(np.flatnonzero(~inliers), limit - len(kept))])
+def _sample_pairs(a: np.ndarray, b: np.ndarray, inliers: np.ndarray, limit: int = SAMPLE_PAIRS) -> list[list[float]]:
+	"""Matches for the audit viewer: a seeded random sample of all confident
+	matches, so agreeing and rejected matches appear in their real proportion and
+	spread like the matches themselves."""
+	pick = np.sort(np.random.default_rng(0).choice(len(a), min(len(a), limit), replace=False))
 	return np.round(np.column_stack((a[pick], b[pick], inliers[pick].astype(float))), 1).tolist()
 
 

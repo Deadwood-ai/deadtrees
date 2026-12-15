@@ -20,6 +20,8 @@ export interface IGeorefCheck {
   metadata: {
     seconds?: number;
     references?: Record<string, IGeorefReferenceInfo>;
+    /** the shared EPSG:3857 pixel grid the matches and transforms are in */
+    grid?: IGeorefGrid;
     [key: string]: unknown;
   };
   updated_at: string;
@@ -41,9 +43,19 @@ export interface IGeorefReferenceEvidence {
   qualified: boolean;
   decides: boolean;
   reason: string | null;
-  /** confident matches [lon_drone, lat_drone, lon_reference, lat_reference, inlier (1/0)];
+  /** the fitted similarity transform, drone grid pixel to reference grid pixel (2 x 3); null without a fit */
+  matrix: number[][] | null;
+  /** confident matches [lon_drone, lat_drone, lon_reference, lat_reference, inlier (1/0)]: a random
+   * sample since DT-1684; before, inliers first (so rejected matches are under-represented), and
    * checks before 2 Nov 2026 hold inliers of deciding references only, without the flag */
   sample_pairs: ([number, number, number, number] | [number, number, number, number, number])[];
+}
+
+export interface IGeorefGrid {
+  /** left, bottom, right, top in EPSG:3857 metres */
+  bounds_3857: [number, number, number, number];
+  width: number;
+  height: number;
 }
 
 /** How the check fetched a reference, and how the viewer can show it (keyless only). */

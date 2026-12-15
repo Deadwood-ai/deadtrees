@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Button, Checkbox, Segmented, Select, Slider } from "antd";
+import { Button, Checkbox, Segmented } from "antd";
 import { LeftOutlined, RightOutlined } from "@ant-design/icons";
 import type { Map as OLMap } from "ol";
 import type BaseLayer from "ol/layer/Base";
@@ -8,7 +8,8 @@ import type { IGeorefCheck } from "../../../types/georefCheck";
 import { stepCrop, type CropImageKind, type IAuditSectionDef } from "../../../utils/auditChecks";
 import CropImage from "../review/CropImage";
 import AuditCropReview, { type AuditCropReviewProps } from "./AuditCropReview";
-import { georefReferenceOptions, useGeorefLayers } from "./useGeorefLayers";
+import { DEFAULT_GEOREF_TOGGLES, georefReferenceOptions, useGeorefLayers } from "./useGeorefLayers";
+import GeorefMapControls from "./GeorefMapControls";
 import { useCropSquares, zoomToCrop } from "./useCropSquares";
 import { useSectionLayers } from "./useSectionLayers";
 import { useAuditShortcuts } from "./useAuditShortcuts";
@@ -41,14 +42,14 @@ const ignoreSelect = () => {};
 
 const IMAGE_LABELS: Record<CropImageKind, string> = { raw: "Raw", deadwood_overlay: "Deadwood", forest_cover_overlay: "Forest" };
 
-/** Puts the audit map into the open section's mode (reference and match lines, or the
+/** Puts the audit map into the open section's mode (reference, fitted shift and matches, or the
  * judged crops) and shows the mode's controls, including what the model saw. The controls'
  * settings live here and start afresh with each section (the parent keys this by section). */
 export default function AuditCheckMap({ map, orthoLayer, measuring, section, georefCheck, evidence, cropId, onSelectCrop, cropReview }: AuditCheckMapProps) {
 	const mode = section?.map ?? null;
 	const cropMode = mode?.kind === "crops" ? mode : null;
 	const [provider, setProvider] = useState<string>();
-	const [showMatches, setShowMatches] = useState(true);
+	const [georefShow, setGeorefShow] = useState(DEFAULT_GEOREF_TOGGLES);
 	const [droneOpacity, setDroneOpacity] = useState(60);
 	const [showModelView, setShowModelView] = useState(!!(section?.map?.kind === "crops" && section.map.showModelView));
 	// the step's own layer first: what the model saw of that prediction
@@ -82,7 +83,7 @@ export default function AuditCheckMap({ map, orthoLayer, measuring, section, geo
 		!!cropMode && !reviewing,
 	);
 	const predictionShown = section?.shows?.deadwood ? layerControl.showDeadwood : section?.shows?.forestCover ? layerControl.showForestCover : false;
-	useGeorefLayers({ map, orthoLayer, check: georef, provider: shownProvider, showMatches, droneOpacity });
+	useGeorefLayers({ map, orthoLayer, check: georef, provider: shownProvider, show: georefShow, droneOpacity });
 	useCropSquares({ map, crops, selectedId: cropId, onSelect: measuring ? ignoreSelect : onSelectCrop });
 
 	const index = crops ? crops.findIndex((c) => c.id === cropId) : -1;
@@ -119,28 +120,16 @@ export default function AuditCheckMap({ map, orthoLayer, measuring, section, geo
 			</div>
 			{mode.kind === "georef" && !georef && <div className="text-gray-500">No georeferencing check to show.</div>}
 			{georef && (
-				<>
-					<label className="flex flex-col gap-1">
-						Reference
-						<Select size="small" value={shownProvider} onChange={setProvider} options={references} popupMatchSelectWidth={false} />
-					</label>
-					{shownProvider && !references.find((r) => r.value === shownProvider)?.hasImagery && (
-						<div className="text-gray-500">This reference's imagery cannot be shown; its matches are drawn.</div>
-					)}
-					<Checkbox checked={showMatches} onChange={(e) => setShowMatches(e.target.checked)}>
-						Match lines
-					</Checkbox>
-					<label className="flex items-center gap-2">
-						Drone opacity
-						<Slider className="flex-1" min={0} max={100} value={droneOpacity} onChange={setDroneOpacity} />
-					</label>
-					<div className="text-[11px] text-gray-500">Green under 7.5 m, amber under 15 m, red over; grey matches were rejected by the fit.</div>
-					{Object.keys(georef.reference_errors).length > 0 && (
-						<div className="text-[11px] text-gray-500">
-							Unavailable: {Object.entries(georef.reference_errors).map(([p, e]) => `${p} (${e})`).join(", ")}
-						</div>
-					)}
-				</>
+				<GeorefMapControls
+					check={georef}
+					references={references}
+					provider={shownProvider}
+					onProvider={setProvider}
+					show={georefShow}
+					onShow={setGeorefShow}
+					droneOpacity={droneOpacity}
+					onDroneOpacity={setDroneOpacity}
+				/>
 			)}
 			{cropMode && !crops && <div className="text-gray-500">This check has no stored crops yet.</div>}
 			{canReviewCrops(section, evidence) && (

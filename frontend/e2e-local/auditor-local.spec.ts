@@ -258,6 +258,18 @@ const flags = [
   },
 ];
 
+// The check's grid near (8.0, 48.0): 1000 x 1000 px of 1 Mercator metre (~0.67 m on the ground).
+const georefGrid = { bounds_3857: [890456, 6106755, 891456, 6107755], width: 1000, height: 1000 };
+const lonLatOf = (x: number, y: number) => [(x / 6378137) * (180 / Math.PI), (2 * Math.atan(Math.exp(y / 6378137)) - Math.PI / 2) * (180 / Math.PI)];
+// Esri's fit moves the image 6 px east and 4 px north (~4.8 m NE); 14 of the 40 stored matches
+// agree with it, the other 26 point anywhere within ~30 m, as on repetitive canopy.
+const esriPairs = Array.from({ length: 40 }, (_, i) => {
+  const [x, y] = [890456 + 25 * i, 6106755 + ((37 * i) % 1000)];
+  const wobble = (k: number) => Math.sin(i * 12.9898 + k * 78.233) * 43758.5453 % 1;
+  const [dx, dy] = i < 14 ? [6 + wobble(1), 4 + wobble(2)] : [45 * wobble(3), 45 * wobble(4)];
+  return [...lonLatOf(x, y), ...lonLatOf(x + dx, y + dy), i < 14 ? 1 : 0];
+});
+
 // The georeferencing check: Esri has plenty of matches but bunched in three grid cells, the DOP's
 // are inconsistent, so no reference supports an offset estimate.
 const georefCheck = {
@@ -273,13 +285,14 @@ const georefCheck = {
   edge_support: 0,
   used_aoi: true,
   reference_evidence: [
-    { provider: "esri", group: "esri", matches: 2400, inliers: 2300, inlier_fraction: 0.95, cells: 3, support: 0, edge_support: 0, p50_m: null, p90_m: null, holdout_p90_m: [], vote: null, qualified: false, decides: false, reason: "clustered_matches", sample_pairs: [[8.0, 48.0, 8.0003, 48.0], [8.001, 48.001, 8.0013, 48.001]] },
-    { provider: "de-bw-dop20", group: "de-bw-dop20", matches: 1800, inliers: 800, inlier_fraction: 0.44, cells: 15, support: 0, edge_support: 0, p50_m: null, p90_m: null, holdout_p90_m: [], vote: null, qualified: false, decides: false, reason: "inconsistent_matches", sample_pairs: [] },
-    { provider: "wayback-12457", group: "esri", matches: 4, inliers: 0, inlier_fraction: 0, cells: 0, support: 0, edge_support: 0, p50_m: null, p90_m: null, holdout_p90_m: [], vote: null, qualified: false, decides: false, reason: "no_fit", sample_pairs: [] },
+    { provider: "esri", group: "esri", matches: 2400, inliers: 2300, inlier_fraction: 0.95, cells: 3, support: 0, edge_support: 0, p50_m: null, p90_m: null, holdout_p90_m: [], vote: null, qualified: false, decides: false, reason: "clustered_matches", matrix: [[1, 0, 6], [0, 1, -4]], sample_pairs: esriPairs },
+    { provider: "de-bw-dop20", group: "de-bw-dop20", matches: 1800, inliers: 800, inlier_fraction: 0.44, cells: 15, support: 0, edge_support: 0, p50_m: null, p90_m: null, holdout_p90_m: [], vote: null, qualified: false, decides: false, reason: "inconsistent_matches", matrix: null, sample_pairs: [] },
+    { provider: "wayback-12457", group: "esri", matches: 4, inliers: 0, inlier_fraction: 0, cells: 0, support: 0, edge_support: 0, p50_m: null, p90_m: null, holdout_p90_m: [], vote: null, qualified: false, decides: false, reason: "no_fit", matrix: null, sample_pairs: [] },
   ],
   reference_errors: { maptiler: "blank imagery" },
   metadata: {
     seconds: 9.4,
+    grid: georefGrid,
     references: {
       esri: { group: "esri", zoom: 18, capture_date: null, viewer: { kind: "xyz", url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", max_zoom: 18, attribution: "Esri" } },
       "de-bw-dop20": { group: "de-bw-dop20", zoom: null, capture_date: null, viewer: { kind: "wms", url: "https://owsproxy.lgl-bw.de/owsproxy/ows/WMS_LGL-BW_ATKIS_DOP_20_C", layers: "IMAGES_DOP_20_RGB", version: "1.3.0", format: "image/jpeg", attribution: "LGL BW" } },
@@ -889,10 +902,18 @@ test.describe("auditor local e2e", () => {
     await expect(georef.getByText("800 of 1800 (44%)")).toBeVisible();
     for (const answer of ["Passed (≤ 15 m)", "Not passed (> 15 m)", "No reference imagery"]) await expect(georef.getByText(answer)).toBeVisible();
 
-    // opening the section puts the map into georeferencing mode: reference picker, match lines, opacity
+    // opening the section puts the map into georeferencing mode: reference picker, what to draw on
+    // the drone image, the shift plot with the fit in words, opacity
     const panel = page.getByText("Map mode: Georeferencing").locator("..");
     await expect(panel).toBeVisible();
     await expect(panel.getByText("Esri World Imagery (current) · 2300 matches")).toBeVisible();
+    await expect(panel.getByTestId("audit-georef-fit")).toContainText("Fit: 4.8 m NE, scale 1.000, rotation 0.0°. 40 of 2400 matches drawn.");
+    const plot = panel.getByTestId("audit-georef-offset-plot");
+    await expect(plot.locator("circle[r='2.5']")).toHaveCount(14);
+    await expect(plot.locator("circle[r='2']")).toHaveCount(26);
+    await panel.getByRole("checkbox", { name: "Rejected matches (grey)" }).uncheck();
+    await expect(plot.locator("circle[r='2']")).toHaveCount(0);
+    for (const toggle of ["Fitted shift (blue +)", "Matches that agree", "Match lines"]) await expect(panel.getByRole("checkbox", { name: toggle })).toBeVisible();
     await expect(panel.getByText("Unavailable: maptiler (blank imagery)")).toBeVisible();
     await expect(panel.getByRole("slider")).toBeVisible();
     await panel.locator(".ant-select").click();

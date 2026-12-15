@@ -19,6 +19,7 @@ const ref = (provider: string, decides: boolean, inliers: number): IGeorefRefere
   qualified: decides,
   decides,
   reason: decides ? null : "no_fit",
+  matrix: null,
   sample_pairs: [],
 });
 
