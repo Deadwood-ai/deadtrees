@@ -26,6 +26,7 @@ def process_patch_quality(task: QueueTask, token: str, temp_dir: Path):
 
 	Reads the standardized local ortho the embedding stage tiled (so the geotiff stage must run
 	in the same queue entry), the dataset's CLIP tiles, its AOI and its active prediction labels.
+	A dataset the embedding stage left without tiles has nothing to score and is done.
 	Each unscored label is scored with the preferred model's label of the other layer as context.
 	Each scoring's verdicts are stored, then switched to, which replaces an earlier scoring of
 	the same label and version. Writes nothing else.
@@ -50,14 +51,8 @@ def process_patch_quality(task: QueueTask, token: str, temp_dir: Path):
 	except Exception as e:
 		logger.error('Failed to fetch patch quality inputs', ctx({'error': str(e)}))
 		raise DatasetError(f'Error fetching dataset: {e}', dataset_id=task.dataset_id, task_id=task.id)
-	if not rows:
-		raise ProcessingError(
-			'dataset has no CLIP tiles; run the embedding stage first',
-			task_type='patch_quality',
-			task_id=task.id,
-			dataset_id=task.dataset_id,
-		)
-	scorings = plan_scorings(labels, preferences, scored)
+	# the embedding stage keeps no tile with more than 1% nodata, so a narrow ortho may have none
+	scorings = plan_scorings(labels, preferences, scored) if rows else []
 	update_status(
 		token, dataset_id=task.dataset_id, current_status=StatusEnum.patch_quality, is_patch_quality_done=False
 	)
@@ -93,6 +88,8 @@ def process_patch_quality(task: QueueTask, token: str, temp_dir: Path):
 					'metadata': {'device': device, **timings},
 				}, [t.row(i) for t in tiles])  # fmt: skip
 			logger.info('Patch quality scored', ctx({**timings, 'labels': [s.label_id for s in scorings]}))
+		elif not rows:
+			logger.info('Patch quality: the dataset has no CLIP tiles, nothing to score', ctx())
 		else:
 			logger.info('Patch quality: every prediction label is scored with this version', ctx())
 		token = login(settings.PROCESSOR_USERNAME, settings.PROCESSOR_PASSWORD)
@@ -156,6 +153,15 @@ def _fetch_inputs(token: str, dataset_id: int, version: str):
 		orthos = client.table(settings.orthos_table).select('*').eq('dataset_id', dataset_id).execute().data
 		if not orthos:
 			raise ValueError('dataset has no ortho')
+		status = (
+			client.table(settings.statuses_table)
+			.select('is_embeddings_done')
+			.eq('dataset_id', dataset_id)
+			.execute()
+			.data
+		)
+		if not (status and status[0]['is_embeddings_done']):
+			raise ValueError('the embedding stage has not tiled the dataset yet')
 		labels = (
 			client.table(settings.labels_table)
 			.select('id,label_data,model_config')

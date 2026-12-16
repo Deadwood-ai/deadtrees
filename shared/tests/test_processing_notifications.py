@@ -362,10 +362,20 @@ def test_a_run_of_audit_checks_only_sends_no_email(monkeypatch, event_type):
 			task_types=list(task_types),
 		)
 
-	for checks in ([TaskTypeEnum.georef_check_v1], [TaskTypeEnum.georef_check_v2], [TaskTypeEnum.doy_estimation_v1, TaskTypeEnum.georef_check_v2]):
+	for checks in (
+		[TaskTypeEnum.georef_check_v1],
+		[TaskTypeEnum.georef_check_v2],
+		[TaskTypeEnum.doy_estimation_v1, TaskTypeEnum.georef_check_v2],
+		# the geotiff stage the patch classifier reads its ortho from
+		[TaskTypeEnum.geotiff, TaskTypeEnum.patch_quality_v1],
+	):
 		assert processing_notifications.notify_processing_result(task(*checks), event_type) == []
 	# with a stage the uploader sees, the run is announced as before
 	assert not processing_notifications.is_audit_only(task(TaskTypeEnum.georef_check_v1, TaskTypeEnum.cog))
+	assert not processing_notifications.is_audit_only(task(TaskTypeEnum.geotiff))
+	assert not processing_notifications.is_audit_only(
+		task(TaskTypeEnum.geotiff, TaskTypeEnum.patch_quality_v1, TaskTypeEnum.deadwood_v1)
+	)
 	with pytest.raises(AssertionError, match='must not look up recipients'):
 		processing_notifications.record_processing_result(task(TaskTypeEnum.cog), event_type)
 
