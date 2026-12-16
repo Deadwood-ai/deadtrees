@@ -203,6 +203,24 @@ def test_a_failed_tile_store_does_not_complete_the_scoring(monkeypatch):
 	assert calls == ['start_patch_quality', 'store_patch_quality_tiles']
 
 
+@pytest.mark.unit
+def test_a_dataset_without_clip_tiles_is_done_without_a_scoring(monkeypatch):
+	from types import SimpleNamespace
+
+	from processor.src.patch_quality_v1 import model
+
+	statuses = []
+	monkeypatch.setattr(model, 'model_version', lambda: 'patch_quality_v1')
+	monkeypatch.setattr(stage, 'login_verified', lambda *a: ('t', SimpleNamespace(id='u')))
+	monkeypatch.setattr(stage, 'login', lambda *a: 't')
+	labels = [{'id': 7, 'label_data': 'deadwood', 'model_config': {}}]
+	monkeypatch.setattr(stage, '_fetch_inputs', lambda *a: (None, None, [], labels, {}, set()))
+	monkeypatch.setattr(stage, 'update_status', lambda token, **kw: statuses.append(kw))
+	monkeypatch.setattr(stage, 'store', lambda *a: pytest.fail('nothing to store'))
+	stage.process_patch_quality(SimpleNamespace(id=1, dataset_id=2), 't', Path('.'))
+	assert statuses[-1]['is_patch_quality_done'] is True
+
+
 @pytest.mark.skipif(not (MODEL_DIR / 'manifest.json').exists(), reason='patch classifier asset not staged')
 def test_the_staged_model_gives_verdict_probabilities():
 	model = PatchQualityModel(device='cpu')

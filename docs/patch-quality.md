@@ -16,7 +16,9 @@ standardized ortho reprojected to 10 cm (`embedding_search.open_grid`), so 51.2 
 1% nodata. The stage reads the same local file the embedding stage tiled, so the geotiff stage
 runs in the same queue entry, as for every stage that reads the ortho. Each tile's square is its
 window in that grid, exactly the square CLIP embedded. Partial edge tiles are not in the grid, so
-they are not scored. The AOI does not limit which tiles are scored: each tile stores its share
+they are not scored, and a narrow or ragged ortho can have no tile at all: the stage then
+finishes without a scoring. A run of the geotiff stage and audit stages only (such as this one)
+sends the owner no email. The AOI does not limit which tiles are scored: each tile stores its share
 inside the AOI, and readers count only tiles at least 90% inside it.
 
 Every active prediction label of the dataset is scored, not only the preferred model's: a
