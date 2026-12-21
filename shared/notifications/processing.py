@@ -37,12 +37,13 @@ STATUS_SNAPSHOT_FIELDS = (
 	'has_error',
 )
 
-# Stages that only add evidence for the audit. A run of nothing else changes nothing the
-# uploader sees, so it sends no email, whether it succeeds or fails. The geotiff stage that
-# some of them need beside them (it standardizes the ortho locally and refreshes its metadata)
-# does not change that.
+# Stages that only add evidence for the audit or the image search. A run of nothing else
+# changes nothing the uploader sees, so it sends no email, whether it succeeds or fails. The
+# geotiff stage that some of them need beside them (it standardizes the ortho locally and
+# refreshes its metadata) does not change that.
 AUDIT_ONLY_TASKS = frozenset(
 	{
+		TaskTypeEnum.embeddings_v1,
 		TaskTypeEnum.doy_estimation_v1,
 		TaskTypeEnum.georef_check_v1,
 		TaskTypeEnum.georef_check_v2,

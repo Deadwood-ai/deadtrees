@@ -240,7 +240,8 @@ def test_a_requeue_keeps_a_waiting_retry_unless_it_runs_the_check(db):
 	act_as(db, owner)
 	db.execute("SELECT public.requeue_dataset_processing(%s, array['georef_check_v2'])", (dataset,))
 	as_admin(db)
-	assert waiting(db, dataset) == [(['georef_check_v2'], 2, 0)]  # the requeue's own row
+	# the retry is gone; the check joins the waiting task
+	assert waiting(db, dataset) == [(['thumbnail', 'georef_check_v2'], 2, 0)]
 
 
 def test_an_unavailable_check_never_replaces_a_check_and_shows_as_unavailable(db):
