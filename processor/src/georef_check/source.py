@@ -24,6 +24,7 @@ NEUTRAL = 127  # fill outside the usable area, so the matcher ignores it
 class Source:
 	grid: Grid
 	image: np.ndarray  # (H, W, 3) uint8, NEUTRAL where the COG has no data
+	data: np.ndarray  # (H, W) bool: valid data, where matches count
 	mask: np.ndarray  # (H, W) bool: valid data inside the AOI, where offsets are measured
 	native_m_per_px: float
 	used_aoi: bool
@@ -71,7 +72,8 @@ def read_source(cog_path: str, aoi_4326: dict | None, grid_pixels: int = GRID_PI
 			resampling=Resampling.nearest,
 		)
 		native = width_m / src.width
-	usable = cv2.erode((mask > 0).astype(np.uint8), np.ones((MASK_EROSION_PX, MASK_EROSION_PX), np.uint8)) > 0
+	data = cv2.erode((mask > 0).astype(np.uint8), np.ones((MASK_EROSION_PX, MASK_EROSION_PX), np.uint8)) > 0
+	usable = data.copy()
 	used_aoi = False
 	if aoi_4326 is not None:
 		aoi = (
@@ -90,7 +92,7 @@ def read_source(cog_path: str, aoi_4326: dict | None, grid_pixels: int = GRID_PI
 			used_aoi = True
 	image = out.transpose(1, 2, 0).copy()
 	image[mask == 0] = NEUTRAL
-	return Source(grid, image, usable, native * grid.metres_per_pixel() / grid.res, used_aoi)
+	return Source(grid, image, data, usable, native * grid.metres_per_pixel() / grid.res, used_aoi)
 
 
 def aoi_only(source: Source) -> np.ndarray:

@@ -13,9 +13,10 @@ Each version is a processing stage and a model asset of the same name
 (`processor/src/georef_check/versions.py`); both write the dataset's one
 `v2_georef_checks` row, and its `model_version` and `rules_version` say which made it.
 
-- `georef_check_v2` (`romav2.0.1-ft1`, `georef-rules-v4`; DT-1661, DT-1667, DT-1675): new
-  uploads run it. RoMa v2 fine-tuned on drone orthophotos and their reference imagery, so it
+- `georef_check_v2` (`romav2.0.1-ft1`, `georef-rules-v5`; DT-1661, DT-1667, DT-1675, DT-1694):
+  new uploads run it. RoMa v2 fine-tuned on drone orthophotos and their reference imagery, so it
   finds far more matches where v1 found too few. Thresholds and the measurement are v1's.
+  Rules v5 draw matches only from the drone image's valid data (see Matching).
   Rules v4 leave out the Esri Wayback captures. Rules v3 store a check only when every
   provider answered (see "Complete or retry") and leave out MapTiler and Yandex; rules v2
   had both and stored whatever answered.
@@ -94,7 +95,12 @@ Each version is a processing stage and a model asset of the same name
    the check is retried later ("Complete or retry"). A WMS service exception
    keeps its code in the error (e.g. `LayerNotDefined`).
 3. **Matching.** RoMa v2 (vendored in `processor/src/georef_check/romav2`)
-   with the version's weights matches the drone image with each reference.
+   with the version's weights matches the drone image with each reference. Its 3,000
+   matches are drawn only where the drone image has valid data (in the retry: inside the
+   AOI), and any that still fall outside are dropped. Before rules v5 they were drawn from
+   the whole bounding box: on a narrow ortho (a river strip, a transect) most landed on the
+   grey no-data fill, which RoMa matches onto itself, so the agreeing share fell below 50%
+   and the few real matches were too few to count (16790, DT-1694).
 4. **Evidence per reference.** A similarity transform is fitted with RANSAC to
    the confident matches. The geodesic move of each footprint pixel is the
    offset; p90 over the supported area is the reference's measurement. The

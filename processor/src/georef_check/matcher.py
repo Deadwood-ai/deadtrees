@@ -10,6 +10,7 @@ import numpy as np
 from shared.settings import ASSETS_DIR
 
 SAMPLES = 3000  # matches drawn from RoMa's dense warp
+OUTSIDE_WEIGHT = 1e-6  # sampling weight outside the region; not 0, RoMa samples without replacement
 
 
 @lru_cache(maxsize=1)
@@ -23,8 +24,26 @@ def load_matcher(version: str):
 	return RoMaV2(cfg, weights_path=str(model_dir / 'romav2.safetensors'))
 
 
-def match(version: str, source: np.ndarray, reference: np.ndarray, samples: int = SAMPLES):
-	"""Matched pixel positions in source and reference, and RoMa's confidence."""
+def _restrict(warp: dict, region: np.ndarray) -> None:
+	"""Draw the samples only where the source pixel lies in `region` (H, W bool): scale RoMa's
+	overlap, the sampling weight, in both directions (A->B by its grid, B->A by where it lands in A)."""
+	import torch
+	import torch.nn.functional as F
+
+	overlap = warp['overlap_AB']
+	inside = torch.from_numpy(region).to(overlap.device, overlap.dtype)[None, None]
+	h, w = overlap.shape[1:3]
+	share = F.interpolate(inside, size=(h, w), mode='area')[0, 0]
+	warp['overlap_AB'] = overlap * share.clamp(min=OUTSIDE_WEIGHT)[None, :, :, None]
+	if warp.get('overlap_BA') is not None:
+		landing = F.grid_sample(inside, warp['warp_BA'][..., :2].to(overlap.dtype), mode='nearest', align_corners=False)
+		warp['overlap_BA'] = warp['overlap_BA'] * landing[0, 0].clamp(min=OUTSIDE_WEIGHT)[None, :, :, None]
+
+
+def match(version: str, source: np.ndarray, reference: np.ndarray, region: np.ndarray, samples: int = SAMPLES):
+	"""Matched pixel positions in source and reference, and RoMa's confidence, sampled where
+	the source pixel lies in `region` (the grey no-data fill would otherwise take most samples
+	of a narrow ortho and match itself)."""
 	import torch
 	from PIL import Image
 
@@ -37,6 +56,7 @@ def match(version: str, source: np.ndarray, reference: np.ndarray, samples: int 
 	try:
 		with torch.inference_mode():
 			warp = model.match(Image.fromarray(source), Image.fromarray(reference))
+			_restrict(warp, region)
 			matches, confidence, _, _ = model.sample(warp, samples)
 			h, w = source.shape[:2]
 			a, b = model.to_pixel_coordinates(matches, h, w, h, w)
