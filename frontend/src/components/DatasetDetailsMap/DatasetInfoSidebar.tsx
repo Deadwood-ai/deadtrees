@@ -145,7 +145,15 @@ export default function DatasetInfoSidebar({
           <Tag color="default" style={{ margin: 0 }}>{dataset.platform || "Unknown"}</Tag>
         </InfoRow>
         <InfoRow label="License" tooltip="Data license governing usage and distribution rights.">
-          <Tag color="blue" style={{ margin: 0 }}>{dataset.license || "Not specified"}</Tag>
+          {dataset.license ? (
+            <Tag color="blue" style={{ margin: 0 }}>{dataset.license}</Tag>
+          ) : (
+            <Tooltip title="Datasets without a license stay private.">
+              <Tag style={{ margin: 0 }} data-testid="dataset-no-license">
+                No license
+              </Tag>
+            </Tooltip>
+          )}
         </InfoRow>
         <InfoRow label="File Size" tooltip="Size of the orthomosaic file.">
           <Typography.Text>{formatOrthoFileSize(dataset.ortho_file_size)}</Typography.Text>

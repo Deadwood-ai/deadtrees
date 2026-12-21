@@ -80,6 +80,7 @@ interface Dataset extends ContributorDataset {
   is_aoi_required: boolean;
   isInPublication?: boolean; // Track if dataset is in publication process
   data_access?: "public" | "private" | "viewonly";
+  license?: string | null;
   archived?: boolean;
   audit_decision?: EvaluationDecision | null;
 }
@@ -607,6 +608,7 @@ const DataTable: React.FC<DataTableProps> = ({
       <ChangeVisibilityModal
         datasetId={visibilityDataset?.id ?? null}
         current={(visibilityDataset?.data_access as IDataAccess | undefined) ?? null}
+        licensed={visibilityDataset?.license != null}
         onClose={() => setVisibilityDataset(null)}
       />
       <ShareDatasetModal

@@ -548,8 +548,12 @@ def create_citation_file(datasets: Union[Dataset, List[Dataset]], filestream=Non
 	if identifiers:
 		template['identifiers'] = identifiers
 
-	licenses = list(dict.fromkeys(SPDX_LICENSE_IDS[dataset.license] for dataset in datasets))
-	template['license'] = licenses[0] if len(licenses) == 1 else licenses
+	# Unlicensed datasets (private core-team uploads) add no license entry.
+	licenses = list(dict.fromkeys(SPDX_LICENSE_IDS[dataset.license] for dataset in datasets if dataset.license))
+	if licenses:
+		template['license'] = licenses[0] if len(licenses) == 1 else licenses
+	else:
+		template.pop('license', None)
 
 	# create a buffer to write to
 	if filestream is None:
@@ -559,8 +563,16 @@ def create_citation_file(datasets: Union[Dataset, List[Dataset]], filestream=Non
 	return filestream
 
 
-def create_license_file(license_enum: LicenseEnum) -> str:
+NO_LICENSE_TEXT = (
+	'No license has been chosen for this dataset. All rights remain with its authors:\n'
+	'ask them before you share or reuse the data.\n'
+)
+
+
+def create_license_file(license_enum: Optional[LicenseEnum]) -> str:
 	"""Create license file content based on the license type"""
+	if license_enum is None:
+		return NO_LICENSE_TEXT
 	license_file = TEMPLATE_PATH / f'{license_enum.value.replace(" ", "-")}.txt'
 	if not license_file.exists():
 		raise ValueError(f'License template file not found for {license_enum.value}')
@@ -571,7 +583,7 @@ def create_license_file(license_enum: LicenseEnum) -> str:
 
 def create_license_text(datasets: List[Dataset]) -> str:
 	"""LICENSE.txt content: the license text, or for mixed licenses each text with its datasets."""
-	dataset_ids_by_license: Dict[LicenseEnum, List[int]] = {}
+	dataset_ids_by_license: Dict[Optional[LicenseEnum], List[int]] = {}
 	for dataset in datasets:
 		dataset_ids_by_license.setdefault(dataset.license, []).append(dataset.id)
 
@@ -582,8 +594,9 @@ def create_license_text(datasets: List[Dataset]) -> str:
 	sections = []
 	for license_enum, dataset_ids in dataset_ids_by_license.items():
 		ids = ', '.join(str(dataset_id) for dataset_id in dataset_ids)
-		summary.append(f'- {license_enum.value}: datasets {ids}')
-		sections.append(f'{"=" * 72}\n{license_enum.value} (datasets {ids})\n{"=" * 72}\n\n{create_license_file(license_enum)}')
+		name = license_enum.value if license_enum else 'No license'
+		summary.append(f'- {name}: datasets {ids}')
+		sections.append(f'{"=" * 72}\n{name} (datasets {ids})\n{"=" * 72}\n\n{create_license_file(license_enum)}')
 	return '\n'.join(summary) + '\n\n' + '\n\n'.join(sections)
 
 

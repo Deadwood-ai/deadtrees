@@ -44,7 +44,7 @@ const formatSize = (bytes: number) =>
 const contractMetadata = (contract: Record<string, unknown>): UploadMetadata => {
   const optional = (key: string) => (contract[key] ?? undefined) as never;
   return {
-    license: String(contract.license),
+    license: optional("license"),
     platform: String(contract.platform),
     authors: (contract.authors as string[]) ?? [],
     upload_type: optional("upload_type"),
