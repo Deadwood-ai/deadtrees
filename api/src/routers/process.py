@@ -29,6 +29,7 @@ _REQUEUE_ERROR_STATUS = {
 	'42501': 403,  # not the owner or a privileged user
 	'P0002': 404,  # dataset missing or hidden from the caller
 	'55006': 409,  # dataset is being processed
+	'55000': 409,  # dataset failed in a stage the request does not redo
 }
 
 
@@ -87,37 +88,21 @@ def create_processing_task(
 		)
 		raise HTTPException(status_code=400, detail=detail)
 
-	# The RPC authorizes the caller, rejects active processing, replaces waiting
-	# queue rows, resets a failed status and inserts the task in one transaction.
+	# The RPC authorizes the caller, rejects active processing, adds the stages to a
+	# waiting task (or queues a new one) and resets a failed status whose stage it
+	# redoes, in one transaction.
 	requested_task_types = [task_type.value for task_type in validated_task_types]
-	try:
-		with use_client(token) as client:
-			earlier = client.table(settings.queue_table).select('id').eq('dataset_id', dataset_id).execute()
-	except Exception as e:
-		msg = f'Error reading the processing queue: {str(e)}'
-		logger.error(msg, log_context())
-		raise HTTPException(status_code=500, detail=msg)
-	earlier_ids = {row['id'] for row in earlier.data}
 	committed: dict = {}
 
 	def _find_committed_task() -> bool:
 		"""A lost response may hide a committed requeue that a worker has already
-		claimed; retrying it would then fail with 409, so return that task instead."""
+		claimed; retrying it would then fail with 409, so return that task instead.
+		A request adds its stages to the dataset's waiting task, so the task that
+		holds every requested stage at least at the requested priority is it."""
 		with use_client(token) as client:
-			rows = (
-				client.table(settings.queue_table)
-				.select('*')
-				.eq('dataset_id', dataset_id)
-				.eq('user_id', user.id)
-				.execute()
-				.data
-			)
+			rows = client.table(settings.queue_table).select('*').eq('dataset_id', dataset_id).execute().data
 		for row in rows:
-			if (
-				row['id'] not in earlier_ids
-				and row['task_types'] == requested_task_types
-				and row['priority'] == request.priority
-			):
+			if set(requested_task_types) <= set(row['task_types']) and row['priority'] >= request.priority:
 				committed['task'] = row
 				return True
 		return False

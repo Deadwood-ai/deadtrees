@@ -368,6 +368,8 @@ def test_a_run_of_audit_checks_only_sends_no_email(monkeypatch, event_type):
 		[TaskTypeEnum.doy_estimation_v1, TaskTypeEnum.georef_check_v2],
 		# the geotiff stage the patch classifier reads its ortho from
 		[TaskTypeEnum.geotiff, TaskTypeEnum.patch_quality_v1],
+		# a backfill of the image search tiles before the classifier
+		[TaskTypeEnum.geotiff, TaskTypeEnum.embeddings_v1, TaskTypeEnum.patch_quality_v1],
 	):
 		assert processing_notifications.notify_processing_result(task(*checks), event_type) == []
 	# with a stage the uploader sees, the run is announced as before
