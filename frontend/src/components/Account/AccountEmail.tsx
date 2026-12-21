@@ -18,7 +18,7 @@ async function requestEmailChange(email: string) {
   if (error.code === "email_exists" || error.code === "user_already_exists") {
     throw new Error("That address is unavailable. Try a different one.");
   }
-  throw new Error("We couldn't send the confirmation emails. Please try again.");
+  throw new Error("We couldn't send the confirmation email. Please try again.");
 }
 
 export default function AccountEmail() {
@@ -51,8 +51,8 @@ export default function AccountEmail() {
       </div>
       {user.new_email && (
         <p role="status" className="mb-0 mt-2 max-w-md text-sm text-slate-600">
-          Check both inboxes. Open the links sent to your current address and{" "}
-          <strong className="break-all">{user.new_email}</strong> to finish the change.
+          Open the confirmation link sent to{" "}
+          <strong className="[overflow-wrap:anywhere]">{user.new_email}</strong> to finish the change.
         </p>
       )}
       <Modal
@@ -64,14 +64,14 @@ export default function AccountEmail() {
         maskClosable={!change.isPending}
         keyboard={!change.isPending}
         cancelButtonProps={{ disabled: change.isPending }}
-        okText="Send confirmation links"
+        okText="Send confirmation link"
         okButtonProps={{ form: "change-email", htmlType: "submit" }}
         confirmLoading={change.isPending}
       >
         <p className="mb-5 text-slate-600">
-          We’ll send a link to <strong className="break-all">{user.email}</strong> and
-          another to your new address. Keep signing in with your current address
-          until you’ve confirmed both.
+          Open the link we send to your new address to confirm the change.
+          We’ll then notify <strong className="[overflow-wrap:anywhere]">{user.email}</strong>.
+          You don’t need access to that inbox.
         </p>
         <Form
           id="change-email"

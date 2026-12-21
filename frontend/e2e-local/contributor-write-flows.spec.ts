@@ -260,13 +260,14 @@ test.describe("contributor local write flows", () => {
     expect(logs?.some((log) => log.extra?.event === "allowed")).toBe(true);
   });
 
-  test("both inboxes must confirm the new login and private uploads stay accessible", async ({ page, browser }) => {
+  test("the new inbox confirms the login and the old inbox gets a notice", async ({ page, browser }) => {
     const settings = await fetch(`${localSupabaseUrl}/auth/v1/settings`);
     expect(settings.ok).toBe(true);
     test.skip(
       (await settings.json()).mailer_autoconfirm,
-      "Start the isolated stack with DEADTREES_QA_EMAIL_CONFIRMATIONS=1 to test both inboxes.",
+      "Start the isolated stack with DEADTREES_QA_EMAIL_CONFIRMATIONS=1 to test the email change.",
     );
+    await purgeMailpit();
     const original = await waitForAuthUser(contributorEmail);
     const datasetId = uploadedDatasetIds[0];
     const { error } = await adminClient.from("v2_datasets").update({ data_access: "private" }).eq("id", datasetId);
@@ -275,7 +276,7 @@ test.describe("contributor local write flows", () => {
     await signInContributor(page);
     await page.getByRole("button", { name: "Change email" }).click();
     const address = page.getByLabel("New email address");
-    const submit = page.getByRole("button", { name: "Send confirmation links" });
+    const submit = page.getByRole("button", { name: "Send confirmation link" });
     await address.fill(contributorEmail.toUpperCase());
     await submit.click();
     await expect(page.getByText("Enter a different email address.")).toBeVisible();
@@ -283,28 +284,30 @@ test.describe("contributor local write flows", () => {
     await address.fill(changedEmail);
     await page.screenshot({ path: test.info().outputPath("change-email.png"), animations: "disabled" });
     await submit.click();
-    await expect(page.getByText(/Check both inboxes/)).toContainText(changedEmail);
+    await expect(page.getByText(/Open the confirmation link sent to/)).toContainText(changedEmail);
     await page.reload();
-    await expect(page.getByText(/Check both inboxes/)).toBeVisible();
+    await expect(page.getByText(/Open the confirmation link sent to/)).toBeVisible();
 
-    const [currentLink, newLink] = await Promise.all([
-      waitForAuthEmailLink(contributorEmail, /email change/i),
-      waitForAuthEmailLink(changedEmail, /email change/i),
-    ]);
-    // The first link may open on a device with no existing session.
-    const otherDevice = await browser.newPage();
-    await otherDevice.goto(newLink);
-    await expect(otherDevice.getByRole("heading", { name: "Check your other inbox" })).toBeVisible();
-    await otherDevice.close();
+    const newLink = await waitForAuthEmailLink(changedEmail, /confirm your new DeadTrees email address/i);
+    expect(await recipients()).toEqual([changedEmail]);
     const pending = await anonClient.auth.signInWithPassword({ email: contributorEmail, password: resetPassword });
     expect(pending.data.user?.id).toBe(original.id);
     expect(pending.data.user?.new_email).toBe(changedEmail);
     await anonClient.auth.signOut({ scope: "local" });
 
-    await page.goto(currentLink);
-    await expect(page).toHaveURL(/\/profile#?$/);
-    await expect(page.getByText(changedEmail, { exact: true })).toBeVisible();
-    await expect(page.getByText(/Check both inboxes/)).toHaveCount(0);
+    // Confirm without access to the original browser session or inbox.
+    const otherDevice = await browser.newPage();
+    await otherDevice.goto(newLink);
+    await expect(otherDevice).toHaveURL(/\/profile#?$/);
+    await expect(otherDevice.getByText(changedEmail, { exact: true })).toBeVisible();
+    await otherDevice.close();
+
+    const notice = await waitForAuthEmail(contributorEmail, /your DeadTrees sign-in email has changed/i);
+    expect(notice).toContain("Didn't authorize this change?");
+    expect(notice).toContain("mailto:info@deadtrees.earth");
+    expect(notice).not.toContain("/auth/v1/verify");
+    expect(notice).not.toContain(changedEmail);
+    expect(await recipients()).toEqual([changedEmail, contributorEmail].sort());
 
     const previous = await anonClient.auth.signInWithPassword({ email: contributorEmail, password: resetPassword });
     expect(previous.error?.message).toMatch(/invalid login credentials/i);
@@ -314,7 +317,7 @@ test.describe("contributor local write flows", () => {
     expect(dataset.data).toEqual({ user_id: original.id, data_access: "private" });
     await anonClient.auth.signOut({ scope: "local" });
 
-    await page.goto(currentLink);
+    await page.goto(newLink);
     await expect(page.getByRole("heading", { name: "This link is no longer valid" })).toBeVisible();
   });
 });
@@ -431,13 +434,21 @@ async function deleteAuthUsersByEmail(client: SupabaseClient, email: string) {
   }
 }
 
-async function waitForAuthEmailLink(email: string, subject: RegExp) {
+async function mailpitMessages(): Promise<MailpitMessageSummary[]> {
+  const response = await fetch(`${localMailpitUrl}/api/v1/messages`);
+  return (await response.json()).messages;
+}
+
+async function recipients() {
+  const messages = await mailpitMessages();
+  return messages.flatMap((message) => message.To?.map((recipient) => recipient.Address) ?? []).sort();
+}
+
+async function waitForAuthEmail(email: string, subject: RegExp) {
   const deadline = Date.now() + 15_000;
 
   while (Date.now() < deadline) {
-    const summariesResponse = await fetch(`${localMailpitUrl}/api/v1/messages`);
-    const summaries = await summariesResponse.json();
-    const message = (summaries.messages as MailpitMessageSummary[]).find(
+    const message = (await mailpitMessages()).find(
       (candidate) =>
         candidate.To?.some((recipient) => recipient.Address === email) &&
         subject.test(candidate.Subject ?? ""),
@@ -448,23 +459,27 @@ async function waitForAuthEmailLink(email: string, subject: RegExp) {
         `${localMailpitUrl}/api/v1/message/${message.ID}`,
       );
       const detail = await detailResponse.json();
-      const body = [detail.HTML, detail.Text, detail.Snippet]
+      return [detail.HTML, detail.Text, detail.Snippet]
         .filter(Boolean)
         .join("\n")
         .replaceAll("&amp;", "&");
-      const match = body.match(
-        /https?:\/\/[^"'<>\s]+\/auth\/v1\/verify\?[^"'<>\s]+/,
-      );
-
-      if (match?.[0]) {
-        return match[0];
-      }
     }
 
     await delay(500);
   }
 
   throw new Error(`Timed out waiting for auth email to ${email}`);
+}
+
+async function waitForAuthEmailLink(email: string, subject: RegExp) {
+  const body = await waitForAuthEmail(email, subject);
+  const match = body.match(
+    /https?:\/\/[^"'<>\s]+\/auth\/v1\/verify\?[^"'<>\s]+/,
+  );
+  if (!match || new URL(match[0]).origin !== new URL(localSupabaseUrl).origin) {
+    throw new Error("Missing local confirmation link in auth email");
+  }
+  return match[0];
 }
 
 async function expectDatasetSideEffects(datasetId: number) {

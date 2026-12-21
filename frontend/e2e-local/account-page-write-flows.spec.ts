@@ -119,7 +119,7 @@ test.describe("account page (local write)", () => {
     await expect(dialog).toContainText(account.email);
     await dialog.getByLabel("New email address").fill(seededContributor.email);
     await page.screenshot({ path: test.info().outputPath("mobile-change-email.png"), animations: "disabled" });
-    await dialog.getByRole("button", { name: "Send confirmation links" }).click();
+    await dialog.getByRole("button", { name: "Send confirmation link" }).click();
     await expect(dialog.getByRole("alert")).toContainText("That address is unavailable");
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toBeHidden();

@@ -89,6 +89,30 @@ Use:
 Never put service-role keys, SSH credentials, VPN credentials, MCP bearer tokens,
 or private API keys in frontend env files.
 
+## Login Email Changes
+
+Supabase Auth controls which inbox verifies an email change. The frontend build
+serves two templates. It does not configure the self-hosted Auth service.
+For an approved rollout, check that Auth supports email-changed notifications,
+allows the site's `/email-change` redirect and can fetch both template URLs as
+HTML. Use the following Auth service settings together. Keep the existing
+double confirmation policy until the security notice is available.
+
+```dotenv
+GOTRUE_MAILER_AUTOCONFIRM=false
+GOTRUE_MAILER_SECURE_EMAIL_CHANGE_ENABLED=false
+GOTRUE_MAILER_TEMPLATES_EMAIL_CHANGE=https://deadtrees.earth/auth-email-templates/email-change.html
+GOTRUE_MAILER_SUBJECTS_EMAIL_CHANGE="Confirm your new DeadTrees email address"
+GOTRUE_MAILER_NOTIFICATIONS_EMAIL_CHANGED_ENABLED=true
+GOTRUE_MAILER_TEMPLATES_EMAIL_CHANGED_NOTIFICATION=https://deadtrees.earth/auth-email-templates/email-changed.html
+GOTRUE_MAILER_SUBJECTS_EMAIL_CHANGED_NOTIFICATION="Your DeadTrees sign-in email has changed"
+```
+
+The previous inbox receives a notice after the change. It cannot block or undo
+the change. Reports to info@deadtrees.earth require manual identity verification
+before any account recovery. Test with [isolated Auth and Mailpit](testing-strategy.md)
+and never use a real user's account for verification.
+
 ## Agent Local Files
 
 `.codex/config.toml` is for repo-local MCP/server configuration and may contain
