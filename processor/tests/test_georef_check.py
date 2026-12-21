@@ -175,7 +175,7 @@ def _patch_check(monkeypatch, centre_lat, refs, first, retry=None):
 	mask = np.zeros((grid.height, grid.width), bool)
 	mask[50:-50, 50:-50] = True
 	image = np.full((grid.height, grid.width, 3), 90, np.uint8)
-	source = Source(grid, image, mask, 0.05, used_aoi=True)
+	source = Source(grid, image, mask, mask, 0.05, used_aoi=True)
 	monkeypatch.setattr(check, 'read_source', lambda *args: source)
 	monkeypatch.setattr(
 		check,
@@ -184,7 +184,7 @@ def _patch_check(monkeypatch, centre_lat, refs, first, retry=None):
 	)
 	calls = []
 
-	def fake_match(version, drone, reference):
+	def fake_match(version, drone, reference, region):
 		masked = bool((drone[~mask] == 127).all()) and len(calls) >= len(refs)
 		calls.append(masked)
 		return (retry if masked else first)(grid)
@@ -364,7 +364,7 @@ def test_matching_runs_at_highest_precision_and_restores_the_workers_setting(mon
 	class FakeRoma:
 		def match(self, a, b):
 			seen.append(torch.get_float32_matmul_precision())
-			return None
+			return {'overlap_AB': torch.ones((1, 4, 4, 1)), 'overlap_BA': None}
 
 		def sample(self, warp, n):
 			return torch.zeros((1, 4)), torch.ones(1), None, None
@@ -375,10 +375,34 @@ def test_matching_runs_at_highest_precision_and_restores_the_workers_setting(mon
 	monkeypatch.setattr(matcher, 'load_matcher', lambda version: FakeRoma())
 	torch.set_float32_matmul_precision('high')
 	try:
-		matcher.match('georef_check_v2', np.zeros((8, 8, 3), np.uint8), np.zeros((8, 8, 3), np.uint8))
+		matcher.match('georef_check_v2', np.zeros((8, 8, 3), np.uint8), np.zeros((8, 8, 3), np.uint8), np.ones((8, 8), bool))
 		assert seen == ['highest'] and torch.get_float32_matmul_precision() == 'high'
 	finally:
 		torch.set_float32_matmul_precision('highest')
+
+
+@pytest.mark.unit
+def test_matches_are_drawn_only_from_the_drone_images_valid_data():
+	"""16790 (a river strip in a wide bounding box): RoMa matched the grey no-data fill onto
+	itself, so most samples landed there and the reference failed the 50% agreement rule."""
+	import torch
+
+	from processor.src.georef_check.check import _matches_on
+	from processor.src.georef_check.matcher import OUTSIDE_WEIGHT, _restrict
+
+	region = np.zeros((8, 8), bool)
+	region[:, :4] = True  # the left half of the drone image has data
+	# B->A warps land in A's left column (x=-0.75) or right column (x=0.75)
+	landing = torch.zeros((1, 4, 4, 2))
+	landing[..., 0] = torch.tensor([-0.75, 0.75, -0.75, 0.75])
+	warp = {'overlap_AB': torch.ones((1, 4, 4, 1)), 'overlap_BA': torch.ones((1, 4, 4, 1)), 'warp_BA': landing}
+	_restrict(warp, region)
+	assert warp['overlap_AB'][0, :, :2, 0].eq(1).all() and warp['overlap_AB'][0, :, 2:, 0].eq(OUTSIDE_WEIGHT).all()
+	assert warp['overlap_BA'][0, 0, :, 0].tolist() == pytest.approx([1, OUTSIDE_WEIGHT, 1, OUTSIDE_WEIGHT])
+
+	a = np.array([[1.0, 1.0], [6.0, 1.0]])
+	kept = _matches_on(region, a, a + 1, np.array([0.9, 0.9]))
+	assert kept[0].tolist() == [[1.0, 1.0]]
 
 
 @pytest.mark.unit

@@ -43,6 +43,15 @@ def _to_lonlat(pairs: list[list[float]], grid) -> list[list[float]]:
 	return np.round(np.column_stack((lon_a, lat_a, lon_b, lat_b, p[:, 4:])), 7).tolist()
 
 
+def _matches_on(region: np.ndarray, a: np.ndarray, b: np.ndarray, scores: np.ndarray):
+	"""The matches whose drone pixel lies in `region`. RoMa also matches the neutral fill
+	where the COG has no data; those matches cannot agree with any fit and would dilute
+	the inlier fraction of narrow or ragged orthos (DT-1694)."""
+	px = np.clip(np.rint(a).astype(int), 0, [region.shape[1] - 1, region.shape[0] - 1])
+	keep = region[px[:, 1], px[:, 0]]
+	return a[keep], b[keep], scores[keep]
+
+
 def run_georef_check(version: CheckVersion, cog_path: str, aoi_4326: dict | None) -> GeorefCheck:
 	started = time.monotonic()
 	source = read_source(cog_path, aoi_4326)
@@ -52,7 +61,9 @@ def run_georef_check(version: CheckVersion, cog_path: str, aoi_4326: dict | None
 	footprint, edge = footprint_samples(source.mask)
 	refs, errors = fetch_references(grid, (lon, lat))
 	evidence = [
-		measure_reference(r.provider, r.group, *match(version.name, source.image, r.image), footprint, edge, grid)
+		measure_reference(
+			r.provider, r.group, *_matches_on(source.data, *match(version.name, source.image, r.image, source.data)), footprint, edge, grid
+		)
 		for r in refs
 	]
 	assessment = combine(evidence)
@@ -61,13 +72,12 @@ def run_georef_check(version: CheckVersion, cog_path: str, aoi_4326: dict | None
 		# one retry with only the AOI visible to the matcher; it counts only if it
 		# decides (tuned on 100 audited datasets: +2 decisions, no new wrong calls)
 		masked = aoi_only(source)
-		inside = source.mask
-		retry = []
-		for r in refs:
-			a, b, scores = match(version.name, masked, r.image)
-			px = np.clip(np.rint(a).astype(int), 0, [grid.width - 1, grid.height - 1])
-			keep = inside[px[:, 1], px[:, 0]]
-			retry.append(measure_reference(r.provider, r.group, a[keep], b[keep], scores[keep], footprint, edge, grid))
+		retry = [
+			measure_reference(
+				r.provider, r.group, *_matches_on(source.mask, *match(version.name, masked, r.image, source.mask)), footprint, edge, grid
+			)
+			for r in refs
+		]
 		retried_assessment = combine(retry)
 		if retried_assessment.decision != 'uncertain':
 			evidence, assessment, retried = retry, retried_assessment, True

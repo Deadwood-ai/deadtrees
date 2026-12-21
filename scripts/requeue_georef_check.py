@@ -43,7 +43,7 @@ from requeue_datasets_via_api import (
 TASK_TYPE = 'georef_check_v2'
 TOKEN_REFRESH_EVERY = 500  # processor JWTs expire after an hour
 # keep in sync with V2 in processor/src/georef_check/versions.py
-RULES_VERSION = 'georef-rules-v3'
+RULES_VERSION = 'georef-rules-v5'
 MODEL_VERSION = 'romav2.0.1-ft1'
 # queue order of the reasons; a strong Good call is queued only on request
 ORDER = ('unavailable', 'uncertain', 'missing', 'poor', 'good_qualified', 'good_strong')
