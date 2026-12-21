@@ -39,7 +39,7 @@
         ]
       },
       {
-        "source": "/@(sign-in|sign-up|forgot-password|reset-password|profile|factory|dataset-audit|priwa-field)",
+        "source": "/@(sign-in|sign-up|forgot-password|reset-password|email-change|profile|factory|dataset-audit|priwa-field)",
         "headers": [
           {
             "key": "X-Robots-Tag",
@@ -48,7 +48,7 @@
         ]
       },
       {
-        "source": "/@(sign-in|sign-up|forgot-password|reset-password|profile|factory|dataset-audit|priwa-field)/**",
+        "source": "/@(sign-in|sign-up|forgot-password|reset-password|email-change|profile|factory|dataset-audit|priwa-field)/**",
         "headers": [
           {
             "key": "X-Robots-Tag",

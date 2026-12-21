@@ -37,6 +37,7 @@ const DisturbanceBenchmarkRelease = lazy(
 const SignUp = lazy(() => import("./pages/auth/SignUp"));
 const SignIn = lazy(() => import("./pages/auth/SignIn"));
 const Forgotpassword = lazy(() => import("./pages/auth/ForgotPassword"));
+const EmailChange = lazy(() => import("./pages/auth/EmailChange"));
 const ResetPassword = lazy(() => import("./pages/auth/ResetPassword"));
 const About = lazy(() => import("./pages/About"));
 const Impressum = lazy(() => import("./pages/Impressum"));
@@ -78,6 +79,7 @@ function LayoutWrapper() {
     "/sign-up",
     "/forgot-password",
     "/reset-password",
+    "/email-change",
   ];
 
   const shouldUseFullHeight = fullHeightPaths.some((path) =>
@@ -230,6 +232,7 @@ function AppWithTracking() {
             }
           />
           <Route path="forgot-password" element={<Forgotpassword />} />
+          <Route path="email-change" element={<EmailChange />} />
           <Route path="reset-password" element={<ResetPassword />} />
           <Route path="*" element={<NotFound />} />
         </Route>

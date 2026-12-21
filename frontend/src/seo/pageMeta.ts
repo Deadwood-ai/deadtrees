@@ -125,6 +125,7 @@ export const PRIVATE_PAGE_TITLES: Record<string, string> = {
   "/sign-up": "Sign up",
   "/forgot-password": "Forgot password",
   "/reset-password": "Reset password",
+  "/email-change": "Confirm email change",
   "/profile": "Your account",
   "/factory": "Data factory",
   "/dataset-audit": "Audit Review",

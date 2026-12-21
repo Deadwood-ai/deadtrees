@@ -153,6 +153,17 @@ reset email through Supabase Mailpit, uploads a small GeoTIFF through the real
 local API, asserts dataset/status/ortho/queue rows and archive storage, starts a
 download request, and asserts the local download bundle plus download audit log.
 
+For the login email change test, start a fresh isolated stack with
+`DEADTREES_QA_EMAIL_CONFIRMATIONS=1 scripts/qa/env.sh up` and follow the same
+reset and validation steps. Stop an existing stack in this worktree first with
+`scripts/qa/env.sh down`. GoTrue auto-confirm skips the second inbox even with
+double confirmation enabled. The ordinary API fixtures rely on auto-confirm, so
+the contributor suite skips this case in that mode. With confirmations on, the
+test follows both Mailpit links and verifies the original account still owns its
+private upload. Before release, verify that the target Auth service has
+auto-confirm off, secure email change on and permits the site's `/email-change`
+redirect.
+
 ## API Smoke
 
 Use the API smoke suite when a change touches FastAPI routes, shared database

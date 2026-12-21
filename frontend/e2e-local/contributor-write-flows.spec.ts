@@ -45,6 +45,7 @@ type LocalSession = {
 
 const uniqueRunId = `${Date.now()}-${randomUUID()}`;
 const contributorEmail = `local-write-${uniqueRunId}@example.com`;
+const changedEmail = `changed-${uniqueRunId}@example.com`;
 const initialPassword = `Initial-${uniqueRunId}!`;
 const resetPassword = `Reset-${uniqueRunId}!`;
 const contributorName = "Local Write Contributor";
@@ -64,6 +65,9 @@ test.describe("contributor local write flows", () => {
   test.describe.configure({ mode: "serial" });
 
   test.beforeAll(async () => {
+    if (!["localhost", "127.0.0.1", "[::1]"].includes(new URL(localSupabaseUrl).hostname)) {
+      throw new Error("Contributor write tests require local Supabase.");
+    }
     adminClient = createLocalSupabaseClient(
       requireEnv("SUPABASE_SERVICE_ROLE_KEY"),
     );
@@ -86,6 +90,7 @@ test.describe("contributor local write flows", () => {
 
   test.afterAll(async () => {
     await cleanupDatasets(adminClient, uploadedDatasetIds);
+    await deleteAuthUsersByEmail(adminClient, changedEmail);
     await deleteAuthUsersByEmail(adminClient, contributorEmail);
     await purgeMailpit();
   });
@@ -232,7 +237,7 @@ test.describe("contributor local write flows", () => {
     );
 
     // Cached bundles carry a content-version suffix, so a changed dataset gets a new file.
-    // The upload is private, so the bundle is delivered through a signed export ticket.
+    // The bundle is delivered through a signed export ticket.
     expect(status.download_path).toMatch(
       new RegExp(`^/api/v1/exports/[^/]+/${datasetId}/${datasetId}_[0-9a-f]+\\.zip$`),
     );
@@ -253,6 +258,64 @@ test.describe("contributor local write flows", () => {
 
     expect(error).toBeNull();
     expect(logs?.some((log) => log.extra?.event === "allowed")).toBe(true);
+  });
+
+  test("both inboxes must confirm the new login and private uploads stay accessible", async ({ page, browser }) => {
+    const settings = await fetch(`${localSupabaseUrl}/auth/v1/settings`);
+    expect(settings.ok).toBe(true);
+    test.skip(
+      (await settings.json()).mailer_autoconfirm,
+      "Start the isolated stack with DEADTREES_QA_EMAIL_CONFIRMATIONS=1 to test both inboxes.",
+    );
+    const original = await waitForAuthUser(contributorEmail);
+    const datasetId = uploadedDatasetIds[0];
+    const { error } = await adminClient.from("v2_datasets").update({ data_access: "private" }).eq("id", datasetId);
+    expect(error).toBeNull();
+    await acceptCookieConsent(page);
+    await signInContributor(page);
+    await page.getByRole("button", { name: "Change email" }).click();
+    const address = page.getByLabel("New email address");
+    const submit = page.getByRole("button", { name: "Send confirmation links" });
+    await address.fill(contributorEmail.toUpperCase());
+    await submit.click();
+    await expect(page.getByText("Enter a different email address.")).toBeVisible();
+
+    await address.fill(changedEmail);
+    await page.screenshot({ path: test.info().outputPath("change-email.png"), animations: "disabled" });
+    await submit.click();
+    await expect(page.getByText(/Check both inboxes/)).toContainText(changedEmail);
+    await page.reload();
+    await expect(page.getByText(/Check both inboxes/)).toBeVisible();
+
+    const [currentLink, newLink] = await Promise.all([
+      waitForAuthEmailLink(contributorEmail, /email change/i),
+      waitForAuthEmailLink(changedEmail, /email change/i),
+    ]);
+    // The first link may open on a device with no existing session.
+    const otherDevice = await browser.newPage();
+    await otherDevice.goto(newLink);
+    await expect(otherDevice.getByRole("heading", { name: "Check your other inbox" })).toBeVisible();
+    await otherDevice.close();
+    const pending = await anonClient.auth.signInWithPassword({ email: contributorEmail, password: resetPassword });
+    expect(pending.data.user?.id).toBe(original.id);
+    expect(pending.data.user?.new_email).toBe(changedEmail);
+    await anonClient.auth.signOut({ scope: "local" });
+
+    await page.goto(currentLink);
+    await expect(page).toHaveURL(/\/profile#?$/);
+    await expect(page.getByText(changedEmail, { exact: true })).toBeVisible();
+    await expect(page.getByText(/Check both inboxes/)).toHaveCount(0);
+
+    const previous = await anonClient.auth.signInWithPassword({ email: contributorEmail, password: resetPassword });
+    expect(previous.error?.message).toMatch(/invalid login credentials/i);
+    const current = await anonClient.auth.signInWithPassword({ email: changedEmail, password: resetPassword });
+    expect(current.data.user?.id).toBe(original.id);
+    const dataset = await anonClient.from("v2_full_dataset_view_owner").select("user_id,data_access").eq("id", datasetId).single();
+    expect(dataset.data).toEqual({ user_id: original.id, data_access: "private" });
+    await anonClient.auth.signOut({ scope: "local" });
+
+    await page.goto(currentLink);
+    await expect(page.getByRole("heading", { name: "This link is no longer valid" })).toBeVisible();
   });
 });
 
@@ -401,7 +464,7 @@ async function waitForAuthEmailLink(email: string, subject: RegExp) {
     await delay(500);
   }
 
-  throw new Error(`Timed out waiting for password recovery email to ${email}`);
+  throw new Error(`Timed out waiting for auth email to ${email}`);
 }
 
 async function expectDatasetSideEffects(datasetId: number) {
@@ -479,6 +542,7 @@ async function expectDatasetSideEffects(datasetId: number) {
         "doy_estimation_v1",
         "georef_check_v2",
         "evaluation_gate_v1",
+        "patch_quality_v1",
       ],
       priority: 4,
       is_processing: false,

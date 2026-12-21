@@ -17,6 +17,7 @@ Optional environment overrides:
   DEADTREES_PORT_BASE           base port; offsets are added to this value
   DEADTREES_ISOLATED_STATE_ROOT state directory, default .local/supabase
   DEADTREES_SUPABASE_EXCLUDE    comma-separated services to exclude on start
+  DEADTREES_QA_EMAIL_CONFIRMATIONS=1  require confirmation for Auth email changes
 USAGE
 }
 
@@ -146,6 +147,14 @@ render() {
 		s#site_url = \"[^\"]+\"#site_url = \"http://127.0.0.1:$PORT_FRONTEND\"#;
 		s#additional_redirect_urls = \[[^\]]*\]#additional_redirect_urls = [\"http://127.0.0.1:$PORT_FRONTEND\", \"https://127.0.0.1:$PORT_FRONTEND\"]#;
 	" "$SUPABASE_DIR/config.toml"
+
+	# GoTrue auto-confirm skips the second inbox even with double_confirm_changes.
+	# Keep the normal API test fixtures (which sign up directly) on auto-confirm.
+	if [[ "${DEADTREES_QA_EMAIL_CONFIRMATIONS:-}" == "1" ]]; then
+		perl -pi -e 's/^enable_confirmations = false/enable_confirmations = true/ if /^\[auth\.email\]/ .. /^\[auth\.sms\]/' "$SUPABASE_DIR/config.toml"
+		# The two validation emails alone exhaust GoTrue's default hourly quota.
+		printf '\n[auth.rate_limit]\nemail_sent = 100\n' >> "$SUPABASE_DIR/config.toml"
+	fi
 
 	cat >> "$SUPABASE_DIR/config.toml" <<EOF
 

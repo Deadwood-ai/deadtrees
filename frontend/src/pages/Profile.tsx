@@ -12,8 +12,9 @@ import { useDatasetsInPublication, useMyPublications } from "../hooks/useDataPub
 import PublicationModal from "../components/PublicationModal";
 import PublicationsTable from "../components/PublicationsTable";
 import SharedWithMeTable from "../components/DatasetAccess/SharedWithMeTable";
+import AccountEmail from "../components/Account/AccountEmail";
 import AccountAvatar from "../components/Account/AccountAvatar";
-import AccountJourney from "../components/Account/AccountJourney";
+import AccountJourney from "../components/Account/AccountJourney.tsx";
 import MyIssuesTable from "../components/Account/MyIssuesTable";
 import UploadRequirements from "../components/Account/UploadRequirements";
 import { computeAccountJourney, type JourneyDataset } from "../components/Account/accountJourney";
@@ -88,9 +89,7 @@ export default function ProfilePage() {
               <Typography.Title level={5} style={{ margin: 0 }}>
                 My Account
               </Typography.Title>
-              <Typography.Text className="block truncate text-xs" type="secondary">
-                {user?.email}
-              </Typography.Text>
+              <AccountEmail />
             </div>
           </div>
 
@@ -126,9 +125,7 @@ export default function ProfilePage() {
             <Typography.Title level={2} style={{ margin: 0, fontWeight: 700 }}>
               My Account
             </Typography.Title>
-            <Typography.Text className="text-lg font-medium break-all" type="secondary">
-              {user?.email}
-            </Typography.Text>
+            <AccountEmail />
           </div>
           <ProcessingEmailPreference userId={user?.id} />
         </div>
