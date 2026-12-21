@@ -24,7 +24,8 @@ const RETRYABLE_STATUS_CODES = new Set([408, 429, 500, 502, 503, 504]);
 
 /** The form fields every chunk repeats; the server binds them to the upload ID. */
 export interface UploadMetadata {
-  license: string;
+  /** Left out only by core-team members uploading a private dataset. */
+  license?: string;
   platform: string;
   authors: string[];
   upload_type?: string;
@@ -197,10 +198,10 @@ function chunkForm(
   formData.append("chunks_total", chunksTotal.toString());
   formData.append("upload_id", uploadId);
   if (declareChunkSize) formData.append("chunk_size", chunkSize.toString());
-  formData.append("license", metadata.license);
   formData.append("platform", metadata.platform);
   metadata.authors.forEach((author) => formData.append("authors", author));
   const optional: (keyof UploadMetadata)[] = [
+    "license",
     "upload_type",
     "project_id",
     "aquisition_year",

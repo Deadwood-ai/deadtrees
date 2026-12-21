@@ -7,11 +7,27 @@ from shared.db import use_client
 from shared.settings import settings
 from shared.logger import logger
 
+from ..access.privileges import user_is_core_team
+
+
+def check_license_choice(license: Optional[LicenseEnum], data_access: DatasetAccessEnum, user_id: str) -> None:
+	"""Only core-team members may upload without a license, and only as a private dataset.
+
+	The database enforces the same rule (v2_datasets_unlicensed_stays_private and the insert
+	policy); checking it here rejects the upload before any chunk is stored.
+	"""
+	if license is not None:
+		return
+	if not user_is_core_team(user_id):
+		raise HTTPException(status_code=403, detail='Choose a license for this dataset')
+	if data_access != DatasetAccessEnum.private:
+		raise HTTPException(status_code=422, detail='A dataset without a license must be private')
+
 
 def create_dataset_entry(
 	user_id: str,
 	file_name: str,
-	license: LicenseEnum,
+	license: Optional[LicenseEnum],
 	platform: PlatformEnum,
 	authors: List[str],
 	project_id: Optional[str],

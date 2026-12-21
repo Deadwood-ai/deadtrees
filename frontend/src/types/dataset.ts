@@ -38,7 +38,8 @@ export interface IDataset {
   user_id: string;
   created_at: string;
   file_name: string;
-  license: string;
+  /** null only for private core-team uploads (v2_datasets_unlicensed_stays_private). */
+  license: string | null;
   platform: string;
   project_id: string | null;
   authors: string[] | null;

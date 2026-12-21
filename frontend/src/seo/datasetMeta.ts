@@ -75,7 +75,7 @@ export const datasetPageMeta = (dataset: DatasetFields): Partial<PageMeta> => {
       name: datasetHeading(dataset),
       description,
       url: `${SITE_ORIGIN}/dataset/${dataset.id}`,
-      license: LICENSE_URLS[dataset.license] ?? dataset.license,
+      ...(dataset.license ? { license: LICENSE_URLS[dataset.license] ?? dataset.license } : {}),
       isAccessibleForFree: true,
       includedInDataCatalog: { "@type": "DataCatalog", name: SITE_NAME },
       ...(date ? { temporalCoverage: date } : {}),

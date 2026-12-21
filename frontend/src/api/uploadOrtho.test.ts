@@ -102,6 +102,14 @@ describe("resumable chunk upload", () => {
     expect([form.get("upload_id"), form.get("chunks_total"), form.get("license")]).toEqual(["up-1", "4", "CC BY"]);
   });
 
+  it("leaves the license out of an unlicensed core-team upload", async () => {
+    get.mockRejectedValue(httpError(404));
+    const { promise } = await run({ metadata: { ...metadata, license: undefined, data_access: "private" } });
+    await expect(promise).resolves.toEqual({ id: "42" });
+    const form = post.mock.calls[0][1] as FormData;
+    expect([form.has("license"), form.get("data_access")]).toEqual([false, "private"]);
+  });
+
   it("sends three chunks at once and declares the chunk size", async () => {
     get.mockRejectedValue(httpError(404));
     let inFlight = 0;

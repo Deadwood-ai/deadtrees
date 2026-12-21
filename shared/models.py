@@ -275,7 +275,8 @@ class Dataset(PartialModelMixin, BaseModel):
 	user_id: str
 	created_at: Optional[datetime] = None
 	file_name: str
-	license: LicenseEnum
+	# Only private datasets of core-team uploads have no license (v2_datasets_unlicensed_stays_private).
+	license: Optional[LicenseEnum] = None
 	platform: PlatformEnum
 	project_id: Optional[str] = None
 	authors: List[str]

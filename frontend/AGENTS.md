@@ -128,7 +128,7 @@ side-effect coverage for flag acknowledgement, AOI save, audit lock release, or
 `dataset_audit` persistence.
 
 Use `npm --prefix frontend run test:e2e:local:sharing:write` for named dataset
-sharing and access changes, and `npm --prefix frontend run test:e2e:local:priwa:write`
+sharing, access changes and core-team uploads without a license, and `npm --prefix frontend run test:e2e:local:priwa:write`
 for PRIWA field-app write flows. Both need the isolated local stack and mutate
 only local state.
 

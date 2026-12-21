@@ -3,16 +3,18 @@ import { Alert, Modal, message } from "antd";
 import { IDataAccess } from "../../types/dataset";
 import { useUpdateDatasetVisibility } from "../../hooks/useDatasetAccess";
 import VisibilityChoice from "./VisibilityChoice";
-import { visibilityLabel, visibilityReductionNotice } from "./accessCopy";
+import { UNLICENSED_STAYS_PRIVATE, visibilityLabel, visibilityReductionNotice } from "./accessCopy";
 
 interface ChangeVisibilityModalProps {
   datasetId: number | null;
   current: IDataAccess | null;
+  /** Datasets without a license stay private (v2_datasets_unlicensed_stays_private). */
+  licensed: boolean;
   onClose: () => void;
 }
 
 /** Owner dialog to switch between Public, View only and Private. */
-export default function ChangeVisibilityModal({ datasetId, current, onClose }: ChangeVisibilityModalProps) {
+export default function ChangeVisibilityModal({ datasetId, current, licensed, onClose }: ChangeVisibilityModalProps) {
   const [value, setValue] = useState<IDataAccess | undefined>(current ?? undefined);
   const update = useUpdateDatasetVisibility();
   const reductionNotice = visibilityReductionNotice(current, value);
@@ -42,7 +44,11 @@ export default function ChangeVisibilityModal({ datasetId, current, onClose }: C
       destroyOnHidden
     >
       <div className="flex flex-col gap-4 py-2">
-        <VisibilityChoice value={value} onChange={setValue} />
+        <VisibilityChoice
+          value={value}
+          onChange={setValue}
+          privateOnlyReason={licensed ? undefined : UNLICENSED_STAYS_PRIVATE}
+        />
         {reductionNotice && (
           <Alert type="warning" showIcon message={reductionNotice} data-testid="visibility-reduction-notice" />
         )}

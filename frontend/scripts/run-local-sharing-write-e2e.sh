@@ -43,4 +43,5 @@ export E2E_LOCAL_SHARING_WRITE=1
 export PLAYWRIGHT_PORT="${PLAYWRIGHT_PORT:-5174}"
 
 cd "$FRONTEND_DIR"
-exec ./node_modules/.bin/playwright test --config playwright.local.config.ts e2e-local/dataset-sharing-write-flows.spec.ts "$@"
+exec ./node_modules/.bin/playwright test --config playwright.local.config.ts \
+  e2e-local/dataset-sharing-write-flows.spec.ts e2e-local/optional-license-write-flows.spec.ts "$@"
