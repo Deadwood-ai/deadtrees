@@ -2,6 +2,7 @@ import os
 import tempfile
 import time
 from processor.src.processor import background_process, get_worker_id
+from processor.src.utils.dns_retry import install_dns_retry
 from processor.src.utils.drain_control import (
 	BackgroundProcessResult,
 	is_drain_requested,
@@ -30,6 +31,7 @@ def use_data_disk_for_temp_files() -> None:
 
 def run_continuous():
 	"""Run the processor as a persistent worker until it is stopped."""
+	install_dns_retry()
 	logger.info('Starting continuous processor...')
 	use_data_disk_for_temp_files()
 	# Tag startup log rows with this host so a config warning names the worker it came from.

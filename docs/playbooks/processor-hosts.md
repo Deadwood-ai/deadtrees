@@ -114,6 +114,8 @@ processor gets GPU1.
   failure while the deploy waited for the drain paused auto-deploy for the night,
   leaving the worker drained and idle. `wait-for-idle` now retries network errors
   and 5xx responses until its timeout instead of failing the deploy.
+  The worker itself waits out a temporary lookup failure for up to a minute
+  (`processor/src/utils/dns_retry.py`) and prints each retry to its container log.
 - The crontab keeps a commented-out legacy launcher
   (`.local/processor/auto_deploy_processor.sh`). Do not re-enable it.
 

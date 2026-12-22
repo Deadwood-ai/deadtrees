@@ -28,6 +28,7 @@ def test_loop_unhealthy_marker_persists_release_and_clears(monkeypatch, tmp_path
 
 
 def _patch_startup(monkeypatch, *, exception_messages=None):
+	monkeypatch.setattr(continuous_processor_module, 'install_dns_retry', lambda: None)
 	monkeypatch.setattr(continuous_processor_module, 'login', lambda username, password: 'token')
 	monkeypatch.setattr(continuous_processor_module, 'get_worker_id', lambda: 'host-test')
 	monkeypatch.setattr(continuous_processor_module, 'cleanup_orphaned_resources', lambda token: None)
