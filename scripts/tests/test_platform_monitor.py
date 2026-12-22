@@ -922,6 +922,13 @@ def test_only_a_tick_whose_reads_and_filing_worked_counts_as_healthy(tmp_path, m
 	(tmp_path / 'fresh').mkdir()
 	_, state = run_tick(tmp_path / 'fresh', monkeypatch, filing_ok=False)
 	assert state['healthy_at'] is None
+	# A tick that could not read PostHog keeps the earlier healthy time.
+	blind = ([], 'linear=0 gmail=0 posthog=fail', True, False, 0.0)
+	monkeypatch.setattr(monitor_tick, 'read_inbox', lambda *args: blind)
+	args = monitor_tick.parse_args(['--state-dir', str(tmp_path), '--zuliprc', str(tmp_path / 'missing')])
+	assert monitor_tick.tick(args, NOON + timedelta(minutes=15), tmp_path) == 0
+	state = json.loads((tmp_path / monitor_tick.TICK_STATE).read_text())
+	assert state['last_tick_at'] == '2026-10-13T12:15:00Z' and state['healthy_at'] == '2026-10-13T12:00:00Z'
 
 
 def test_a_failed_board_copy_does_not_fail_the_tick(tmp_path, monkeypatch):
