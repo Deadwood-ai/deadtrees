@@ -493,7 +493,7 @@ def planned(key, issue=None, cleared=False):
 
 UUIDS = {'DT-2': 'uuid-2', 'DT-3': 'uuid-3', 'DT-1310': 'uuid-1310'}
 LOOKUP = {
-	'name': 'RetrieveEntities', 'input': {}, 'ok': True,
+	'name': 'RetrieveEntities', 'input': {'entities': [{'type': 'Issue', 'id': issue} for issue in UUIDS]}, 'ok': True,
 	'output': json.dumps({'entities': [{'id': uuid, 'type': 'Issue', 'identifier': issue} for issue, uuid in UUIDS.items()]}),
 }
 
@@ -565,6 +565,22 @@ def test_writes_outside_the_plan_fail_the_filing(tmp_path, monkeypatch, call, pr
 	filing(monkeypatch, '[filed] dt-status/api/b=DT-2\n[filed] ok', [LOOKUP, comment('b', 'DT-2'), call])
 	ok, detail, _, _, _ = file(tmp_path, {'new': [red('b')]}, {'dt-status/api/b': 'DT-2'})
 	assert not ok and detail.startswith(problem)
+
+
+def test_an_issue_created_with_changed_arguments_is_a_problem_but_never_created_twice(tmp_path, monkeypatch):
+	filing(monkeypatch, '[filed] dt-status/api/a=DT-9\n[filed] ok', [create('a', 'DT-9', priority={'value': 2})])
+	ok, detail, filed, done, _ = file(tmp_path, {'new': [red('a')]})
+	assert not ok and detail == 'changed arguments in CreateIssue on 🤖 a failed'
+	assert filed == {'dt-status/api/a': 'DT-9'} and done == {'dt-status/api/a'}
+
+
+def test_a_comment_on_an_issue_moved_to_another_team_is_proven(tmp_path, monkeypatch):
+	moved = {**LOOKUP, 'output': LOOKUP['output'].replace('"DT-2"', '"3DT-2600"')}
+	filing(monkeypatch, '[filed] dt-status/api/b=DT-2\n[filed] ok', [moved, comment('b', 'DT-2')])
+	assert file(tmp_path, {'new': [red('b')]}, {'dt-status/api/b': 'DT-2'})[0] is True
+	# Two moved issues in one lookup can't be told apart, so neither counts.
+	twice = {**LOOKUP, 'output': moved['output'].replace('"DT-3"', '"3DT-2601"')}
+	assert linear_calls.issue_names([twice]) == {'uuid-1310': 'DT-1310'}
 
 
 def test_filing_without_a_linear_write_never_counts(tmp_path, monkeypatch):
@@ -866,7 +882,7 @@ def publish(tmp_path, monkeypatch, now, sent=False, right=True):
 		return {'tool_calls': [{'name': 'UpdateIssue', 'input': arguments, 'ok': True, 'output': '{}'}], 'modelUsage': {}}
 
 	monkeypatch.setattr(monitor_tick, 'ask_model', ask_model)
-	monitor_tick.publish_board(tmp_path, '**Platform** · x', sent, argparse.Namespace(), now, tmp_path)
+	monitor_tick.publish_board(tmp_path, '**Platform** · x', sent, None, argparse.Namespace(), now, tmp_path)
 	return calls
 
 
@@ -874,22 +890,38 @@ def test_the_board_copy_is_renewed_when_sent_or_old(tmp_path, monkeypatch):
 	assert publish(tmp_path, monkeypatch, NOON) == [linear_calls.BOARD_TOOLS]
 	assert publish(tmp_path, monkeypatch, NOON + timedelta(minutes=15)) == []
 	assert len(publish(tmp_path, monkeypatch, NOON + timedelta(minutes=15), sent=True)) == 1
-	# Every two-hour night tick renews it.
-	assert len(publish(tmp_path, monkeypatch, NOON + timedelta(minutes=135))) == 1
+	assert len(publish(tmp_path, monkeypatch, NOON + timedelta(minutes=75))) == 1
+	# 17:52 Berlin and then 18:07: the next slot is two hours away, so it goes out.
+	evening = datetime(2026, 10, 13, 15, 52, tzinfo=timezone.utc)
+	assert len(publish(tmp_path, monkeypatch, evening)) == 1
+	assert len(publish(tmp_path, monkeypatch, evening + timedelta(minutes=15))) == 1
 
 
 def test_a_board_copy_that_is_not_proven_is_tried_again_next_tick(tmp_path, monkeypatch):
 	assert len(publish(tmp_path, monkeypatch, NOON, right=False)) == len(monitor_tick.ATTEMPT_EFFORTS)
-	assert not (tmp_path / monitor_tick.PUBLISH_STATE).exists()
 	assert len(publish(tmp_path, monkeypatch, NOON + timedelta(minutes=15))) == 1
+	# A red board that failed to go out is tried again although the older copy is fresh.
+	publish(tmp_path, monkeypatch, NOON + timedelta(minutes=30), sent=True, right=False)
+	assert len(publish(tmp_path, monkeypatch, NOON + timedelta(minutes=45))) == 1
 
 
-def test_the_board_copy_names_the_last_good_tick_and_waiting_notes(tmp_path):
-	text = monitor_tick.published_board(tmp_path, 'board', NOON)
-	assert text.startswith('Last good tick: 2026-10-13T12:00:00Z\nNotes waiting for the relay: 0\n\nboard')
+def test_the_board_copy_names_its_ticks_and_the_waiting_notes(tmp_path):
+	monitor_tick.post_outbox(tmp_path, NOON, 'the note of this very tick')
+	text = monitor_tick.published_board(tmp_path, 'board', '2026-10-13T09:00:00Z', NOON)
+	assert text.startswith(
+		'Last tick: 2026-10-13T12:00:00Z\nLast tick with every read and Linear write working: 2026-10-13T09:00:00Z\n'
+		'Notes waiting for the relay: 0\n\nboard'
+	)
 	monitor_tick.post_outbox(tmp_path, NOON - timedelta(hours=3), 'old')
-	monitor_tick.post_outbox(tmp_path, NOON, 'new')
-	assert 'relay: 2, oldest from 20261013T090000Z' in monitor_tick.published_board(tmp_path, 'board', NOON)
+	assert 'relay: 1, oldest from 20261013T090000Z' in monitor_tick.published_board(tmp_path, 'board', None, NOON)
+
+
+def test_only_a_tick_whose_reads_and_filing_worked_counts_as_healthy(tmp_path, monkeypatch):
+	_, state = run_tick(tmp_path, monkeypatch)
+	assert state['healthy_at'] == '2026-10-13T12:00:00Z'
+	(tmp_path / 'fresh').mkdir()
+	_, state = run_tick(tmp_path / 'fresh', monkeypatch, filing_ok=False)
+	assert state['healthy_at'] is None
 
 
 def test_a_failed_board_copy_does_not_fail_the_tick(tmp_path, monkeypatch):

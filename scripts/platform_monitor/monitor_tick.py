@@ -110,10 +110,11 @@ INBOX_TOOLS = (
 )
 # What the filing call sees of a finding.
 FILING_KEYS = ('severity', 'fingerprint', 'summary', 'previous_severity')
-# When the board was last copied to Linear. Night ticks are two hours apart, so
-# this republishes on every night tick and about every 100 minutes by day.
+# When the board was last copied to Linear: every night tick (they are two hours
+# apart) and hourly by day, so a healthy copy is never much older than two hours.
 PUBLISH_STATE = 'board-published.json'
-PUBLISH_AFTER = timedelta(minutes=100)
+PUBLISH_AFTER = timedelta(minutes=60)
+DAY_HOURS = range(6, 18)  # Berlin, as in deadtrees-monitor.timer
 # Denied outright on top of dontAsk: the monitor never sends, drafts, labels
 # or deletes mail, and never opens a mail body.
 GMAIL_DENIED = tuple(
@@ -552,26 +553,37 @@ def file_findings(
 	return final == '[filed] ok', final, created, done, cost
 
 
-def published_board(state_dir: Path, board_text: str, now: datetime) -> str:
+def published_board(state_dir: Path, board_text: str, healthy_at: str | None, now: datetime) -> str:
 	"""The board as its Linear issue shows it. The relay line is here because a
 	relay that stopped forwarding cannot report that itself."""
-	waiting = sorted((state_dir / OUTBOX).glob('*.md'))
-	relay = f'{len(waiting)}, oldest from {waiting[0].stem}' if waiting else '0'
+	own = note_name(now)
+	waiting = sorted(path.stem for path in (state_dir / OUTBOX).glob('*.md') if path.name != own)
+	relay = f'{len(waiting)}, oldest from {waiting[0]}' if waiting else '0'
 	return (
-		f'Last good tick: {iso(now)}\nNotes waiting for the relay: {relay}\n\n{board_text}\n'
-		'The platform monitor rewrites this text at least every two hours. If the last good tick is older than'
-		' three hours, the monitor is down.'
+		f'Last tick: {iso(now)}\n'
+		f"Last tick with every read and Linear write working: {healthy_at or 'none yet'}\n"
+		f'Notes waiting for the relay: {relay}\n\n{board_text}\n'
+		'The platform monitor rewrites this text at least every two hours. If either time is older than three'
+		' hours, the monitor is down or partly blind.'
 	)
 
 
-def publish_board(state_dir: Path, board_text: str, sent: bool, args: argparse.Namespace, now: datetime, workdir: Path) -> None:
+def publish_due(last: object, now: datetime) -> bool:
+	if not isinstance(last, str) or now.astimezone(platform_board.BERLIN).hour not in DAY_HOURS:
+		return True
+	return now - datetime.fromisoformat(last.replace('Z', '+00:00')) >= PUBLISH_AFTER
+
+
+def publish_board(
+	state_dir: Path, board_text: str, sent: bool, healthy_at: str | None, args: argparse.Namespace, now: datetime, workdir: Path
+) -> None:
 	"""Copy the board into its Linear issue when it was sent or the copy is
-	getting old. A failure changes nothing: the next tick tries again, and the
-	copy's own age tells the outside check."""
-	last = load_json(state_dir / PUBLISH_STATE).get('at')
-	if not sent and isinstance(last, str) and now - datetime.fromisoformat(last.replace('Z', '+00:00')) < PUBLISH_AFTER:
+	getting old. The state is cleared first, so a failed copy is tried again on
+	the next tick; until then the copy's own age tells the outside check."""
+	if not sent and not publish_due(load_json(state_dir / PUBLISH_STATE).get('at'), now):
 		return
-	text = redact(published_board(state_dir, board_text, now))
+	write_atomic(state_dir / PUBLISH_STATE, '{}\n')
+	text = redact(published_board(state_dir, board_text, healthy_at, now))
 	prompt = render(
 		'monitor_board_prompt.md',
 		{'tools': ','.join(linear_calls.BOARD_TOOLS)},
@@ -680,11 +692,15 @@ def read_inbox(prompt: str, since: datetime, now: datetime, args: argparse.Names
 	return items, checked, inbox_ok, posthog_ok, cost
 
 
+def note_name(now: datetime) -> str:
+	return f"{now.strftime('%Y%m%dT%H%M%SZ')}.md"
+
+
 def post_outbox(state_dir: Path, now: datetime, text: str, folder: str = OUTBOX) -> None:
 	# The relay forwards and removes `*.md`; it ignores `*.tmp`.
 	outbox = state_dir / folder
 	outbox.mkdir(exist_ok=True)
-	write_atomic(outbox / f"{now.strftime('%Y%m%dT%H%M%SZ')}.md", text)
+	write_atomic(outbox / note_name(now), text)
 
 
 def messaging_lines(items: list[str]) -> list[str]:
@@ -757,8 +773,9 @@ def tick(args: argparse.Namespace, now: datetime, workdir: Path) -> int:
 	filing = {key: value for key, value in filing.items() if value}
 
 	digest: list[str] = []
+	filed_ok = True
 	if not args.dry_run:
-		filed_ok, detail, filed, done, filing_cost = (True, '', {}, set(), 0.0)
+		detail, filed, done, filing_cost = '', {}, set(), 0.0
 		if filing:
 			filed_ok, detail, filed, done, filing_cost = file_findings(filing, known, now, args, workdir)
 		cost += filing_cost
@@ -831,8 +848,10 @@ def tick(args: argparse.Namespace, now: datetime, workdir: Path) -> int:
 		except OSError as exc:
 			print(f'messaging note not written: {type(exc).__name__}', file=sys.stderr)
 			window_read = False
+	healthy_at = iso(now) if window_read and filed_ok else state.get('healthy_at')
 	write_atomic(tick_file, json.dumps({
 		'last_tick_at': iso(now),
+		'healthy_at': healthy_at,
 		# The inbox window only moves past what every source read and passed on.
 		'inbox_since': iso(now) if window_read else iso(since),
 		'baseline': baseline,
@@ -853,7 +872,7 @@ def tick(args: argparse.Namespace, now: datetime, workdir: Path) -> int:
 			return 1
 	if board_text:
 		try:
-			publish_board(args.state_dir, board_text, bool(board_section), args, now, workdir)
+			publish_board(args.state_dir, board_text, bool(board_section), healthy_at, args, now, workdir)
 		except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
 			print(f'board not published to Linear: {type(exc).__name__}: {clip(exc)}', file=sys.stderr)
 	return 0

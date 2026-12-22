@@ -27,6 +27,8 @@ BOARD_ISSUE = 'd7ee53dd-4c72-4b54-85ac-e629f0fd8cc3'
 # The filter takes an age, not a time. The slack covers a slow start of the
 # call; the prompt drops issues older than the window.
 WINDOW_SLACK_MINUTES = 15
+# The default reply leaves out the created time and the link.
+LISTED_FIELDS = ('identifier', 'title', 'url', 'status', 'priority', 'createdAt', 'updatedAt', 'creator', 'assignee')
 
 
 def list_arguments(since: datetime, now: datetime) -> dict[str, Any]:
@@ -36,6 +38,7 @@ def list_arguments(since: datetime, now: datetime) -> dict[str, Any]:
 		'filter': {'updatedAt': {'$after': f'-PT{minutes}M'}},
 		'orderBy': 'updatedAt',
 		'limit': 50,
+		'select': {field: True for field in LISTED_FIELDS},
 	}
 
 
@@ -82,14 +85,23 @@ def created_issue(call: dict[str, Any]) -> str | None:
 
 def issue_names(calls: list[dict[str, Any]]) -> dict[str, str]:
 	"""UUID → DT number, from the session's own lookups. Comments take only the
-	UUID, so this is what ties a comment to the planned issue."""
+	UUID, so this is what ties a comment to the planned issue. An issue moved to
+	another team answers with a new number, so the one entity left over in a
+	reply belongs to the one number left over in its request."""
 	names: dict[str, str] = {}
 	for call in calls:
 		if call['name'] != RETRIEVE or not call['ok']:
 			continue
-		for entity in _reply(call).get('entities') or []:
-			if isinstance(entity, dict) and entity.get('id') and entity.get('identifier'):
-				names[str(entity['id'])] = str(entity['identifier'])
+		asked = [str(entity.get('id')) for entity in call['input'].get('entities') or [] if isinstance(entity, dict)]
+		found = {
+			str(entity['id']): str(entity.get('identifier'))
+			for entity in _reply(call).get('entities') or [] if isinstance(entity, dict) and entity.get('id')
+		}
+		names.update({uuid: name for uuid, name in found.items() if name in asked})
+		moved = [uuid for uuid, name in found.items() if name not in asked]
+		missing = [name for name in asked if name not in found.values()]
+		if len(moved) == len(missing) == 1:
+			names[moved[0]] = missing[0]
 	return names
 
 
@@ -123,12 +135,17 @@ def check_writes(
 			), None)
 			label = issue or '?'
 		else:
-			plan = next((entry for entry in creates if same_arguments(args, entry['arguments'])), None) if call['name'] == CREATE else None
-			label = ' '.join(str(args.get('title', '')).split())[:80]
+			title = _plain(str(args.get('title', '')))
+			plan = next((entry for entry in creates if _plain(entry['arguments']['title']) == title), None) if call['name'] == CREATE else None
+			label = title[:80]
 		if not plan:
 			problems.append(f"unplanned {call['name']} on {label}")
 			continue
 		fingerprint = plan['fingerprint']
+		if call['name'] == CREATE and not same_arguments(args, plan['arguments']):
+			# Reported, but still credited: the issue exists, and forgetting it
+			# would create it again on the next tick.
+			problems.append(f'changed arguments in {CREATE} on {label}')
 		if created_issue(call):
 			created.setdefault(fingerprint, created_issue(call))
 		if call['ok']:

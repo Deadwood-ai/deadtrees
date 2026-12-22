@@ -220,9 +220,9 @@ Each tick:
    `supabase-migrate-on-merge.yml` and `frontend-hosting-merge.yml` runs are read
    with `gh`; a failed one is a red finding at once.
 7. Copies the board into [DT-1698](https://linear.app/geosense-ufr/issue/DT-1698)
-   with a last model call, when it was sent or the copy is older than 100
-   minutes. The copy starts with the time of the last good tick and the number of
-   notes the relay has not forwarded yet.
+   with a last model call: when it was sent, hourly by day and on every night
+   tick. The copy starts with the time of the last tick, the last tick whose reads
+   and Linear writes all worked, and the notes the relay has not forwarded yet.
 
 The Linear tool names, their arguments and the proof that a call was made are in
 `scripts/platform_monitor/linear_calls.py`. The claude.ai connector renames them
@@ -274,8 +274,8 @@ is older than 45 minutes by day or 150 minutes at night.
 Nothing on the processing server can report that the server, its network, its
 Claude login or this thread is down. That is what the copy in DT-1698 is for: a
 scheduled check in the cloud reads it, together with the public website and API,
-and messages Janusch when the last good tick is older than three hours, a relay
-note has waited longer than two, or a row turned red (DT-1475).
+and messages Janusch when either time is older than three hours, a relay note has
+waited longer than two, or a row turned red (DT-1475).
 
 The thread does nothing a script can do, because every wake re-reads its whole
 context (DT-1559). The heartbeat exists only because a background command ends
