@@ -1,9 +1,12 @@
+from contextlib import contextmanager
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from shapely.geometry import Polygon
 
-from shared.labels import upload_geometry_chunk
+from shared.labels import create_label_with_geometries, upload_geometry_chunk
+from shared.models import LabelDataEnum, LabelPayloadData, LabelSourceEnum, LabelTypeEnum
 
 
 class _FakeSelect:
@@ -306,3 +309,65 @@ def test_unexpected_label_count_stops_the_retry():
 		_upload(client, count=1, existing_count=5)
 
 	assert client._table.insert_attempts == 1
+
+
+class _LabelRowClient:
+	"""Only the label row's insert, whose first attempts raise ``failures``."""
+
+	def __init__(self, failures):
+		self.failures = list(failures)
+		self.attempts = 0
+		self.rows = []
+
+	def table(self, name):
+		return self
+
+	def insert(self, row):
+		self._row = row
+		return self
+
+	def execute(self):
+		self.attempts += 1
+		if self.failures:
+			raise self.failures.pop(0)
+		self.rows.append(self._row)
+		return SimpleNamespace(data=[{**self._row, 'id': 7}])
+
+
+def _create_inactive_label(monkeypatch, client):
+	@contextmanager
+	def use_client(token):
+		yield client
+
+	monkeypatch.setattr('shared.labels.use_client', use_client)
+	monkeypatch.setattr('shared.labels.upload_geometry_chunk', lambda *args, **kwargs: 1)
+	payload = LabelPayloadData(
+		dataset_id=1,
+		label_source=LabelSourceEnum.model_prediction,
+		label_type=LabelTypeEnum.semantic_segmentation,
+		label_data=LabelDataEnum.forest_cover,
+		label_quality=3,
+		geometry={'type': 'MultiPolygon', 'coordinates': [[[[0, 0], [0, 1], [1, 1], [0, 0]]]]},
+	)
+	return create_label_with_geometries(payload, 'user', 'token', is_active=False)
+
+
+def test_label_row_survives_a_short_dns_failure(monkeypatch):
+	# Datasets 18512, 19080 and 19974 lost a finished prediction to this (DT-1701).
+	dns = httpx.ConnectError('[Errno -3] Temporary failure in name resolution')
+	client = _LabelRowClient([dns, dns])
+
+	label = _create_inactive_label(monkeypatch, client)
+
+	assert label.id == 7
+	assert client.attempts == 3 and len(client.rows) == 1
+
+
+def test_label_row_is_not_repeated_when_the_server_may_have_stored_it(monkeypatch):
+	lost_response = httpx.RemoteProtocolError('Server disconnected without sending a response.')
+	client = _LabelRowClient([lost_response])
+
+	with pytest.raises(Exception, match='Error creating label: Server disconnected'):
+		_create_inactive_label(monkeypatch, client)
+
+	assert client.attempts == 1

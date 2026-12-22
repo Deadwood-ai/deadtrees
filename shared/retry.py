@@ -2,6 +2,8 @@ import functools
 import time
 from typing import Callable, Optional, TypeVar
 
+import httpx
+
 from shared.logger import logger
 
 T = TypeVar('T')
@@ -75,6 +77,12 @@ def is_empty_gateway_500(exc: BaseException) -> bool:
 	"""
 	message = str(exc).lower()
 	return 'json could not be generated' in message and "'code': 500" in message and "b''" in message
+
+
+def is_connect_failure(exc: BaseException) -> bool:
+	"""True when no connection was opened (DNS, refused, connect timeout), so the request
+	never reached the server and even a write that is not idempotent can be repeated."""
+	return isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout))
 
 
 def is_transient_error(exc: BaseException) -> bool:

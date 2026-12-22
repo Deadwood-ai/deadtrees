@@ -102,6 +102,7 @@ def test_continuous_worker_starts_the_heartbeat_for_its_worker_id(monkeypatch):
 	class _Stop(Exception):
 		pass
 
+	monkeypatch.setattr(continuous_processor_module, 'install_dns_retry', lambda: None)
 	monkeypatch.setattr(continuous_processor_module, 'get_worker_id', lambda: 'host-test')
 	monkeypatch.setattr(continuous_processor_module, 'start_heartbeat', started.append)
 	monkeypatch.setattr(continuous_processor_module, 'use_data_disk_for_temp_files', lambda: None)
