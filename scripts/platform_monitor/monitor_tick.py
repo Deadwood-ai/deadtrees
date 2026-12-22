@@ -848,7 +848,7 @@ def tick(args: argparse.Namespace, now: datetime, workdir: Path) -> int:
 		except OSError as exc:
 			print(f'messaging note not written: {type(exc).__name__}', file=sys.stderr)
 			window_read = False
-	healthy_at = iso(now) if window_read and filed_ok else state.get('healthy_at')
+	healthy_at = iso(now) if window_read and posthog_ok and filed_ok else state.get('healthy_at')
 	write_atomic(tick_file, json.dumps({
 		'last_tick_at': iso(now),
 		'healthy_at': healthy_at,
