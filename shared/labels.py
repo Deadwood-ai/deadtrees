@@ -16,7 +16,7 @@ from shared.db import use_client
 from shared.settings import settings
 from shared.logger import logger
 from shared.logging import LogContext, LogCategory
-from shared.retry import retry_on_transient_error, is_statement_timeout
+from shared.retry import is_connect_failure, is_statement_timeout, retry_on_transient_error
 
 # Each chunk is inserted as a single SQL statement, which must finish within the
 # database ``statement_timeout`` (8s for the ``authenticated`` role in production).
@@ -91,12 +91,17 @@ def create_label_with_geometries(
 	with use_client(token) as client:
 		label_id = None
 		try:
-			# Insert label
-			response = (
-				client.table(settings.labels_table)
-				.insert(label.model_dump(by_alias=True, exclude={'id', 'created_at', 'updated_at'}))
-				.execute()
-			)
+			# Insert label. Only a failure to connect is retried: the server never saw that
+			# request, so a retry cannot leave a second label behind.
+			@retry_on_transient_error(is_retryable=is_connect_failure)
+			def insert_label():
+				return (
+					client.table(settings.labels_table)
+					.insert(label.model_dump(by_alias=True, exclude={'id', 'created_at', 'updated_at'}))
+					.execute()
+				)
+
+			response = insert_label()
 			label_id = response.data[0]['id']
 
 			# Process geometries
