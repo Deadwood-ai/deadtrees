@@ -13,6 +13,8 @@ on the processing server; see docs/playbooks/operator-chat.md).
 4. The digest is written to the state folder (latest copy plus two days).
 5. `platform_board.py` rebuilds the fixed rows into `platform-board.md`. A tick
    that has a digest line or a reason to send the board leaves one outbox note.
+6. A last model call copies the board into one Linear issue when it was sent or
+   the copy is getting old, so a silent monitor can be noticed from outside.
 
 The model never decides what counts as a finding, and a model receipt counts
 only when the session's own tool calls prove the reads or writes.
@@ -44,6 +46,7 @@ sys.path.insert(0, str(HERE))
 
 import findings as findings_module  # noqa: E402
 import host_facts  # noqa: E402
+import linear_calls  # noqa: E402
 import platform_board  # noqa: E402
 
 DEFAULT_STATE_DIR = Path.home() / '.local/state/deadtrees-monitor'
@@ -80,15 +83,13 @@ POSTHOG_LINE_RE = re.compile(
 	r'\[posthog\] id=([0-9a-f-]{8,64}) occurrences=(\d+) users=(\d+) first_seen=(\d{4}-\d\d-\d\dT[\d:.]+Z?) name=(.*)'
 )
 FILED_RE = re.compile(r'\[filed\] (dt-status/\S+)=(DT-\d+)')
-ISSUE_ID_RE = re.compile(r'"(?:identifier|id)"\s*:\s*"(DT-\d+)"')
-LINEAR_TEAM = 'deadtrees'
 # A low-effort call sometimes stops after one turn without a tool, at times
 # after writing made-up tool calls as text. Retries cover it; the last two
 # attempts escalate (3DTrees measurements, 2026-10-07 and 2026-10-08).
 ATTEMPT_EFFORTS = ('low', 'low', 'high', 'high')
 GAP_QUIET_HOURS = 24
 MIN_FILING_TURNS = 3  # ToolSearch, one Linear write and the receipt at least
-MIN_INBOX_TURNS = 3  # ToolSearch, list_issues and search_threads at least
+MIN_INBOX_TURNS = 3  # ToolSearch, ListIssues and search_threads at least
 STATUS_TIMEOUT = 300
 MODEL_TIMEOUT = 420
 # The full ID: the `haiku` alias in Claude Code 2.1.28x still means Haiku 4.5.
@@ -103,16 +104,17 @@ UNPRICED_MODELS = {
 	},
 }
 INBOX_TOOLS = (
-	'mcp__claude_ai_Linear__list_issues',
-	'mcp__claude_ai_Linear__get_issue',
-	'mcp__claude_ai_Linear__list_comments',
+	*linear_calls.READ_TOOLS,
 	'mcp__claude_ai_Gmail__search_threads',
 	'mcp__claude_ai_PostHog__exec',
 )
-FILING_TOOLS = ('mcp__claude_ai_Linear__save_issue', 'mcp__claude_ai_Linear__save_comment')
 # What the filing call sees of a finding.
 FILING_KEYS = ('severity', 'fingerprint', 'summary', 'previous_severity')
-FILING_WRITES = {'save_issue', 'save_comment'}
+# When the board was last copied to Linear: every night tick (they are two hours
+# apart) and hourly by day, so a healthy copy is never much older than two hours.
+PUBLISH_STATE = 'board-published.json'
+PUBLISH_AFTER = timedelta(minutes=60)
+DAY_HOURS = range(6, 18)  # Berlin, as in deadtrees-monitor.timer
 # Denied outright on top of dontAsk: the monitor never sends, drafts, labels
 # or deletes mail, and never opens a mail body.
 GMAIL_DENIED = tuple(
@@ -378,7 +380,9 @@ def ask_model(
 
 
 def blocks(event: dict[str, Any]) -> list[dict[str, Any]]:
-	content = (event.get('message') or {}).get('content')
+	# A denied tool leaves an event whose `message` is plain text.
+	message = event.get('message')
+	content = message.get('content') if isinstance(message, dict) else None
 	return [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
 
 
@@ -400,78 +404,8 @@ def tool_calls(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
 				text = content if isinstance(content, str) else ' '.join(
 					str(part.get('text', '')) for part in content or [] if isinstance(part, dict)
 				)
-				calls[str(block['tool_use_id'])].update(ok=not block.get('is_error'), output=text[:4000])
+				calls[str(block['tool_use_id'])].update(ok=not block.get('is_error'), output=text[:40000])
 	return list(calls.values())
-
-
-def created_issue(call: dict[str, Any]) -> str | None:
-	if call['name'] != 'save_issue' or not call['ok']:
-		return None
-	match = ISSUE_ID_RE.search(call['output'])
-	return match.group(1) if match else None
-
-
-def flat(text: object) -> str:
-	return ' '.join(str(text).split())
-
-
-def check_writes(
-	calls: list[dict[str, Any]], comments: list[dict[str, Any]], creates: list[dict[str, Any]], filed: dict[str, str]
-) -> tuple[str | None, dict[str, str], set[str]]:
-	"""Why the session's own Linear writes do not carry out the filing plan,
-	or None, plus the issues it really created (fingerprint → issue) and the
-	fingerprints whose write succeeded.
-
-	Every write must match a planned entry field by field (whitespace aside),
-	each entry needs exactly one successful write, and the receipt must name
-	the issue that write used."""
-	planned_comments = {(entry['issue'], flat(entry['body'])): entry['fingerprint'] for entry in comments}
-	planned_creates = {flat(entry['title']): entry for entry in creates}
-	done: set[str] = set()
-	created: dict[str, str] = {}
-	# Every call is inspected even after a bad one, so later good writes are
-	# still credited and never repeated; the first problem is reported.
-	problems: list[str] = []
-	for call in calls:
-		if call['name'] not in FILING_WRITES:
-			continue
-		args = call['input']
-		if call['name'] == 'save_comment':
-			key = (str(args.get('issueId', '')), flat(args.get('body', '')))
-			fingerprint = planned_comments.get(key)
-			if args.get('id') or args.get('parentId') or not fingerprint:
-				problems.append(f'unplanned save_comment on {key[0] or "?"}')
-				continue
-		else:
-			plan = planned_creates.get(flat(args.get('title', '')))
-			fingerprint = plan['fingerprint'] if plan else None
-			if (
-				not plan or args.get('id') or args.get('assignee')
-				or str(args.get('team', '')).lower() != LINEAR_TEAM
-				or str(args.get('state', 'Triage')).lower() != 'triage'
-				or str(args.get('priority')) != str(plan['priority'])
-				or flat(args.get('description', '')) != flat(plan['description'])
-			):
-				problems.append(f"unplanned save_issue {flat(args.get('title', ''))[:80]}")
-				continue
-			if created_issue(call):
-				created.setdefault(fingerprint, created_issue(call))
-		if call['ok']:
-			if fingerprint in done:
-				problems.append(f'duplicate write for {fingerprint}')
-			done.add(fingerprint)
-	for entry in comments:
-		if problems:
-			break
-		if entry['fingerprint'] not in done or filed.get(entry['fingerprint'], entry['issue']) != entry['issue']:
-			return f"no successful comment on {entry['issue']} for {entry['fingerprint']}", created, done
-	for entry in creates:
-		if problems:
-			break
-		issue = created.get(entry['fingerprint'])
-		if not issue or filed.get(entry['fingerprint']) != issue:
-			return f"no created issue for {entry['fingerprint']}", created, done
-	return (problems[0] if problems else None), created, done
 
 
 def call_cost(result: dict[str, Any]) -> float:
@@ -488,14 +422,7 @@ def call_cost(result: dict[str, Any]) -> float:
 	return cost
 
 
-def same_time(value: object, since: datetime) -> bool:
-	try:
-		return datetime.fromisoformat(str(value).replace('Z', '+00:00')) == since
-	except ValueError:
-		return False
-
-
-def proven_reads(calls: list[dict[str, Any]], since: datetime) -> set[str]:
+def proven_reads(calls: list[dict[str, Any]], since: datetime, now: datetime) -> set[str]:
 	"""The sources the session really read for this window, judged by its
 	own successful calls and their arguments. Haiku 5.5 sometimes skipped a
 	read and still reported clean (dry runs, 2026-10-13)."""
@@ -505,7 +432,7 @@ def proven_reads(calls: list[dict[str, Any]], since: datetime) -> set[str]:
 		if not call['ok']:
 			continue
 		args = call['input']
-		if call['name'] == 'list_issues' and str(args.get('team', '')).lower() == LINEAR_TEAM and same_time(args.get('updatedAt'), since):
+		if linear_calls.listed_window(call, since, now):
 			proven.add('linear')
 		elif call['name'] == 'search_threads' and f'after:{int(since.timestamp())}' in str(args.get('query', '')):
 			proven.add('gmail')
@@ -518,7 +445,7 @@ def proven_reads(calls: list[dict[str, Any]], since: datetime) -> set[str]:
 	return proven
 
 
-def inbox_lines(result: dict[str, Any], since: datetime) -> tuple[list[str], str, bool, bool]:
+def inbox_lines(result: dict[str, Any], since: datetime, now: datetime) -> tuple[list[str], str, bool, bool]:
 	"""Tagged inbox items, the `[checked]` evidence, whether every source was
 	read and whether PostHog was read in project 13440. Model prose never
 	reaches the digest."""
@@ -531,7 +458,7 @@ def inbox_lines(result: dict[str, Any], since: datetime) -> tuple[list[str], str
 	receipt = re.fullmatch(
 		r'\[checked\] linear=(\d+|fail)\b.* gmail=(\d+|fail)\b.* posthog=(\d+|fail)\b(?:.* project=(\S+))?.*', checked
 	)
-	proven = proven_reads(result.get('tool_calls') or [], since)
+	proven = proven_reads(result.get('tool_calls') or [], since, now)
 	if not receipt or int(result.get('num_turns') or 0) < MIN_INBOX_TURNS:
 		return ['- [gap] inbox: the model did not confirm its reads'], 'inbox unchecked', False, False
 	linear, gmail, posthog, project = receipt.groups()
@@ -567,9 +494,11 @@ def filing_plan(
 			elif key != 'cleared':
 				creates.append({
 					'fingerprint': fingerprint,
-					'title': f"🤖 {item['summary']}"[:200],
-					'priority': 2 if item['severity'] == 'red' else 3,
-					'description': f"fingerprint: {fingerprint}\nseverity: {item['severity']}\nevidence time: {iso(now)}\n\n{item['summary']}",
+					'arguments': linear_calls.create_arguments(
+						f"🤖 {item['summary']}"[:200],
+						2 if item['severity'] == 'red' else 3,
+						f"fingerprint: {fingerprint}\nseverity: {item['severity']}\nevidence time: {iso(now)}\n\n{item['summary']}",
+					),
 				})
 	return comments, creates
 
@@ -588,17 +517,17 @@ def file_findings(
 	comments, creates = filing_plan(delta, known, now)
 	prompt = render(
 		'monitor_filing_prompt.md',
-		{'tools': ','.join(FILING_TOOLS)},
+		{'tools': ','.join(linear_calls.FILING_TOOLS)},
 		{'comments': json.dumps(comments, indent=1), 'creates': json.dumps(creates, indent=1)},
 	)
 	cost = 0.0
 	for attempt, effort in enumerate(ATTEMPT_EFFORTS):
 		try:
-			result = ask_model(prompt, FILING_TOOLS, args, workdir, effort=effort)
+			result = ask_model(prompt, linear_calls.FILING_TOOLS, args, workdir, effort=effort)
 		except (RuntimeError, subprocess.TimeoutExpired) as exc:
 			return False, str(exc), {}, set(), cost
 		cost += call_cost(result)
-		writes = [{key: call[key] for key in ('name', 'input', 'ok')} for call in result['tool_calls'] if call['name'] in FILING_WRITES]
+		writes = [{key: call[key] for key in ('name', 'input', 'ok')} for call in result['tool_calls'] if call['name'] in linear_calls.WRITES]
 		write_best_effort(
 			args.state_dir / 'monitor-filing-raw.txt',
 			f"turns={result.get('num_turns')}\n{result.get('result')}\n\nwrites:\n{json.dumps(writes, indent=1)}\n",
@@ -608,7 +537,7 @@ def file_findings(
 		if int(result.get('num_turns') or 0) > 1 or attempt == len(ATTEMPT_EFFORTS) - 1:
 			break
 	lines = [line.strip().strip('`') for line in str(result.get('result')).splitlines()]
-	if int(result.get('num_turns') or 0) < MIN_FILING_TURNS or not FILING_WRITES & set(result.get('tools_called') or ()):
+	if int(result.get('num_turns') or 0) < MIN_FILING_TURNS or not linear_calls.WRITES & set(result.get('tools_called') or ()):
 		return False, 'the model did not make its Linear calls', {}, set(), cost
 	filed = dict(match.groups() for line in lines if (match := FILED_RE.fullmatch(line)))
 	final = next((line for line in reversed(lines) if line.startswith('[filed]')), 'no [filed] line')
@@ -618,10 +547,54 @@ def file_findings(
 	# The receipt is the model's word; only its own successful writes count.
 	# Issues it really created are remembered even when the receipt fails, so
 	# a retry comments on them instead of creating duplicates.
-	problem, created, done = check_writes(result.get('tool_calls') or [], comments, creates, filed)
+	problem, created, done = linear_calls.check_writes(result.get('tool_calls') or [], comments, creates, filed)
 	if final == '[filed] ok' and problem:
 		final = problem
 	return final == '[filed] ok', final, created, done, cost
+
+
+def published_board(state_dir: Path, board_text: str, healthy_at: str | None, now: datetime) -> str:
+	"""The board as its Linear issue shows it. The relay line is here because a
+	relay that stopped forwarding cannot report that itself."""
+	own = note_name(now)
+	waiting = sorted(path.stem for path in (state_dir / OUTBOX).glob('*.md') if path.name != own)
+	relay = f'{len(waiting)}, oldest from {waiting[0]}' if waiting else '0'
+	return (
+		f'Last tick: {iso(now)}\n'
+		f"Last tick with every read and Linear write working: {healthy_at or 'none yet'}\n"
+		f'Notes waiting for the relay: {relay}\n\n{board_text}\n'
+		'The platform monitor rewrites this text at least every two hours. If either time is older than three'
+		' hours, the monitor is down or partly blind.'
+	)
+
+
+def publish_due(last: object, now: datetime) -> bool:
+	if not isinstance(last, str) or now.astimezone(platform_board.BERLIN).hour not in DAY_HOURS:
+		return True
+	return now - datetime.fromisoformat(last.replace('Z', '+00:00')) >= PUBLISH_AFTER
+
+
+def publish_board(
+	state_dir: Path, board_text: str, sent: bool, healthy_at: str | None, args: argparse.Namespace, now: datetime, workdir: Path
+) -> None:
+	"""Copy the board into its Linear issue when it was sent or the copy is
+	getting old. The state is cleared first, so a failed copy is tried again on
+	the next tick; until then the copy's own age tells the outside check."""
+	if not sent and not publish_due(load_json(state_dir / PUBLISH_STATE).get('at'), now):
+		return
+	write_atomic(state_dir / PUBLISH_STATE, '{}\n')
+	text = redact(published_board(state_dir, board_text, healthy_at, now))
+	prompt = render(
+		'monitor_board_prompt.md',
+		{'tools': ','.join(linear_calls.BOARD_TOOLS)},
+		{'arguments': json.dumps(linear_calls.board_arguments(text), indent=1, ensure_ascii=False)},
+	)
+	for effort in ATTEMPT_EFFORTS:
+		result = ask_model(prompt, linear_calls.BOARD_TOOLS, args, workdir, effort=effort)
+		if linear_calls.board_written(result['tool_calls'], text):
+			write_atomic(state_dir / PUBLISH_STATE, json.dumps({'at': iso(now), 'cost_usd': round(call_cost(result), 4)}) + '\n')
+			return
+	print('board not published to Linear: the model did not make the planned write', file=sys.stderr)
 
 
 # --- Tick ---------------------------------------------------------------------
@@ -700,14 +673,14 @@ def keep_digest(state_dir: Path, now: datetime, text: str) -> None:
 		pass  # like write_best_effort: never abort a tick over this copy
 
 
-def read_inbox(prompt: str, since: datetime, args: argparse.Namespace, workdir: Path) -> tuple[list[str], str, bool, bool, float]:
+def read_inbox(prompt: str, since: datetime, now: datetime, args: argparse.Namespace, workdir: Path) -> tuple[list[str], str, bool, bool, float]:
 	items: list[str] = []
 	checked, inbox_ok, posthog_ok, cost = 'inbox unchecked', False, False, 0.0
 	for effort in ATTEMPT_EFFORTS:
 		try:
 			result = ask_model(prompt, INBOX_TOOLS, args, workdir, effort=effort)
 			write_best_effort(args.state_dir / 'monitor-last-raw.txt', str(result.get('result') or ''))
-			found, checked, inbox_ok, posthog_ok = inbox_lines(result, since)
+			found, checked, inbox_ok, posthog_ok = inbox_lines(result, since, now)
 			cost += call_cost(result)
 		except (RuntimeError, subprocess.TimeoutExpired) as exc:
 			# A CLI or model-service failure is not the early-stop case.
@@ -719,11 +692,15 @@ def read_inbox(prompt: str, since: datetime, args: argparse.Namespace, workdir: 
 	return items, checked, inbox_ok, posthog_ok, cost
 
 
+def note_name(now: datetime) -> str:
+	return f"{now.strftime('%Y%m%dT%H%M%SZ')}.md"
+
+
 def post_outbox(state_dir: Path, now: datetime, text: str, folder: str = OUTBOX) -> None:
 	# The relay forwards and removes `*.md`; it ignores `*.tmp`.
 	outbox = state_dir / folder
 	outbox.mkdir(exist_ok=True)
-	write_atomic(outbox / f"{now.strftime('%Y%m%dT%H%M%SZ')}.md", text)
+	write_atomic(outbox / note_name(now), text)
 
 
 def messaging_lines(items: list[str]) -> list[str]:
@@ -776,10 +753,13 @@ def tick(args: argparse.Namespace, now: datetime, workdir: Path) -> int:
 	zulip, zulip_state, zulip_ok = zulip_section(args.zuliprc, since, args.zulip_stream)
 	prompt = render(
 		'monitor_inbox_prompt.md',
-		{'tools': ','.join(INBOX_TOOLS), 'since': iso(since), 'since_epoch': str(int(since.timestamp())), 'now': iso(now)},
+		{
+			'tools': ','.join(INBOX_TOOLS), 'since': iso(since), 'since_epoch': str(int(since.timestamp())), 'now': iso(now),
+			'linear_arguments': json.dumps(linear_calls.list_arguments(since, now), indent=1),
+		},
 		{'zulip': zulip},
 	)
-	items, checked, inbox_ok, posthog_ok, inbox_cost = read_inbox(prompt, since, args, workdir)
+	items, checked, inbox_ok, posthog_ok, inbox_cost = read_inbox(prompt, since, now, args, workdir)
 	cost += inbox_cost
 	seen_posthog: dict[str, int] = dict(state.get('posthog_seen') or {})
 	posthog, next_posthog = posthog_delta(posthog_items(items), seen_posthog) if posthog_ok else ({}, seen_posthog)
@@ -793,8 +773,9 @@ def tick(args: argparse.Namespace, now: datetime, workdir: Path) -> int:
 	filing = {key: value for key, value in filing.items() if value}
 
 	digest: list[str] = []
+	filed_ok = True
 	if not args.dry_run:
-		filed_ok, detail, filed, done, filing_cost = (True, '', {}, set(), 0.0)
+		detail, filed, done, filing_cost = '', {}, set(), 0.0
 		if filing:
 			filed_ok, detail, filed, done, filing_cost = file_findings(filing, known, now, args, workdir)
 		cost += filing_cost
@@ -867,8 +848,10 @@ def tick(args: argparse.Namespace, now: datetime, workdir: Path) -> int:
 		except OSError as exc:
 			print(f'messaging note not written: {type(exc).__name__}', file=sys.stderr)
 			window_read = False
+	healthy_at = iso(now) if window_read and filed_ok else state.get('healthy_at')
 	write_atomic(tick_file, json.dumps({
 		'last_tick_at': iso(now),
+		'healthy_at': healthy_at,
 		# The inbox window only moves past what every source read and passed on.
 		'inbox_since': iso(now) if window_read else iso(since),
 		'baseline': baseline,
@@ -887,6 +870,11 @@ def tick(args: argparse.Namespace, now: datetime, workdir: Path) -> int:
 		except OSError as exc:
 			print(f'outbox note not written: {type(exc).__name__}', file=sys.stderr)
 			return 1
+	if board_text:
+		try:
+			publish_board(args.state_dir, board_text, bool(board_section), healthy_at, args, now, workdir)
+		except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
+			print(f'board not published to Linear: {type(exc).__name__}: {clip(exc)}', file=sys.stderr)
 	return 0
 
 
@@ -911,7 +899,7 @@ def run_shadow(prompt: str, since: datetime, args: argparse.Namespace, workdir: 
 	try:
 		result = ask_model(prompt, INBOX_TOOLS, args, workdir, model=args.shadow_model)
 		cost = call_cost(result)
-		items, checked, ok, posthog_ok = inbox_lines(result, since)
+		items, checked, ok, posthog_ok = inbox_lines(result, since, now)
 		entry.update(shadow_items=items, shadow_checked=checked, shadow_ok=ok, shadow_posthog_ok=posthog_ok, shadow_cost=round(cost, 4))
 	except (RuntimeError, subprocess.TimeoutExpired) as exc:
 		entry['shadow_error'] = clip(exc)

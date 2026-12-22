@@ -219,6 +219,15 @@ Each tick:
    and its earlier findings count as unknown, not cleared. Main's newest
    `supabase-migrate-on-merge.yml` and `frontend-hosting-merge.yml` runs are read
    with `gh`; a failed one is a red finding at once.
+7. Copies the board into [DT-1698](https://linear.app/geosense-ufr/issue/DT-1698)
+   with a last model call: when it was sent, hourly by day and on every night
+   tick. The copy starts with the time of the last tick, the last tick whose reads
+   and Linear writes all worked, and the notes the relay has not forwarded yet.
+
+The Linear tool names, their arguments and the proof that a call was made are in
+`scripts/platform_monitor/linear_calls.py`. The claude.ai connector renames them
+without notice (21 Dec 2026: every tick failed for a day); the names then change
+there and in the `monitor_*_prompt.md` files.
 
 The board is sent, inside the tick's outbox note, when a row changes colour or
 issue link, a row is red on two ticks, or on the first tick after 06:00 Berlin.
@@ -260,8 +269,13 @@ first, with `send_message` to `@parent`, which always reaches the current
 coordinator, then deletes it. On a heartbeat alone it only starts the next wait:
 no message, no `list_threads`. A quiet tick writes no note. A tick cannot report
 its own stall, so the wait leaves a note once per stalled tick when the last tick
-is older than 45 minutes by day or 150 minutes at night. If the thread itself is
-down, nothing detects it yet (DT-1475).
+is older than 45 minutes by day or 150 minutes at night.
+
+Nothing on the processing server can report that the server, its network, its
+Claude login or this thread is down. That is what the copy in DT-1698 is for: a
+scheduled check in the cloud reads it, together with the public website and API,
+and messages Janusch when either time is older than three hours, a relay note has
+waited longer than two, or a row turned red (DT-1475).
 
 The thread does nothing a script can do, because every wake re-reads its whole
 context (DT-1559). The heartbeat exists only because a background command ends
