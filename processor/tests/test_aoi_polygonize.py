@@ -4,7 +4,7 @@ import rasterio
 from rasterio.transform import from_origin
 from shapely.ops import unary_union
 
-from processor.src.aoi_segmentation_v1.inference import aoi_inference
+from processor.src.aoi_segmentation.inference import aoi_inference
 
 
 def _write_mask(path, mask, cell_m=0.1):

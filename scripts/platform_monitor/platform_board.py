@@ -32,7 +32,7 @@ WORKER_NAME = {'processing server': 'processing-server'}
 # findings: their colour comes from the proven PostHog read.
 ROWS: tuple[tuple[str, tuple[str, ...]], ...] = (
 	('data2', ('api', 'storage')),
-	('processing server', ('processing-server', 'audit-worker')),
+	('processing server', ('processing-server',)),
 	('helicon', ('helicon',)),
 	('deepl1', ('deepl1',)),
 	('backups', ('backups',)),

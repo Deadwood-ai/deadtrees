@@ -24,9 +24,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from processor.src.georef_check_v1.evidence import Grid  # noqa: E402
-from processor.src.georef_check_v1.providers import REGISTRY  # noqa: E402
-from processor.src.georef_check_v1.references import _render, _session  # noqa: E402
+from processor.src.georef_check.evidence import Grid  # noqa: E402
+from processor.src.georef_check.providers import REGISTRY  # noqa: E402
+from processor.src.georef_check.references import _render, _session  # noqa: E402
 from shared.settings import settings  # noqa: E402
 
 HALF_M = 150.0  # half the box side, ground metres

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { AuditCheckKey, IAuditDatasetResult, ITileCall } from "../types/auditChecks";
+import type { IAuditDatasetResult, IGateOutput } from "../types/auditChecks";
 import {
+	evaluationCell,
 	evaluationReview,
 	georefCheckSentence,
 	georefText,
 	initialDraft,
-	layerProgress,
 	majorShare,
 	openReviewItems,
 	reviewAnswers,
@@ -14,12 +14,24 @@ import {
 	withDraft,
 } from "./auditReview";
 
+const GATE: IGateOutput = {
+	status: "keep",
+	why: "below_threshold",
+	score: 0.21,
+	threshold: 0.415,
+	target: 90,
+	model_version: "simple_b16_nocrop_mean@2026-12-08",
+	scored_at: "2026-12-08T10:00:00Z",
+};
+
 const result = (over: Partial<IAuditDatasetResult> = {}): IAuditDatasetResult => ({
 	dataset_id: 7,
 	current_status: "idle",
 	is_processing_done: true,
 	evaluation_decision: "keep",
 	evaluation_source: "check",
+	evaluation_score: 0.21,
+	evaluation_gate: GATE,
 	cog_issue: false,
 	thumbnail_issue: false,
 	aoi_exists: true,
@@ -27,6 +39,10 @@ const result = (over: Partial<IAuditDatasetResult> = {}): IAuditDatasetResult =>
 	aoi_source: "ml_prediction",
 	aoi_model_version: "aoi_segmentation_v1",
 	aoi_empty: false,
+	aoi_id: 1,
+	aoi_selected: false,
+	aoi_selected_at: null,
+	aoi_fallback: false,
 	georef_status: "estimated",
 	georef_offset_m: 4.2,
 	georef_source: "check",
@@ -50,7 +66,6 @@ const result = (over: Partial<IAuditDatasetResult> = {}): IAuditDatasetResult =>
 	...over,
 });
 
-const RAN: AuditCheckKey[] = ["dataset_evaluation", "georef", "acquisition_date", "prediction_quality"];
 const save = (draft: Parameters<typeof reviewAnswers>[0], over: Partial<IAuditDatasetResult> = {}) => reviewAnswers(draft, 7, result(over));
 
 describe("what still needs a person", () => {
@@ -66,18 +81,62 @@ describe("what still needs a person", () => {
 
 	it("marks an open step and otherwise shows the check's output", () => {
 		const r = result({ review_required: ["georef"], georef_status: "needs_review", georef_offset_m: null });
-		expect(sectionStatus("georef", r, ["georef"], RAN).label).toBe("Review required");
-		expect(sectionStatus("georef", r, [], RAN).label).toBe("Needs review");
-		expect(sectionStatus("evaluation", r, [], RAN)).toEqual({ label: "OK", tone: "ok" });
-		expect(sectionStatus("deadwood", r, [], RAN).label).toBe("2 of 20 major");
-		expect(sectionStatus("date", result({ date_replace: true }), [], RAN).label).toBe("Replace");
-		expect(sectionStatus("phenology", result({ phenology_probability: 0.31 }), [], RAN)).toEqual({ label: "31%", tone: "warn" });
-		expect(sectionStatus("aoi", undefined, [], RAN).label).toBe("Not run yet");
-		expect(sectionStatus("aoi", result({ aoi_empty: true }), [], RAN)).toEqual({ label: "Empty", tone: "warn" });
-		expect(sectionStatus("aoi", result({ aoi_exists: false }), [], RAN).label).toBe("Missing");
-		expect(sectionStatus("georef", r, [], RAN).tone).toBe("warn");
-		expect(sectionStatus("evaluation", result({ evaluation_decision: null }), [], RAN).label).toBe("Undecided");
-		expect(sectionStatus("evaluation", result({ evaluation_decision: null }), [], []).label).toBe("Not run yet");
+		expect(sectionStatus("georef", r, ["georef"]).label).toBe("Review required");
+		expect(sectionStatus("georef", r, []).label).toBe("Needs review");
+		expect(sectionStatus("evaluation", r, [])).toEqual({ label: "OK", tone: "ok" });
+		expect(sectionStatus("deadwood", r, []).label).toBe("2 of 20 major");
+		expect(sectionStatus("date", result({ date_replace: true }), []).label).toBe("Replace");
+		expect(sectionStatus("phenology", result({ phenology_probability: 0.31 }), [])).toEqual({ label: "31%", tone: "warn" });
+		expect(sectionStatus("aoi", undefined, []).label).toBe("Not run yet");
+		expect(sectionStatus("aoi", result({ aoi_empty: true }), [])).toEqual({ label: "Empty", tone: "warn" });
+		expect(sectionStatus("aoi", result({ aoi_exists: false }), []).label).toBe("Missing");
+		expect(sectionStatus("georef", r, []).tone).toBe("warn");
+		// the gate sent it to review and no one has answered yet
+		expect(sectionStatus("evaluation", result({ evaluation_decision: null, evaluation_gate: { ...GATE, status: "review", why: "at_or_above_threshold" } }), []).label).toBe("Undecided");
+		expect(sectionStatus("evaluation", result({ evaluation_decision: null, evaluation_gate: null }), []).label).toBe("Not run yet");
+	});
+});
+
+describe("the list's Evaluation cell", () => {
+	const review: IGateOutput = { ...GATE, status: "review", why: "at_or_above_threshold", score: 0.93 };
+
+	it("shows the gate's keep with its score", () => {
+		expect(evaluationCell(result({ evaluation_score: 0.07, evaluation_gate: { ...GATE, score: 0.07 } }))).toEqual({
+			label: "OK",
+			tone: "keep",
+			score: "0.07",
+			scoreAside: false,
+			tooltip: "Decided by the evaluation gate. Review at ≥ 0.41",
+		});
+	});
+
+	it("shows Review and the score while the gate waits for a person", () => {
+		const cell = evaluationCell(result({ evaluation_decision: null, evaluation_source: null, evaluation_score: 0.93, evaluation_gate: review }));
+		expect(cell).toMatchObject({ label: "Review", tone: "review", score: "0.93", scoreAside: false });
+		expect(cell?.tooltip).toBe("Evaluation gate: review, score 0.93, review at ≥ 0.41. Waiting for a person's decision");
+	});
+
+	it("says why the gate has no score", () => {
+		const empty = result({ evaluation_decision: null, evaluation_source: null, evaluation_score: null, evaluation_gate: { ...review, why: "empty", score: null } });
+		expect(evaluationCell(empty)).toMatchObject({ label: "Review", score: "empty" });
+	});
+
+	it("puts the gate's score beside a person's decision", () => {
+		const cell = evaluationCell(result({ evaluation_decision: "keep", evaluation_source: "reviewer", evaluation_score: 0.93, evaluation_gate: review }));
+		expect(cell).toMatchObject({ label: "OK", tone: "keep", score: "0.93", scoreAside: true });
+		expect(cell?.tooltip).toBe("Decided by a reviewer. Evaluation gate: review, score 0.93, review at ≥ 0.41");
+		expect(evaluationCell(result({ evaluation_decision: "exclude", evaluation_source: "reviewer", evaluation_score: null, evaluation_gate: null }))).toEqual({
+			label: "Exclude",
+			tone: "exclude",
+			score: null,
+			scoreAside: true,
+			tooltip: "Decided by a reviewer",
+		});
+	});
+
+	it("is empty with neither a decision nor a gate row", () => {
+		expect(evaluationCell(result({ evaluation_decision: null, evaluation_source: null, evaluation_score: null, evaluation_gate: null }))).toBeNull();
+		expect(evaluationCell(null)).toBeNull();
 	});
 });
 
@@ -85,7 +144,9 @@ describe("output words", () => {
 	it("describes the georeferencing output", () => {
 		expect(georefText(result())).toBe("4.2 m offset");
 		expect(georefText(result({ georef_status: "needs_review", georef_offset_m: null }))).toBe("Needs review");
-		expect(georefText(result({ georef_status: "no_reference", georef_offset_m: null }))).toBe("No reference imagery");
+		expect(georefText(result({ georef_status: "no_reference", georef_offset_m: null }))).toBe("No reference matched");
+		expect(georefText(result({ georef_status: "no_reference", georef_source: "reviewer" }))).toBe("No reference imagery");
+		expect(georefText(result({ georef_status: "unavailable", georef_offset_m: null }))).toBe("Reference imagery unavailable");
 		expect(georefText(result({ georef_status: "not_passed", georef_source: "reviewer" }))).toBe("Not passed (> 15 m)");
 		expect(georefText(null)).toBe("Not run yet");
 	});
@@ -194,26 +255,5 @@ describe("Save: the dataset reviews", () => {
 			review: expect.objectContaining({ check_key: "dataset_evaluation", decision: "exclude", exclude_reason: "blurry" }),
 			problems: [],
 		});
-	});
-});
-
-describe("a prediction layer's progress", () => {
-	const call = (tile_id: number, over: Partial<ITileCall> = {}): ITileCall => ({
-		dataset_id: 7,
-		run_id: 14,
-		tile_id,
-		layer: "deadwood",
-		prediction_label_id: 55,
-		verdict: "ok",
-		by_person: false,
-		review_id: null,
-		judgement_id: null,
-		...over,
-	});
-
-	it("counts the tiles a person answered and the ambiguous ones, per layer", () => {
-		const calls = [call(1), call(2, { by_person: true, verdict: "ambiguous", review_id: 9 }), call(3, { layer: "forest_cover" })];
-		expect(layerProgress(calls, "deadwood")).toEqual({ crops: 2, answered: 1, ambiguous: 1 });
-		expect(layerProgress([], "deadwood")).toBeNull();
 	});
 });

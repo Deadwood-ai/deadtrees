@@ -62,7 +62,7 @@ def test_auditors_read_the_history_and_nobody_writes_it(db):
 	).fetchone() == (0,)
 
 
-def test_a_legacy_exclusion_counts_only_once_imported_as_a_decision(db):
+def test_a_legacy_exclusion_never_counts(db):
 	dataset = create_dataset(db, create_user(db))
 	db.execute(
 		"INSERT INTO public.dataset_audit_legacy(dataset_id,final_assessment) VALUES (%s,'exclude_completely')", (dataset,)
@@ -71,6 +71,8 @@ def test_a_legacy_exclusion_counts_only_once_imported_as_a_decision(db):
 	assert db.execute('SELECT id FROM public.v2_full_dataset_view_public WHERE id=%s', (dataset,)).fetchall() == [
 		(dataset,)
 	]
+	# the decisions copied from the old audit are gone (DT-1659)
+	assert db.execute("SELECT to_regclass('audit.legacy_decisions')").fetchone() == (None,)
 	# nothing but the history view reads the legacy table
 	assert db.execute(
 		'SELECT array_agg(DISTINCT r.ev_class::regclass::text) FROM pg_depend d JOIN pg_rewrite r ON r.oid = d.objid '

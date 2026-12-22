@@ -1,10 +1,10 @@
 """Cache keys for prepared download files.
 
 A key names every request parameter that changes the file plus a content version,
-so a changed dataset, ortho, metadata row, label, geometry, AOI or model preference
-produces a new file name instead of serving an outdated cached file. The version
-covers only the labels and AOIs the requesting user may read, so users who see
-different labels get different files.
+so a changed dataset, ortho, metadata row, exported label, geometry, AOI or model
+preference produces a new file name instead of serving an outdated cached file. The
+version covers only the labels and AOIs the requesting user may read, so users who
+see different labels get different files.
 """
 
 import hashlib
@@ -13,10 +13,9 @@ import re
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from api.src.download.downloads import ExportScope
+from api.src.download.downloads import ExportScope, get_exportable_labels
 from api.src.download.jobs import PreparedFileJob
-from shared.db import use_client
-from shared.labels import get_model_preferences
+from shared.db import use_service_client
 from shared.models import Dataset, Label, LabelDataEnum
 from shared.settings import settings
 
@@ -64,40 +63,39 @@ def _latest_geometry_change(client, label: Label) -> Optional[str]:
 	return response.data[0]['updated_at'] if response.data else None
 
 
-def _labels_fingerprint(client, scope: ExportScope) -> Dict:
-	return {
-		'labels': [
+def _labels_fingerprint(scope: ExportScope) -> Dict:
+	"""Fingerprint the labels the file is built from: the exportable ones of the user's scope.
+
+	The exportable labels follow the model preferences, so a changed preference changes the
+	fingerprint. Geometries are read with the service client like the build does: the scope
+	already holds only labels the user may read, and with the user's token the per-row
+	policy check over a label of a million polygons runs past the statement timeout.
+	"""
+	with use_service_client() as client:
+		labels = [
 			{**label.model_dump(), 'latest_geometry_change': _latest_geometry_change(client, label)}
-			for label in scope.labels
-		],
-		'aois': scope.aois,
-	}
+			for label in get_exportable_labels(scope)
+		]
+	return {'labels': labels, 'aois': scope.aois}
 
 
-def _model_preferences() -> Dict:
-	return {key.value: value for key, value in get_model_preferences().items()}
-
-
-def content_version(datasets: Iterable[DatasetRows], token: str) -> str:
+def content_version(datasets: Iterable[DatasetRows]) -> str:
 	"""Return a short hash over everything a prepared file is built from, as the user sees it."""
-	rows = list(datasets)
-	parts: List[Dict] = [
-		{'dataset': dataset.model_dump(), 'ortho': ortho, 'metadata': metadata} for dataset, ortho, metadata, _ in rows
-	]
-	scoped = [(part, labels) for part, (*_, labels) in zip(parts, rows) if labels is not None]
-	if scoped:
-		with use_client(token) as client:
-			for part, labels in scoped:
-				part.update(_labels_fingerprint(client, labels))
-		parts.append({'model_preferences': _model_preferences()})
-	return _digest(parts)
+	return _digest(
+		[
+			{
+				'dataset': dataset.model_dump(),
+				'ortho': ortho,
+				'metadata': metadata,
+				**(_labels_fingerprint(labels) if labels is not None else {}),
+			}
+			for dataset, ortho, metadata, labels in datasets
+		]
+	)
 
 
-def labels_content_version(scope: ExportScope, token: str) -> str:
-	with use_client(token) as client:
-		fingerprint = _labels_fingerprint(client, scope)
-	fingerprint['model_preferences'] = _model_preferences()
-	return _digest(fingerprint)
+def labels_content_version(scope: ExportScope) -> str:
+	return _digest(_labels_fingerprint(scope))
 
 
 def get_bundle_filename(

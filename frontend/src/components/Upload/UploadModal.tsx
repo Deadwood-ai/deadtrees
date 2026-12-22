@@ -25,6 +25,9 @@ import { processingStepsFor } from "../../utils/uploadProcessingSteps";
 import { useData } from "../../hooks/useDataProvider";
 import { findDuplicateUpload } from "../../api/duplicateUpload";
 import VisibilityChoice from "../DatasetAccess/VisibilityChoice";
+import { useAuth } from "../../hooks/useAuthProvider";
+import { useCanAudit } from "../../hooks/useUserPrivileges";
+import { canUseCoreTeamAppFeature } from "../../utils/coreTeamFeatureAccess";
 import {
   detectUploadType,
   validateFileSize,
@@ -47,7 +50,11 @@ interface IFormValues {
   doi: string;
   additional_information: string;
   data_access: IDataAccess;
+  /** Core team only: upload a private dataset without a license. */
+  without_license?: boolean;
 }
+
+const WITHOUT_LICENSE_REASON = "Datasets uploaded without a license stay private.";
 
 interface UploadModalProps {
   isVisible: boolean;
@@ -92,6 +99,10 @@ const UploadModal: React.FC<UploadModalProps> = ({ isVisible, onClose, uploadKey
   const agreementAccepted = Form.useWatch("agreement", form);
   const dataAccess = Form.useWatch("data_access", form);
   const platform = Form.useWatch("platform", form);
+  const withoutLicense = Form.useWatch("without_license", form) === true;
+  const { status: authStatus } = useAuth();
+  const { canAudit, isLoading: privilegesLoading } = useCanAudit();
+  const isCoreTeam = canUseCoreTeamAppFeature({ authStatus, canAudit, privilegesLoading });
   const { data: priwaMemberships = [] } = usePriwaProjectMemberships();
   // Caches written before the flag was read lack it; the database default is to contribute.
   const priwaProject = priwaMemberships.find((membership) => membership.contributesFlights !== false);
@@ -166,8 +177,8 @@ const UploadModal: React.FC<UploadModalProps> = ({ isVisible, onClose, uploadKey
     }
 
     const metadata: UploadMetadata = {
-      // Every contribution is published under CC BY; the form has no license choice.
-      license: "CC BY",
+      // Every contribution is published under CC BY; only the core team may upload a private dataset without one.
+      license: isCoreTeam && values.without_license ? undefined : "CC BY",
       platform: String(values.platform),
       authors: values.author,
       upload_type: uploadType,
@@ -381,8 +392,23 @@ const UploadModal: React.FC<UploadModalProps> = ({ isVisible, onClose, uploadKey
 
             <AdditionalInformationFormItem />
 
+            {isCoreTeam && (
+              <Form.Item name="without_license" valuePropName="checked" className="mb-2 mt-2">
+                <Checkbox
+                  data-testid="upload-without-license"
+                  onChange={(event) => {
+                    if (event.target.checked) form.setFieldValue("data_access", IDataAccess.private);
+                  }}
+                >
+                  <span className="text-sm text-gray-700">
+                    Upload without a license <span className="text-gray-500">(core team only, private datasets)</span>
+                  </span>
+                </Checkbox>
+              </Form.Item>
+            )}
+
             <Form.Item name="data_access" label="Who can see this dataset?" className="mt-2">
-              <VisibilityChoice />
+              <VisibilityChoice privateOnlyReason={isCoreTeam && withoutLicense ? WITHOUT_LICENSE_REASON : undefined} />
             </Form.Item>
             {priwaProject && platform === "drone" && dataAccess === IDataAccess.private && (
               <Alert

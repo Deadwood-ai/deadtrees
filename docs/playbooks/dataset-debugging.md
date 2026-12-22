@@ -32,6 +32,7 @@ select
 	s.is_aoi_done,
 	s.is_doy_estimation_done,
 	s.is_georef_check_done,
+	s.is_evaluation_gate_done,
 	s.is_deadwood_done,
 	s.is_forest_cover_done
 from v2_datasets d
@@ -179,6 +180,13 @@ explicit approval.
   claim is always refused; check that host directly instead.
   The task keeps its stages and priority, and the next free worker takes it. It
   follows the same rules as a requeue.
+- A requeue adds its stages to the dataset's waiting task (in pipeline order, at
+  the higher priority; the task keeps its place and requester), so a batch never
+  drops an upload, a model rerun or another batch's work. A running task still
+  refuses it (409).
+- A failed dataset is refused (409, naming the failed stage) unless the request
+  redoes that stage, so a backfill of other stages cannot hide the failure. A
+  failure whose stage is unknown is cleared by any request.
 - Record exactly which dataset IDs and task types were changed.
 
 ## Report Shape

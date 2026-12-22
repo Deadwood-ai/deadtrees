@@ -2,19 +2,21 @@ from shared.models import TaskTypeEnum
 
 
 # Every stage a new GeoTIFF upload runs. Keep in sync with GEOTIFF_PROCESSING_STEPS in
-# frontend/src/components/Upload/UploadModal.tsx.
+# frontend/src/utils/uploadProcessingSteps.ts.
 UPLOAD_TASK_TYPES = (
 	TaskTypeEnum.geotiff,
 	TaskTypeEnum.cog,
 	TaskTypeEnum.thumbnail,
 	TaskTypeEnum.metadata,
-	TaskTypeEnum.aoi_v1,
+	TaskTypeEnum.aoi_v2,
 	TaskTypeEnum.deadwood_v1,
 	TaskTypeEnum.treecover_v1,
 	TaskTypeEnum.deadwood_treecover_combined_v2,
 	TaskTypeEnum.embeddings_v1,
 	TaskTypeEnum.doy_estimation_v1,
-	TaskTypeEnum.georef_check_v1,
+	TaskTypeEnum.georef_check_v2,
+	TaskTypeEnum.evaluation_gate_v1,
+	TaskTypeEnum.patch_quality_v1,
 )
 
 TASKS_REQUIRING_STANDARDIZED_ORTHO = frozenset(
@@ -24,7 +26,7 @@ TASKS_REQUIRING_STANDARDIZED_ORTHO = frozenset(
 		TaskTypeEnum.deadwood_v1,
 		TaskTypeEnum.treecover_v1,
 		TaskTypeEnum.deadwood_treecover_combined_v2,
-		TaskTypeEnum.aoi_v1,
+		TaskTypeEnum.aoi_v2,
 		TaskTypeEnum.embeddings_v1,
 	}
 )

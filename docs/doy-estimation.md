@@ -38,7 +38,7 @@ date set. Two changes matter for the processor:
 
 ## Pipeline
 
-`upload -> ... -> aoi_v1 -> embeddings_v1 -> doy_estimation_v1`
+`upload -> ... -> aoi_v2 -> embeddings_v1 -> doy_estimation_v1`
 
 - Reads the **stored COG** (`cogs/<cog_path>` on the storage server; the one
   from this run's cog stage if present) and the dataset's AOI (auditor AOI

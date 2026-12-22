@@ -2,7 +2,7 @@
 """Copy production datasets with their automated audit results into the isolated local stack,
 for developing the Audit Review page (docs/audit-checks.md) on real check output.
 
-Rows keep their production ids, so a local dataset, run or tile matches production one to one.
+Rows keep their production ids, so a local dataset, scoring or tile matches production one to one.
 User columns point at the local QA contributor and auditor. The production side runs in a
 read-only transaction as the trusted analyst (docs/playbooks/analyst-database-access.md); the
 local side refuses a database that is not on 127.0.0.1 or localhost. Rerunning replaces the
@@ -36,10 +36,11 @@ OWNER_TABLES = {'v2_datasets', 'v2_labels', 'v2_aois'}
 
 IDS = 'dataset_id = any(%(ids)s)'
 ACTIVE_LABELS = 'label_id in (select id from public.v2_labels where dataset_id = any(%(ids)s) and is_active)'
+SCORINGS = 'scoring_id in (select id from public.v2_patch_quality where dataset_id = any(%(ids)s))'
+# the audit tiles people reviewed (benchmark labels among them); audit.images holds their pictures
+REVIEWED_TILES = IDS + ' and id in (select tile_id from audit.tile_human_reviews where ' + IDS + ')'
 # Load order: parents first. Deletion runs in reverse.
 TABLES = [
-	('audit', 'check_versions', 'true'),
-	('audit', 'check_rules', 'true'),
 	('public', 'v2_datasets', 'id = any(%(ids)s)'),
 	('public', 'v2_statuses', IDS),
 	('public', 'v2_orthos', IDS),
@@ -51,20 +52,36 @@ TABLES = [
 	('public', 'v2_labels', IDS + ' and is_active'),
 	('public', 'v2_deadwood_geometries', ACTIVE_LABELS),
 	('public', 'v2_forest_cover_geometries', ACTIVE_LABELS),
+	('public', 'v2_tile_embeddings', IDS),
 	('public', 'v2_georef_checks', IDS),
+	('public', 'v2_evaluation_gates', IDS),
 	('public', 'v2_acquisition_date_estimates', IDS),
 	('public', 'acquisition_date_decisions', IDS),
 	('public', 'dataset_audit_legacy', IDS),
-	('audit', 'legacy_decisions', IDS),
-	('audit', 'runs', IDS),
-	('audit', 'tiles', IDS),
+	('public', 'v2_patch_quality', IDS),
+	('public', 'v2_patch_quality_tiles', SCORINGS),
+	('audit', 'tiles', REVIEWED_TILES),
 	('audit', 'images', IDS),
-	('audit', 'dataset_vlm_judgements', IDS),
-	('audit', 'tile_vlm_judgements', IDS),
 	('audit', 'dataset_human_reviews', IDS),
 	('audit', 'tile_human_reviews', IDS),
 ]
-SHARED = {('audit', 'check_versions'), ('audit', 'check_rules')}  # copied whole, never deleted
+# Removing a dataset's copies removes all of its rows, also ones an earlier copy brought along.
+REMOVE = {('audit', 'tiles'): IDS}
+# the pictures audit.images keeps (20261215160500_detach_llm_audit.sql)
+IMAGE_KINDS = {'raw', 'deadwood_overlay', 'forest_cover_overlay', 'deadwood_mask', 'forest_cover_mask'}
+
+
+def live_rows(export: dict, schema: str, table: str) -> list[dict]:
+	"""An export's rows of a table. An export of a database from before the LLM audit moved to
+	audit_legacy also holds the LLM runs' tiles and pictures: only reviewed tiles and their
+	pictures are live."""
+	rows = export['tables'].get(f'{schema}.{table}', [])
+	if schema != 'audit' or table not in ('tiles', 'images'):
+		return rows
+	reviewed = {r['tile_id'] for r in export['tables'].get('audit.tile_human_reviews', [])}
+	if table == 'tiles':
+		return [r for r in rows if r['id'] in reviewed]
+	return [r for r in rows if r.get('tile_id') in reviewed and r['kind'] in IMAGE_KINDS]
 
 
 def local_db() -> str:
@@ -110,7 +127,8 @@ def fetch(prod, schema: str, table: str, where: str, ids: list[int]) -> list[dic
 
 
 def load(local, schema: str, table: str, rows: list[dict]) -> None:
-	cols = [c for c, _ in columns(local, schema, table)]
+	# a column production does not have yet (a local migration's) keeps its default
+	cols = [c for c, _ in columns(local, schema, table) if any(c in row for row in rows)]
 	users = user_columns(local, schema, table)
 	for row in rows:
 		row.pop('_', None)
@@ -145,8 +163,7 @@ def bump_sequences(local) -> None:
 
 def remove(local, ids: list[int]) -> None:
 	for schema, table, where in reversed(TABLES):
-		if (schema, table) not in SHARED:
-			local.execute(f'delete from {schema}.{table} where {where}', {'ids': ids})
+		local.execute(f'delete from {schema}.{table} where {REMOVE.get((schema, table), where)}', {'ids': ids})
 
 
 def files(local, ids: list[int]) -> list[str]:
@@ -154,7 +171,10 @@ def files(local, ids: list[int]) -> list[str]:
 	rows = local.execute(
 		"""select 'cogs/' || cog_path from public.v2_cogs where dataset_id = any(%(ids)s)
 		union all select 'thumbnails/' || thumbnail_path from public.v2_thumbnails where dataset_id = any(%(ids)s)
-		union all select storage_path from audit.images where dataset_id = any(%(ids)s)""",
+		union all select storage_path from audit.images where dataset_id = any(%(ids)s)
+		union all select overview_path from public.v2_evaluation_gates where dataset_id = any(%(ids)s)
+		union all select v ->> 'image' from public.v2_evaluation_gates g, jsonb_array_elements(g.views) v
+			where g.dataset_id = any(%(ids)s)""",
 		{'ids': ids},
 	).fetchall()
 	return sorted(path for (path,) in rows if path)
@@ -196,7 +216,7 @@ def main() -> int:
 			return 0
 		if export:
 			for schema, table, _ in TABLES:
-				rows = export['tables'].get(f'{schema}.{table}', [])
+				rows = live_rows(export, schema, table)
 				if rows:
 					load(local, schema, table, rows)
 				print(f'{schema}.{table}: {len(rows)}')

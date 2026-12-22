@@ -18,13 +18,13 @@ interface Props {
 
 const MODE_LABEL: Record<ArchiveSearchMode, string> = {
   text: "Text",
-  ai: "AI search",
+  visual: "Visual search",
 };
 
 /**
  * One search field for the archive. It searches authors, places and the
  * uploaders' additional information by default; the in-field mode menu switches it to
- * open-vocabulary AI search.
+ * visual search, which matches a description against what the imagery shows.
  */
 export default function ArchiveSearch({
   mode,
@@ -34,14 +34,14 @@ export default function ArchiveSearch({
   onModeChange,
   onSubmit,
 }: Props) {
-  const isAi = mode === "ai";
+  const isVisual = mode === "visual";
   return (
     <div className="dt-archive-search">
       <SearchOutlined aria-hidden className="dt-archive-search-icon" />
       <Input
         variant="borderless"
-        aria-label={isAi ? "AI search" : "Search authors, places or descriptions"}
-        placeholder={isAi ? "Describe, e.g. standing dead trees" : "Author, place or description"}
+        aria-label={isVisual ? "Visual search" : "Search authors, places or descriptions"}
+        placeholder={isVisual ? "What is visible, e.g. fallen trees" : "Author, place or description"}
         data-testid="dataset-search-input"
         value={value}
         onChange={(event) => onChange(event.target.value)}
@@ -56,7 +56,7 @@ export default function ArchiveSearch({
           selectedKeys: [mode],
           items: [
             { key: "text", label: MODE_LABEL.text },
-            { key: "ai", label: MODE_LABEL.ai },
+            { key: "visual", label: MODE_LABEL.visual },
           ],
           onClick: ({ key }) => onModeChange(key as ArchiveSearchMode),
         }}
@@ -70,11 +70,11 @@ export default function ArchiveSearch({
           {MODE_LABEL[mode]} <DownOutlined />
         </Button>
       </Dropdown>
-      {isAi && (
+      {isVisual && (
         <Button
           type="text"
           size="small"
-          aria-label="Run AI search"
+          aria-label="Run visual search"
           icon={<EnterOutlined />}
           loading={loading}
           disabled={!value.trim()}

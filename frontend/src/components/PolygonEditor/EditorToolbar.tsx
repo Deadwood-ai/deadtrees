@@ -8,8 +8,8 @@ import {
   RobotOutlined,
   DeleteOutlined,
   UndoOutlined,
-  SearchOutlined,
 } from "@ant-design/icons";
+import AreaToolsPanel, { type AreaToolsPanelProps } from "./AreaToolsPanel";
 
 interface Props {
   type: "deadwood" | "forest_cover";
@@ -23,9 +23,11 @@ interface Props {
   onMerge: () => void;
   onClip: () => void;
   onToggleAI: () => void;
-  /** Tree cover only: outline every tree in the current view with the AI. */
-  onFindTrees?: () => void;
+  /** Layer switch, area tools and copy between layers; editors without them leave this out. */
+  areaTools?: AreaToolsPanelProps;
   onDeleteSelected: () => void;
+  /** An AI outline is being shaped: Delete removes it. */
+  canDeleteAIOutline?: boolean;
   onUndo: () => void;
   canUndo: boolean;
   onSave: () => void;
@@ -49,8 +51,9 @@ export default function EditorToolbar({
   onMerge,
   onClip,
   onToggleAI,
-  onFindTrees,
+  areaTools,
   onDeleteSelected,
+  canDeleteAIOutline = false,
   onUndo,
   canUndo,
   onSave,
@@ -63,11 +66,17 @@ export default function EditorToolbar({
   const displayTitle = title || `Editing ${type === "deadwood" ? "deadwood cover" : "tree cover"}`;
 
   return (
-    <div className={`absolute ${position === "top-right" ? "right-4" : "left-4"} ${className || "top-32"} z-20`}>
+    // The toolbar never grows past the map's bottom edge; its body scrolls instead, so Save and
+    // Cancel stay reachable on short screens.
+    <div
+      className={`absolute ${position === "top-right" ? "right-4" : "left-4"} ${className || "top-32"} z-20 flex`}
+      style={{ maxHeight: "calc(100% - 9rem)" }}
+    >
       <Card
         title={displayTitle}
-        className="shadow-lg"
-        style={{ width: 180 }}
+        className="flex max-h-full flex-col shadow-lg"
+        style={{ width: areaTools ? 200 : 180 }}
+        styles={{ body: { overflowY: "auto", minHeight: 0 } }}
         size="small"
       >
         <Space direction="vertical" size="small" className="w-full">
@@ -131,33 +140,36 @@ export default function EditorToolbar({
             loading={isAIProcessing}
             block
             type={isAIActive ? "primary" : "default"}
-            title="AI Segmentation (S) - Draw a box to run AI"
+            title={
+              isAIActive
+                ? "Finish AI (S): keeps the outline and selects it. Clicking the outline does the same."
+                : "AI outline (S): drag a box around one crown or patch; the AI outlines it"
+            }
             htmlType="button"
           >
             {isAIActive ? "Finish AI (S)" : "AI (S)"}
           </Button>
 
-          {type === "forest_cover" && onFindTrees && (
-            <Button
-              icon={<SearchOutlined />}
-              onClick={onFindTrees}
-              disabled={isAIActive || isAIProcessing}
-              block
-              title="Find trees - Outline every tree in the current view with AI"
-              htmlType="button"
-            >
-              Find trees
-            </Button>
+          {areaTools && (
+            <>
+              <Divider style={{ margin: "4px 0" }} />
+              <AreaToolsPanel {...areaTools} />
+              <Divider style={{ margin: "4px 0" }} />
+            </>
           )}
 
           {/* Delete */}
           <Button
             icon={<DeleteOutlined />}
             onClick={onDeleteSelected}
-            disabled={!hasSelection || selectionCount === 0}
+            disabled={!canDeleteAIOutline && (!hasSelection || selectionCount === 0)}
             danger
             block
-            title="Delete selected (D)"
+            title={
+              canDeleteAIOutline
+                ? "Delete the AI outline (D)"
+                : "Delete selected (D). Shift+click or Shift+drag a box to select several."
+            }
           >
             Delete (D) {hasSelection && selectionCount > 0 ? `(${selectionCount})` : ""}
           </Button>

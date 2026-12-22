@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
-import { Button, Input, Select } from "antd";
+import { Button, Input, InputNumber, Select } from "antd";
 import { SearchOutlined } from "@ant-design/icons";
-import { NO_FILTERS, type IAuditListFilters } from "../../../utils/auditReviewList";
+import { DEFAULT_FILTERS, type IAuditListFilters } from "../../../utils/auditReviewList";
 import { DECISION_LABELS, GEOREF_LABELS, REVIEW_ITEMS, REVIEW_ITEM_LABELS } from "../../../utils/auditReview";
 import type { EvaluationDecision, GeorefStatus } from "../../../types/auditChecks";
+import { AOI_VERSION_CHOICES } from "../../../utils/aoiVersion";
 
 interface AuditListFiltersProps {
 	filters: IAuditListFilters;
@@ -67,6 +68,25 @@ export default function AuditListFilters({ filters, onChange, countries, stages,
 						"Any decision",
 					)}
 				</Field>
+				<Field label="Evaluation score">
+					<span className="flex items-center gap-1" data-testid="audit-filter-score">
+						{(["scoreMin", "scoreMax"] as const).map((key, i) => (
+							<span key={key} className="flex items-center gap-1">
+								{i > 0 && <span className="text-gray-400">–</span>}
+								<InputNumber
+									value={filters[key]}
+									onChange={(value) => onChange({ [key]: value ?? null })}
+									min={0}
+									max={1}
+									step={0.05}
+									placeholder={i ? "to" : "from"}
+									aria-label={i ? "Evaluation score up to" : "Evaluation score from"}
+									style={{ width: 80 }}
+								/>
+							</span>
+						))}
+					</span>
+				</Field>
 				<Field label="Georeferencing">
 					{select(
 						"georef",
@@ -85,12 +105,16 @@ export default function AuditListFilters({ filters, onChange, countries, stages,
 					{select("review", 170, [{ label: "For any reason", value: "any" }, ...REVIEW_ITEMS.map((i) => ({ label: REVIEW_ITEM_LABELS[i], value: i }))], "Either")}
 				</Field>
 				<Field label="Reviewed by">{select("reviewedBy", 180, reviewers.map((r) => ({ label: r.email ?? r.id, value: r.id })), "Anyone")}</Field>
+				<Field label="AOI in use">{select("aoiVersion", 150, AOI_VERSION_CHOICES, "Any AOI")}</Field>
+				<Field label="Frozen AOI">
+					{select("aoiFrozen", 110, [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], "Either")}
+				</Field>
 				<Field label="Benchmark">
 					{select("inBenchmark", 150, [{ label: "In benchmark", value: "yes" }, { label: "Not in benchmark", value: "no" }], "Either")}
 				</Field>
 			</div>
 			<div className="flex flex-wrap items-center gap-4">
-				<Button size="small" onClick={() => onChange(NO_FILTERS)}>
+				<Button size="small" onClick={() => onChange(DEFAULT_FILTERS)}>
 					Clear filters
 				</Button>
 			</div>

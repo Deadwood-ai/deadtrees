@@ -44,14 +44,16 @@ def write_check(db, dataset, decision, level, p90=None, refs=None, reason=None):
 	"""Store a check the way the processor stage does."""
 	act_as(db, processor_user(db), PROCESSOR_EMAIL)
 	db.execute(
-		'SELECT public.store_georef_check(%s::jsonb)', (json.dumps(check_json(dataset, decision, level, p90, refs, reason)),)
+		'SELECT public.store_georef_check(%s::jsonb)',
+		(json.dumps(check_json(dataset, decision, level, p90, refs, reason)),),
 	)
 	as_admin(db)
 
 
 def georef_output(db, dataset):
 	return db.execute(
-		'SELECT georef_status, georef_offset_m, review_required FROM audit.dataset_outcomes WHERE dataset_id=%s', (dataset,)
+		'SELECT georef_status, georef_offset_m, review_required FROM audit.dataset_outcomes WHERE dataset_id=%s',
+		(dataset,),
 	).fetchone()
 
 
@@ -59,11 +61,10 @@ def test_the_check_stores_only_its_row_and_the_audit_reads_it(db):
 	dataset = create_dataset(db, create_user(db))
 	write_check(db, dataset, 'uncertain', 'conflict')
 	assert db.execute(RESULT, (dataset,)).fetchone() == ('needs_review', 'check', ['georef'])
-	# a rerun replaces the row; the output is worked out again at once, no audit run is stored
+	# a rerun replaces the row; the output is worked out again at once
 	write_check(db, dataset, 'good', 'strong', 2.7)
 	assert db.execute(RESULT, (dataset,)).fetchone() == ('estimated', 'check', [])
-	assert db.execute('SELECT count(*) FROM audit.runs WHERE dataset_id=%s', (dataset,)).fetchone() == (0,)
-	assert db.execute("SELECT count(*) FROM audit.check_versions WHERE check_key='georef'").fetchone() == (0,)
+	assert db.execute('SELECT count(*) FROM public.v2_georef_checks WHERE dataset_id=%s', (dataset,)).fetchone() == (1,)
 
 
 def test_the_check_estimates_an_offset_and_judges_none(db):
@@ -97,7 +98,9 @@ def test_no_reference_imagery_is_said_and_needs_no_review(db):
 	write_check(db, dataset, 'uncertain', 'insufficient', refs=[], reason='no_qualified_reference')
 	assert georef_output(db, dataset) == ('no_reference', None, [])
 	# a reference with few matches is no reference either
-	write_check(db, dataset, 'uncertain', 'insufficient', refs=[reference(None, inliers=12, inlier_fraction=0.2, cells=1)])
+	write_check(
+		db, dataset, 'uncertain', 'insufficient', refs=[reference(None, inliers=12, inlier_fraction=0.2, cells=1)]
+	)
 	assert georef_output(db, dataset) == ('no_reference', None, [])
 
 
@@ -168,3 +171,97 @@ def test_only_the_processor_stores_checks(db):
 			'SELECT public.store_georef_check(%s::jsonb)',
 			(json.dumps(check_json(dataset, 'good', 'strong', 2.0)),),
 		)
+
+
+@pytest.mark.parametrize('task_type', ['georef_check_v1', 'georef_check_v2'])
+def test_each_check_version_is_a_known_stage_that_redoes_the_shared_done_flag(db, task_type):
+	as_admin(db)
+	assert db.execute(
+		'SELECT public.factory_stage_position(%s), public.factory_failure_stage(%s, null)', (task_type, task_type)
+	).fetchone() == (12, 'georef_check')
+	owner = create_user(db)
+	dataset = create_dataset(db, owner)
+	db.execute(
+		'INSERT INTO public.v2_statuses(dataset_id,has_error,is_georef_check_done,is_cog_done) VALUES (%s,true,true,true)',
+		(dataset,),
+	)
+	act_as(db, owner)
+	db.execute('SELECT public.requeue_dataset_processing(%s, %s)', (dataset, [task_type]))
+	as_admin(db)
+	assert db.execute(
+		'SELECT is_georef_check_done, is_cog_done FROM public.v2_statuses WHERE dataset_id=%s', (dataset,)
+	).fetchone() == (False, True)
+
+
+def queue_retry(db, dataset, attempt=1, delay="interval '1 hour'"):
+	act_as(db, processor_user(db), PROCESSOR_EMAIL)
+	db.execute(f"SELECT public.queue_georef_retry(%s, 'georef_check_v2', %s, now() + {delay})", (dataset, attempt))
+	as_admin(db)
+
+
+def waiting(db, dataset):
+	return db.execute(
+		'SELECT task_types, priority, attempt FROM public.v2_queue WHERE dataset_id=%s ORDER BY id', (dataset,)
+	).fetchall()
+
+
+def test_a_retry_waits_out_of_sight_of_the_workers_and_is_queued_once(db):
+	dataset = create_dataset(db, create_user(db))
+	queue_retry(db, dataset, attempt=2)
+	queue_retry(db, dataset, attempt=2)  # a repeat changes nothing
+	assert waiting(db, dataset) == [(['georef_check_v2'], 1, 2)]
+	visible = 'SELECT count(*) FROM public.v2_queue_positions WHERE dataset_id=%s'
+	assert db.execute(visible, (dataset,)).fetchone() == (0,)
+	db.execute("UPDATE public.v2_queue SET not_before = now() - interval '1 minute' WHERE dataset_id=%s", (dataset,))
+	assert db.execute('SELECT attempt FROM public.v2_queue_positions WHERE dataset_id=%s', (dataset,)).fetchone() == (
+		2,
+	)
+
+
+def test_only_the_processor_queues_retries_and_only_of_the_georeferencing_check(db):
+	dataset = create_dataset(db, create_user(db))
+	act_as(db, create_user(db, can_audit=True))
+	with pytest.raises(psycopg.errors.InsufficientPrivilege), db.transaction():
+		db.execute("SELECT public.queue_georef_retry(%s, 'georef_check_v2', 1, now())", (dataset,))
+	as_admin(db)
+	act_as(db, processor_user(db), PROCESSOR_EMAIL)
+	with pytest.raises(psycopg.errors.InvalidParameterValue):
+		db.execute("SELECT public.queue_georef_retry(%s, 'cog', 1, now())", (dataset,))
+
+
+def test_a_requeue_keeps_a_waiting_retry_unless_it_runs_the_check(db):
+	owner = create_user(db)
+	dataset = create_dataset(db, owner)
+	queue_retry(db, dataset)
+	act_as(db, owner)
+	db.execute("SELECT public.requeue_dataset_processing(%s, array['thumbnail'])", (dataset,))
+	as_admin(db)
+	assert [r[0] for r in waiting(db, dataset)] == [['georef_check_v2'], ['thumbnail']]
+	act_as(db, owner)
+	db.execute("SELECT public.requeue_dataset_processing(%s, array['georef_check_v2'])", (dataset,))
+	as_admin(db)
+	# the retry is gone; the check joins the waiting task
+	assert waiting(db, dataset) == [(['thumbnail', 'georef_check_v2'], 2, 0)]
+
+
+def test_an_unavailable_check_never_replaces_a_check_and_shows_as_unavailable(db):
+	unavailable = {'decision': 'unavailable', 'evidence_level': 'unavailable', 'reason': 'references_unavailable'}
+
+	def store(dataset, row):
+		act_as(db, processor_user(db), PROCESSOR_EMAIL)
+		db.execute(
+			'SELECT public.store_georef_check(%s::jsonb)',
+			(json.dumps({**check_json(dataset, 'good', 'strong', 3.0), **row}),),
+		)
+		as_admin(db)
+
+	checked = create_dataset(db, create_user(db))
+	write_check(db, checked, 'good', 'strong', 3.0)
+	store(checked, unavailable)
+	assert georef_output(db, checked) == ('estimated', 3.0, [])
+
+	unchecked = create_dataset(db, create_user(db))
+	store(unchecked, {**unavailable, 'reference_evidence': [], 'p90_m': None})
+	assert georef_output(db, unchecked) == ('unavailable', None, [])
+	with pytest.raises(psycopg.errors.CheckViolation):
+		store(unchecked, {'decision': 'unavailable', 'evidence_level': 'strong'})

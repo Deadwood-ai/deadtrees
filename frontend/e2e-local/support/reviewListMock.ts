@@ -13,6 +13,7 @@ function matches(row: Row, column: string, filter: string): boolean {
   if (op === "lt") return Number(cell) < Number(value);
   if (op === "gt") return Number(cell) > Number(value);
   if (op === "gte") return Number(cell) >= Number(value);
+  if (op === "lte") return cell !== null && cell !== undefined && Number(cell) <= Number(value);
   if (op === "is") return value === "null" ? cell === null || cell === undefined : String(cell) === value;
   if (op === "neq") return value === "{}" ? (cell as unknown[]).length > 0 : String(cell) !== value;
   if (op === "cs") return value.slice(1, -1).split(",").every((v) => (cell as unknown[]).includes(v));

@@ -8,7 +8,6 @@ from pydantic_settings import BaseSettings
 from rasterio.coords import BoundingBox
 
 from .asset_manifest import (
-	AOI_V1_MODEL_CHECKPOINT_NAME,
 	COMBINED_MODEL_CHECKPOINT_NAME,
 	DEADWOOD_V1_MODEL_CHECKPOINT_NAME,
 )
@@ -57,16 +56,6 @@ TREECOVER_V1_MODEL_CONFIG = {
 	'checkpoint_name': 'restor/tcd-segformer-mit-b5',
 }
 
-# Automatic Area-of-Interest (AOI) segmentation model. Produces one coarse AOI
-# polygon per orthomosaic that an auditor reviews/edits before the dataset is
-# audited. SegFormer-B1, binary inside/outside-AOI classification.
-AOI_V1_MODEL_MODULE = 'aoi_segmentation_v1'
-AOI_V1_MODEL_CONFIG = {
-	'module': AOI_V1_MODEL_MODULE,
-	'checkpoint_name': AOI_V1_MODEL_CHECKPOINT_NAME,
-}
-
-
 DEFAULT_MODEL_PREFERENCES = {
 	LabelDataEnum.deadwood: dict(DEADWOOD_V1_MODEL_CONFIG),
 	LabelDataEnum.forest_cover: dict(TREECOVER_V1_MODEL_CONFIG),
@@ -85,6 +74,8 @@ class LicenseEnum(str, Enum):
 	cc_by_nc_sa = 'CC BY-NC-SA'
 	mit = 'MIT'
 	cc_by_nc = 'CC BY-NC'
+	odc_by = 'ODC-BY'
+	odbl = 'ODbL'
 
 
 class StatusEnum(str, Enum):
@@ -102,6 +93,8 @@ class StatusEnum(str, Enum):
 	embedding_processing = 'embedding_processing'
 	doy_estimation = 'doy_estimation'
 	georef_check = 'georef_check'
+	evaluation_gate = 'evaluation_gate'
+	patch_quality = 'patch_quality'
 	audit_in_progress = 'audit_in_progress'
 
 
@@ -131,28 +124,37 @@ class PredictionQualityEnum(str, Enum):
 	bad = 'bad'
 
 
+# Former names of a task type, still found in queue rows and logs. Each runs as its task
+# type, which is the same model. A model version is never a former name of another: a
+# queued version always runs as that version (aoi_v1 runs v1).
+LEGACY_TASK_TYPE_NAMES = {
+	'deadwood': 'deadwood_v1',
+	'treecover': 'treecover_v1',
+}
+
+
 class TaskTypeEnum(str, Enum):
 	cog = 'cog'  # Generate cloud optimized geotiff
 	thumbnail = 'thumbnail'  # Generate thumbnail image
 	deadwood_v1 = 'deadwood_v1'  # Run deadwood segmentation
 	treecover_v1 = 'treecover_v1'  # Run tree cover segmentation
 	deadwood_treecover_combined_v2 = 'deadwood_treecover_combined_v2'  # Run combined deadwood+treecover segmentation
-	aoi_v1 = 'aoi_v1'  # Auto-generate the dataset area of interest (AOI) polygon
+	aoi_v1 = 'aoi_v1'  # Auto-generate the dataset area of interest (AOI) polygon, model v1
+	aoi_v2 = 'aoi_v2'  # The same with model v2 (separate parts, holes kept)
 	embeddings_v1 = 'embeddings_v1'  # Compute per-tile CLIP embeddings for open-vocab search
 	doy_estimation_v1 = 'doy_estimation_v1'  # Estimate the acquisition date (day-of-year distribution)
 	georef_check_v1 = 'georef_check_v1'  # Measure the georeferencing offset against satellite imagery
+	georef_check_v2 = 'georef_check_v2'  # The same with fine-tuned matcher weights
+	evaluation_gate_v1 = 'evaluation_gate_v1'  # Score the upload: auto-keep, or a person reviews it
+	patch_quality_v1 = 'patch_quality_v1'  # Score every tile's predictions for a major error
 	geotiff = 'geotiff'  # Convert to geotiff
 	metadata = 'metadata'  # Extract metadata
 	odm_processing = 'odm_processing'  # ODM raw image processing
 
 	@classmethod
 	def _missing_(cls, value):
-		legacy_aliases = {
-			'deadwood': cls.deadwood_v1,
-			'treecover': cls.treecover_v1,
-		}
-		if isinstance(value, str):
-			return legacy_aliases.get(value)
+		if isinstance(value, str) and value in LEGACY_TASK_TYPE_NAMES:
+			return cls(LEGACY_TASK_TYPE_NAMES[value])
 		return None
 
 	@property
@@ -164,10 +166,14 @@ class TaskTypeEnum(str, Enum):
 			'deadwood_v1': 'Deadwood',
 			'treecover_v1': 'Tree Cover',
 			'deadwood_treecover_combined_v2': 'Deadwood+Treecover (v2)',
-			'aoi_v1': 'AOI',
+			'aoi_v1': 'AOI (v1)',
+			'aoi_v2': 'AOI',
 			'embeddings_v1': 'Embeddings',
 			'doy_estimation_v1': 'Acquisition date',
-			'georef_check_v1': 'Georeferencing check',
+			'georef_check_v1': 'Georeferencing check (v1)',
+			'georef_check_v2': 'Georeferencing check',
+			'evaluation_gate_v1': 'Evaluation gate',
+			'patch_quality_v1': 'Patch quality',
 			'geotiff': 'GeoTIFF',
 			'metadata': 'Metadata',
 			'odm_processing': 'ODM',
@@ -210,6 +216,7 @@ class QueueTask(BaseModel):
 	current_position: int
 	estimated_time: float | None = None
 	task_types: List[TaskTypeEnum]
+	attempt: int = 0  # retries of a stage queued by the processor itself (georef check)
 
 
 class Status(BaseModel):
@@ -232,6 +239,8 @@ class Status(BaseModel):
 	is_embeddings_done: bool = False
 	is_doy_estimation_done: bool = False
 	is_georef_check_done: bool = False
+	is_evaluation_gate_done: bool = False
+	is_patch_quality_done: bool = False
 	is_metadata_done: bool = False
 	is_odm_done: bool = False
 	has_error: bool = False
@@ -266,7 +275,8 @@ class Dataset(PartialModelMixin, BaseModel):
 	user_id: str
 	created_at: Optional[datetime] = None
 	file_name: str
-	license: LicenseEnum
+	# Only private datasets of core-team uploads have no license (v2_datasets_unlicensed_stays_private).
+	license: Optional[LicenseEnum] = None
 	platform: PlatformEnum
 	project_id: Optional[str] = None
 	authors: List[str]

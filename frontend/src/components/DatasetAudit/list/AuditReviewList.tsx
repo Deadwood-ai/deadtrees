@@ -53,14 +53,14 @@ const LEGACY = "legacy";
 type ListChoice = AuditListTab | typeof LEGACY;
 
 const DESCRIPTIONS: Record<ListChoice, string> = {
-	all: "Every dataset, at any processing stage, with what each check reports.",
+	all: "Every dataset with what each check reports. It starts on finished datasets; the Processing filter shows the others.",
 	pending: "Datasets where a check needs a person: open one and answer the steps marked “Review required”.",
 	benchmark: "The labels the checks are scored on: label new random tiles or datasets, each joins its benchmark with your label.",
 	"labeling-queue": "Datasets to label by hand: who labels each and how far they are. Add a dataset by its ID; the list is an overview and changes nothing on the datasets.",
 	edits: "Every dataset with edits to its predictions: who edited it, the suggested edits still to decide, and whether it is on the labeling queue. Not part of the audit.",
 	flags: "Every issue users reported on a dataset, with who reported it and its status. Not part of the audit.",
 	reference: "Datasets selected for the segmentation benchmark. Open one to manage its reference patches.",
-	legacy: "Read-only. The audit form saved these before the Audit Review; their decisions count as earlier evaluation decisions.",
+	legacy: "Read-only. The audit form saved these before the Audit Review; their decisions no longer count.",
 };
 
 const GROUPS: { title: string; choices: { value: ListChoice; label: string; chip: boolean }[] }[] = [

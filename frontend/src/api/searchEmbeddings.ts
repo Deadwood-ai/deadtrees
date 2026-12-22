@@ -13,7 +13,6 @@ import { supabase } from "../hooks/useSupabase";
 export interface IDatasetSearchResult {
   dataset_id: number;
   similarity: number;
-  tile_count: number;
 }
 
 export interface ITileSearchResult {
@@ -84,10 +83,10 @@ async function rankWithRetry<T>(
   return result.data ?? [];
 }
 
-/** Rank datasets visible to the caller. */
+/** Rank the datasets visible to the caller by their best-matching tile. */
 export async function searchDatasets(
   query: string,
-  matchCount = 100,
+  matchCount = 500,
   minSimilarity = 0,
 ): Promise<IDatasetSearchResult[]> {
   const embedding = await embedQuery(query);

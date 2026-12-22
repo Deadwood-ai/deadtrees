@@ -167,9 +167,9 @@ function Labeler({ definition }: { definition: (typeof BENCHMARKS)[number] }) {
 						<EvaluationReviewer
 							key={targetKey(current)}
 							datasetId={current.dataset_id}
-							images={current.images}
+							gate={current.gate}
 							label={current.label}
-							models={current.models}
+							call={current.call}
 							blind
 							onSave={(review) => onSave(current, review, true)}
 							saving={isPending}

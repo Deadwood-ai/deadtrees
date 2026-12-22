@@ -10,7 +10,8 @@ from shared.models import Dataset
 
 from processor.src.doy_estimation_v1 import assessment, circular, features
 from processor.src.doy_estimation_v1.sentinel2 import S2Lookup, candidate_blocks
-from processor.src.process_doy_estimation import estimate_row, select_aoi
+from processor.src.process_doy_estimation import estimate_row
+from processor.src.utils.stored_inputs import select_aoi
 
 
 def _peak(date: dt.date, sigma: float = 8.0) -> np.ndarray:
@@ -107,19 +108,14 @@ def test_candidate_blocks_follow_the_sentinel_grid():
 
 
 @pytest.mark.unit
-def test_select_aoi_prefers_auditor_aoi_and_ignores_whole_image_and_empty():
+def test_select_aoi_ignores_whole_image_and_empty_aois():
+	# Which AOI counts is public.v2_dataset_aoi's rule; select_aoi only reads it.
 	geom = {'type': 'Polygon', 'coordinates': [[[0, 0], [1, 0], [1, 1], [0, 0]]]}
-	manual = {**geom, 'coordinates': [[[0, 0], [2, 0], [2, 2], [0, 0]]]}
-	aois = [
-		{'geometry': geom, 'source': 'ml_prediction', 'is_whole_image': False, 'created_at': '2026-02-01'},
-		{'geometry': manual, 'source': 'manual', 'is_whole_image': False, 'created_at': '2026-01-01'},
-	]
-	assert select_aoi(aois) == manual
-	assert select_aoi([{'geometry': geom, 'source': 'manual', 'is_whole_image': True}]) is None
+	assert select_aoi({'geometry': geom, 'is_whole_image': False}) == geom
+	assert select_aoi({'geometry': geom, 'is_whole_image': True}) is None
 	# The model found no usable area: the stages read the whole ortho.
-	empty = {'type': 'MultiPolygon', 'coordinates': []}
-	assert select_aoi([{'geometry': empty, 'source': 'ml_prediction', 'is_whole_image': False}]) is None
-	assert select_aoi([]) is None
+	assert select_aoi({'geometry': {'type': 'MultiPolygon', 'coordinates': []}, 'is_whole_image': False}) is None
+	assert select_aoi(None) is None
 
 
 class _Estimate:

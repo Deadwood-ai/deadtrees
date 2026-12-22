@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { IGeorefCheck, IGeorefReferenceEvidence } from "../types/georefCheck";
-import { PROVIDER_NAMES, describeReference, fillTileTemplate, offsetColor, orderedReferences } from "./georefCheck";
+import { PROVIDER_NAMES, describeCheckVersion, describeReference, fillTileTemplate, offsetColor, orderedReferences } from "./georefCheck";
 
 const ref = (provider: string, decides: boolean, inliers: number): IGeorefReferenceEvidence => ({
   provider,
@@ -19,6 +19,7 @@ const ref = (provider: string, decides: boolean, inliers: number): IGeorefRefere
   qualified: decides,
   decides,
   reason: decides ? null : "no_fit",
+  matrix: null,
   sample_pairs: [],
 });
 
@@ -48,13 +49,18 @@ describe("georeferencing check display", () => {
     expect(orderedReferences(check({ reference_evidence: [unmeasured, ref("google", true, 900)] })).map((r) => r.provider)).toEqual(["google", "esri"]);
   });
 
+  it("says which check version ran and when", () => {
+    expect(describeCheckVersion(check({}))).toBe("Check v1 (2 Oct 2026)");
+    expect(describeCheckVersion(check({ model_version: "romav2.0.1-ft1", updated_at: "2026-12-14T11:00:00Z" }))).toBe("Check v2 (14 Dec 2026)");
+  });
+
   it("names Wayback references by their capture date", () => {
     expect(describeReference(check({}), "wayback-123")).toBe("Esri Wayback, captured 2021-06-10");
     expect(describeReference(check({}), "esri")).toBe("Esri World Imagery (current)");
   });
 
   it("has a readable name for every provider in the processor registry", () => {
-    const registry = JSON.parse(readFileSync(new URL("../../../processor/src/georef_check_v1/providers.json", import.meta.url), "utf8")) as { name: string }[];
+    const registry = JSON.parse(readFileSync(new URL("../../../processor/src/georef_check/providers.json", import.meta.url), "utf8")) as { name: string }[];
     const unnamed = registry.map((p) => p.name).filter((name) => name !== "esri" && !PROVIDER_NAMES[name]);
     expect(unnamed).toEqual([]);
     expect(describeReference(check({}), "se-lm-minkarta")).toBe("Lantmäteriet orthophoto (SE)");

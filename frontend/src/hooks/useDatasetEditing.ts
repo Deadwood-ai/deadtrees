@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
-import { message } from "antd";
+import { message, Modal } from "antd";
 import { useNavigate } from "react-router-dom";
 import GeoJSON from "ol/format/GeoJSON";
 import type { Map as OLMap } from "ol";
@@ -10,6 +10,8 @@ import type { User } from "@supabase/supabase-js";
 
 import usePolygonEditor from "./usePolygonEditor";
 import useAISegmentation from "./useAISegmentation";
+import { useAreaTools, type AreaAction } from "./useAreaTools";
+import { addArea } from "../utils/areaEdits";
 import {
   usePredictionLabel,
   useLoadGeometriesForEditing,
@@ -76,6 +78,10 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
   const mapRef = useRef<OLMap | null>(null);
   const orthoLayerRef = useRef<TileLayerWebGL | null>(null);
   const hasLoadedFeatures = useRef(false);
+  // When the current editing session started. Polygons loaded before it are not used: the cache can
+  // still hold the polygons from before the last save, or polygons a cancelled session changed in
+  // place, and saving against those reports conflicts or stores polygons twice.
+  const editStartedAt = useRef(0);
   // A second save while one runs (double click, or Save plus Ctrl/Cmd+S) would store the
   // same polygons twice, so it is ignored.
   const saveInFlight = useRef(false);
@@ -87,18 +93,99 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
   });
 
   const { data: predictionLabel } = usePredictionLabel(datasetId, editingLayerType);
-  const { data: loadedGeometries } = useLoadGeometriesForEditing(predictionLabel?.id, editingLayerType);
+  const { data: loadedGeometries, dataUpdatedAt: geometriesLoadedAt } = useLoadGeometriesForEditing(
+    predictionLabel?.id,
+    editingLayerType,
+  );
   const saveCorrections = useSaveCorrections();
 
   // Editor hooks
-  const editor = usePolygonEditor({ mapRef: mapRef as React.MutableRefObject<OLMap | null> });
+  const editor = usePolygonEditor({
+    mapRef: mapRef as React.MutableRefObject<OLMap | null>,
+    layerType: editingLayerType,
+  });
   const ai = useAISegmentation({
     mapRef: mapRef as React.MutableRefObject<OLMap | null>,
     getOrthoLayer: () => orthoLayerRef.current ?? undefined,
     getTargetVectorSource: () => editor.getOverlayLayer()?.getSource() ?? undefined,
     onBeforeAddFeatures: editor.saveHistorySnapshot,
+    onFinish: editor.selectFeatures,
   });
   const disableAI = ai.disable;
+  const areaTools = useAreaTools({
+    mapRef: mapRef as React.MutableRefObject<OLMap | null>,
+    getTargetSource: () => editor.getOverlayLayer()?.getSource(),
+    onBeforeChange: editor.saveHistorySnapshot,
+    findInArea: ai.findInArea,
+  });
+  const { cancel: cancelAreaTool, discardPreview } = areaTools;
+
+  // Text for "Find in area"; follows the layer until the user types their own.
+  const [findPrompt, setFindPrompt] = useState("");
+  // Polygons copied from the other layer, merged in once that layer has loaded.
+  const pendingCopyRef = useRef<Geometry[]>([]);
+  const findPromptText = findPrompt || (editingLayerType === "deadwood" ? "dead tree" : "tree");
+
+  // Only one tool works the map at a time: starting one ends the others (an AI outline is kept
+  // as it is), so clicks never place vertices for two tools at once.
+  const toggleDraw = useCallback(() => {
+    if (editor.isDrawing) {
+      editor.toggleDraw(false);
+      return;
+    }
+    if (ai.isActive) ai.finish();
+    cancelAreaTool();
+    editor.toggleDraw(true);
+  }, [ai, cancelAreaTool, editor]);
+
+  const toggleAI = useCallback(() => {
+    // While the AI works, its result would be dropped; the key waits for it.
+    if (ai.isProcessing) return;
+    if (ai.isActive) {
+      ai.finish();
+      return;
+    }
+    editor.toggleDraw(false);
+    cancelAreaTool();
+    discardPreview();
+    editor.clearSelection();
+    ai.enable();
+  }, [ai, cancelAreaTool, discardPreview, editor]);
+
+  const startAreaTool = useCallback((kind: AreaAction) => {
+    if (ai.isProcessing) return;
+    if (ai.isActive) ai.finish();
+    editor.toggleDraw(false);
+    areaTools.start(kind, kind === "find" ? findPromptText : "");
+  }, [ai, areaTools, editor, findPromptText]);
+
+  const cutHole = useCallback(() => {
+    if (ai.isActive) ai.finish();
+    cancelAreaTool();
+    editor.cutHoleWithDrawn();
+  }, [ai, cancelAreaTool, editor]);
+
+  /** Deletes the selection; in AI mode it deletes the outline being shaped. */
+  const deleteSelected = useCallback(() => {
+    if (ai.isActive) {
+      if (!ai.hasOutline) return;
+      ai.finish(); // selects the outline
+    }
+    editor.deleteSelected();
+  }, [ai, editor]);
+
+  /** Esc: stops the running tool and keeps what it made; with no tool running, clears the selection. */
+  const stopCurrentTool = useCallback(() => {
+    if (ai.isActive) {
+      ai.finish();
+    } else if (editor.isDrawing) {
+      editor.toggleDraw(false);
+    } else if (areaTools.action) {
+      cancelAreaTool();
+    } else if (!areaTools.preview) {
+      editor.clearSelection();
+    }
+  }, [ai, areaTools.action, areaTools.preview, cancelAreaTool, editor]);
 
   // Derived state
   const hasDeadwood = !!deadwoodLabel.data?.id;
@@ -128,6 +215,7 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
         navigate("/sign-in");
         return;
       }
+      editStartedAt.current = Date.now();
       setEditingLayerType(layerType);
       setIsEditing(true);
       if (datasetId) {
@@ -149,27 +237,73 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
     [datasetId, user, navigate, editor, emitDebugEvent, hasDeadwood, hasForestCover]
   );
 
+  /** Ends AI, area drawing and any search preview; unlocks the map. */
+  const stopTools = useCallback(() => {
+    disableAI();
+    cancelAreaTool();
+    discardPreview();
+  }, [disableAI, cancelAreaTool, discardPreview]);
+
+  /** Whether the editor holds changes that a save would store. */
+  const hasUnsavedChanges = useCallback(() => {
+    const current = editor.getOverlayLayer()?.getSource()?.getFeatures() ?? [];
+    const { deletions, additions } = buildSavePayload(initialFeatures, current, geoJson);
+    return deletions.length > 0 || additions.length > 0;
+  }, [editor, initialFeatures, geoJson]);
+
   // Cancel editing
-  const handleCancelEditing = useCallback(() => {
+  const cancelEditingNow = useCallback(() => {
     if (datasetId && editingLayerType) {
       trackAppEvent("edit_cancelled", {
         dataset_id: datasetId,
         layer_type: editingLayerType,
       });
     }
-    disableAI(); // ends an AI refine session and unlocks the map
+    stopTools();
     editor.stopEditing();
     editor.getOverlayLayer()?.getSource()?.clear();
     setIsEditing(false);
     setEditingLayerType(null);
     setInitialFeatures([]);
     message.info("Editing cancelled");
-  }, [datasetId, editingLayerType, editor, disableAI]);
+  }, [datasetId, editingLayerType, editor, stopTools]);
 
-  // Save edits
-  const handleSaveEdits = useCallback(async () => {
-    if (!predictionLabel?.id || !editingLayerType || !user?.id || !datasetId) return;
-    if (saveInFlight.current) return;
+  /** Cancel asks first when there is unsaved work; cancelling drops it for good. */
+  const handleCancelEditing = useCallback(() => {
+    if (!hasUnsavedChanges()) {
+      cancelEditingNow();
+      return;
+    }
+    Modal.confirm({
+      title: "Discard your unsaved changes?",
+      content: "Polygons you drew, changed or deleted since the last save will be lost.",
+      okText: "Discard changes",
+      okButtonProps: { danger: true },
+      cancelText: "Keep editing",
+      onOk: cancelEditingNow,
+    });
+  }, [cancelEditingNow, hasUnsavedChanges]);
+
+  // Closing or reloading the tab with unsaved work asks the browser to confirm.
+  useEffect(() => {
+    if (!isEditing) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!hasUnsavedChanges()) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [isEditing, hasUnsavedChanges]);
+
+  /**
+   * Saves the active layer's changes and keeps editing. Returns false when the save failed or
+   * another save is still running, true when it was saved or there was nothing to save.
+   */
+  const saveCurrentLayer = useCallback(async ({ quiet = false } = {}): Promise<boolean> => {
+    if (!predictionLabel || !editingLayerType || !user?.id || !datasetId) return false;
+    // A double click on Save, or Save plus Ctrl/Cmd+S, must not send the same additions twice.
+    if (saveInFlight.current) return false;
 
     saveInFlight.current = true;
     setIsSaving(true);
@@ -190,9 +324,8 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
       });
 
       if (deletions.length === 0 && additions.length === 0) {
-        message.info("No changes to save");
-        setIsSaving(false);
-        return;
+        if (!quiet) message.info("No changes to save");
+        return true;
       }
 
       const result = await saveCorrections.mutateAsync({
@@ -210,12 +343,13 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
 
       if (!result.success) {
         if (result.conflict_ids && result.conflict_ids.length > 0) {
-          message.error(`Conflict detected on ${result.conflict_ids.length} polygons. Please reload and try again.`);
+          message.error(
+            `Conflict on ${result.conflict_ids.length} polygons: another save changed them. Cancel and reopen the editor to load the latest version.`,
+          );
         } else {
           message.error(result.message);
         }
-        setIsSaving(false);
-        return;
+        return false;
       }
 
       message.success("Corrections saved successfully!");
@@ -223,13 +357,8 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
         dataset_id: datasetId,
         layer_type: editingLayerType,
       });
-      disableAI(); // ends an AI refine session and unlocks the map
-      editor.stopEditing();
-      editor.getOverlayLayer()?.getSource()?.clear();
-      setIsEditing(false);
-      setEditingLayerType(null);
-      setInitialFeatures([]);
       setRefreshKey((k) => k + 1);
+      return true;
     } catch (error) {
       console.error("Failed to save corrections:", error);
       const errorMsg = error instanceof Error ? error.message : "unknown";
@@ -240,15 +369,71 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
       } else {
         message.error("Failed to save corrections");
       }
+      return false;
     } finally {
       saveInFlight.current = false;
       setIsSaving(false);
     }
-  }, [predictionLabel?.id, editingLayerType, user?.id, datasetId, editor, initialFeatures, geoJson, saveCorrections, emitDebugEvent, disableAI]);
+  }, [predictionLabel, editingLayerType, user?.id, datasetId, editor, initialFeatures, geoJson, saveCorrections, emitDebugEvent]);
+
+  // Save edits and leave editing
+  const handleSaveEdits = useCallback(async () => {
+    if (!(await saveCurrentLayer())) return;
+    stopTools();
+    editor.stopEditing();
+    editor.getOverlayLayer()?.getSource()?.clear();
+    setIsEditing(false);
+    setEditingLayerType(null);
+    setInitialFeatures([]);
+  }, [saveCurrentLayer, stopTools, editor]);
+
+  /**
+   * Switches the session to the other prediction layer: saves the active one first, then loads
+   * the other. `copy` polygons are merged into the new layer as one undo step.
+   */
+  const switchLayer = useCallback(async (target: LayerType, copy: Geometry[] = []) => {
+    if (!isEditing || isSaving || target === editingLayerType) return;
+    if (ai.isProcessing) {
+      message.info("Wait for the AI to finish before switching layers.");
+      return;
+    }
+    if (target === "deadwood" ? !hasDeadwood : !hasForestCover) {
+      message.info(`This dataset has no ${target === "deadwood" ? "deadwood" : "tree cover"} layer.`);
+      return;
+    }
+    if (!(await saveCurrentLayer({ quiet: true }))) return;
+    stopTools();
+    pendingCopyRef.current = copy;
+    hasLoadedFeatures.current = false;
+    // The other layer counts as a new editing session: only a list fetched from now on is edited.
+    editStartedAt.current = Date.now();
+    // Start the new layer clean: no features, selection or undo steps from the old one.
+    editor.clearAll();
+    setInitialFeatures([]);
+    setFindPrompt("");
+    setEditingLayerType(target);
+  }, [isEditing, isSaving, editingLayerType, hasDeadwood, hasForestCover, ai.isProcessing, saveCurrentLayer, stopTools, editor]);
+
+  /** Copies the selected polygons into the other layer and switches to it. */
+  const copySelectionToOtherLayer = useCallback(() => {
+    const copies = editor.selection.map((f) => f.getGeometry()?.clone()).filter((g): g is Geometry => !!g);
+    if (copies.length === 0 || !editingLayerType) {
+      message.info("Select the polygons to copy first.");
+      return;
+    }
+    void switchLayer(editingLayerType === "deadwood" ? "forest_cover" : "deadwood", copies);
+  }, [editor.selection, editingLayerType, switchLayer]);
 
   // Load geometries into editor when editing starts
   useEffect(() => {
-    if (isEditing && loadedGeometries && editingLayerType && mapRef.current && !hasLoadedFeatures.current) {
+    if (
+      isEditing &&
+      loadedGeometries &&
+      geometriesLoadedAt >= editStartedAt.current &&
+      editingLayerType &&
+      mapRef.current &&
+      !hasLoadedFeatures.current
+    ) {
       emitDebugEvent("load-geometries:effect-enter", {
         layerType: editingLayerType,
         loadedCount: loadedGeometries.length,
@@ -271,8 +456,28 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
       const overlaySource = editor.getOverlayLayer()?.getSource();
       if (overlaySource) {
         hasLoadedFeatures.current = true;
-        overlaySource.clear();
-        loadedGeometries.forEach((f) => overlaySource.addFeature(f));
+        // Polygons drawn while the list was still loading are kept; they are saved as additions.
+        const drawnWhileLoading = overlaySource
+          .getFeatures()
+          .filter((f) => f.get("is_new") === true && f.get("dt_role") !== "bbox");
+        // They stay on the layer rather than being cleared and added back: removing them would end
+        // an AI outline that is still being refined.
+        overlaySource
+          .getFeatures()
+          .filter((f) => !drawnWhileLoading.includes(f))
+          .forEach((f) => overlaySource.removeFeature(f));
+        overlaySource.addFeatures(loadedGeometries);
+        const copies = pendingCopyRef.current;
+        pendingCopyRef.current = [];
+        if (copies.length > 0) {
+          editor.saveHistorySnapshot();
+          for (const geometry of copies) {
+            const edit = addArea(overlaySource.getFeatures() as Feature<Geometry>[], geometry);
+            edit.removed.forEach((f) => overlaySource.removeFeature(f));
+            overlaySource.addFeatures(edit.added);
+          }
+          message.success(`Copied ${copies.length} polygons. Save to keep them.`);
+        }
         emitDebugEvent("load-geometries:overlay-populated", {
           loadedCount: loadedGeometries.length,
           overlayCount: overlaySource.getFeatures().length,
@@ -288,18 +493,19 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
       hasLoadedFeatures.current = false;
       emitDebugEvent("load-geometries:editing-stopped");
     }
-  }, [isEditing, loadedGeometries, editingLayerType, editor, emitDebugEvent]);
+  }, [isEditing, loadedGeometries, geometriesLoadedAt, editingLayerType, editor, emitDebugEvent]);
 
   // Keyboard shortcuts
   useEffect(() => {
     if (!isEditing) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (isTextField(e.target)) return;
 
-      // Undo: Ctrl/Cmd+Z
+      // Undo: Ctrl/Cmd+Z. While drawing it takes back the last vertex.
       if ((e.ctrlKey || e.metaKey) && e.key === "z" && !e.shiftKey) {
         e.preventDefault();
+        if (editor.undoLastPoint()) return;
         if (editor.canUndo) editor.undo();
         return;
       }
@@ -313,25 +519,58 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
 
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
+      if (e.key === "Escape") {
+        stopCurrentTool();
+        return;
+      }
+
       switch (e.key.toLowerCase()) {
+        case "1":
+          e.preventDefault();
+          void switchLayer("deadwood");
+          break;
+        case "2":
+          e.preventDefault();
+          void switchLayer("forest_cover");
+          break;
+        case "q":
+          e.preventDefault();
+          startAreaTool("add");
+          break;
+        case "e":
+          e.preventDefault();
+          startAreaTool("remove");
+          break;
+        case "f":
+          e.preventDefault();
+          startAreaTool("find");
+          break;
+        case "t":
+          if (editor.selection?.length > 0) {
+            e.preventDefault();
+            copySelectionToOtherLayer();
+          }
+          break;
         case "s":
           e.preventDefault();
-          ai.isActive ? ai.disable() : ai.enable();
+          toggleAI();
           break;
         case "a":
           e.preventDefault();
-          editor.toggleDraw();
+          toggleDraw();
           break;
         case "c":
           if (editor.selection?.length === 1) {
             e.preventDefault();
-            editor.cutHoleWithDrawn();
+            cutHole();
           }
           break;
         case "d":
-          if (editor.selection?.length > 0) {
+        case "delete":
+        case "backspace":
+          if (editor.selection?.length > 0 || ai.hasOutline) {
             e.preventDefault();
-            editor.deleteSelected();
+            deleteSelected();
           }
           break;
         case "g":
@@ -351,7 +590,7 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isEditing, editor, ai, handleSaveEdits, handleCancelEditing]);
+  }, [isEditing, editor, ai, switchLayer, copySelectionToOtherLayer, handleSaveEdits, stopCurrentTool, startAreaTool, toggleAI, toggleDraw, cutHole, deleteSelected]);
 
   return {
     // State
@@ -367,6 +606,9 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
     // Editor instances
     editor,
     ai,
+    areaTools,
+    findPrompt: findPromptText,
+    setFindPrompt,
 
     // Callbacks
     handleMapReady,
@@ -374,5 +616,16 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
     handleStartEditing,
     handleCancelEditing,
     handleSaveEdits,
+    switchLayer,
+    copySelectionToOtherLayer,
+    tools: { toggleDraw, toggleAI, startAreaTool, cutHole, deleteSelected, stopCurrentTool },
   };
+}
+
+/** Typing in a text field must not trigger editor keys; a focused button, radio or switch must. */
+function isTextField(target: EventTarget | null): boolean {
+  if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
+  if (target instanceof HTMLElement && target.isContentEditable) return true;
+  if (!(target instanceof HTMLInputElement)) return false;
+  return !["radio", "checkbox", "button", "submit", "reset", "range", "color"].includes(target.type);
 }

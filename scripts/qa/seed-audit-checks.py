@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Seed one local dataset with automated audit check results for the Audit Review page
 (docs/qa/playbooks/auditor-check-review.md): a georeferencing check that needs review
-(one qualified reference, 19.8 m) with match lines, a dataset evaluation the deciding model
-could not tell (Luna excludes; COG issue) with four tiles, and prediction quality on ten tiles
-where the judges disagree on one deadwood tile, with stored tile images and one answer of
-another reviewer. The runs are stored through audit.finish_run, as the audit worker does.
+(one qualified reference, 19.8 m) with match lines, an evaluation gate that sends the dataset to
+review (score 0.61) with its overview and eight native views, and the patch classifier's
+verdicts on the 16 tiles of its CLIP grid for the preferred deadwood and forest cover
+predictions and a combined_v2 deadwood prediction (docs/patch-quality.md), plus one answer of
+another reviewer. Rows are written as their processing stages store them.
 
 Local stack only: it refuses a database that is not on 127.0.0.1 or localhost.
 Usage, after scripts/qa/env.sh up and reset:
@@ -33,7 +34,8 @@ COG = os.path.join(DATA, 'cogs/qa-audit-review/review.tif')
 PX = 4096
 if not os.path.exists(COG):
 	os.makedirs(os.path.dirname(COG), exist_ok=True)
-	subprocess.run(['gdal_translate', '-q', '-of', 'COG', '-srcwin', '4000', '6000', str(PX), str(PX), SOURCE, COG], check=True)
+	# 204.8 map units at 5 cm, so the CLIP grid of 51.2 m tiles is 4 x 4 (the source is at 1.87 cm)
+	subprocess.run(['gdal_translate', '-q', '-of', 'COG', '-srcwin', '4000', '6000', '10976', '10976', '-outsize', str(PX), str(PX), SOURCE, COG], check=True)
 SHA = hashlib.sha256(open(COG, 'rb').read()).hexdigest()
 # what the page reads its image facts from (the shape rio-cogeo reports)
 ORTHO_INFO = json.dumps(
@@ -81,8 +83,8 @@ insert into public.v2_datasets (id, file_name, user_id, license, platform, autho
 values ({ds}, 'qa-audit-review.tif', '{OWNER}', 'CC BY', 'drone', array['QA audit review'], 'public', 2020, 7, 31)""")
 psql(f"""
 insert into public.v2_statuses (dataset_id, current_status, is_upload_done, is_ortho_done, is_cog_done, is_thumbnail_done,
-	is_deadwood_done, is_forest_cover_done, is_metadata_done, is_combined_model_done, has_error)
-values ({ds}, 'idle', true, true, true, true, true, true, true, true, false);
+	is_deadwood_done, is_forest_cover_done, is_metadata_done, is_combined_model_done, is_evaluation_gate_done, has_error)
+values ({ds}, 'idle', true, true, true, true, true, true, true, true, true, false);
 insert into public.v2_cogs (dataset_id, cog_file_name, version, cog_file_size, cog_info, cog_processing_runtime, cog_path)
 values ({ds}, 'review.tif', 1, {os.path.getsize(COG)}, '{{}}', 0.1, 'qa-audit-review/review.tif');
 insert into public.v2_orthos (dataset_id, ortho_file_name, version, ortho_file_size, sha256, bbox, ortho_info)
@@ -113,29 +115,6 @@ insert into public.v2_georef_checks (dataset_id, model_version, rules_version, d
 values ({ds}, 'romav2.0.1', 'georef-rules-v2', 'uncertain', 'insufficient', 'no_qualified_reference', null, 0, 0, 0, false,
 	'{json.dumps(evidence)}', '{{"dop_bw": "too_few_matches"}}', '{json.dumps(metadata)}')""")
 
-# --- check versions, with their rules, and runs ----------------------------------------
-def version(check, name, rules, config=None):
-	"""The check's active version and rules; a stack seeded with an older version name switches over."""
-	conf = json.dumps(config or {})
-	psql(f"update audit.check_versions set is_active = false where check_key = '{check}' and version <> '{name}' and is_active")
-	vid = int(psql(f"""insert into audit.check_versions (check_key, version, config, is_active, activated_at)
-		values ('{check}', '{name}', '{conf}', true, now())
-		on conflict (check_key, version) do update set is_active = true returning id"""))
-	psql(f"""insert into audit.check_rules (version_id, name, config, is_active, activated_at)
-		values ({vid}, 'rules-v1', '{json.dumps(rules)}', true, now())
-		on conflict (version_id, name) do update set is_active = true""")
-	return vid
-
-
-def run(check, vid):
-	return int(psql(f"""insert into audit.runs (check_key, version_id, dataset_id, queue, status, started_at)
-		values ('{check}', {vid}, {ds}, 'upload', 'running', now()) returning id"""))
-
-
-def finish(rid, result):
-	psql(f"select audit.finish_run({rid}, '{json.dumps(result).replace(chr(39), chr(39) * 2)}'::jsonb)")
-
-
 def tile(col, row, size):
 	x0 = X0 + col * SIZE_M / PX
 	y1 = Y1 - row * SIZE_M / PX
@@ -144,65 +123,65 @@ def tile(col, row, size):
 	return {'pixel_window': [col, row, col + size, row + size], 'geometry': geometry, 'mpp': 0.05, 'size_px': 1024}
 
 
-def image(check, rid, kind, col, row, size, tile_index=None, label_id=None, bands=(1, 2, 3)):
-	folder = f"audit/{check}/{ds}/run-{rid}/" + (f"tile-{col}-{row}/" if tile_index else '')
-	rel = folder + f"{kind}{'-' + str(label_id) if label_id else ''}.jpg"
-	jpeg(os.path.join(DATA, rel), col, row, size, bands)
-	return {'tile_index': tile_index, 'prediction_label_id': label_id, 'kind': kind, 'storage_path': rel,
-	        'content_type': 'image/jpeg', 'width': 512, 'height': 512}
+# --- evaluation gate: the score is over the threshold (review); eight native views with images, patches without
+GATE = f"audit/evaluation_gate/{ds}/qa"  # a scoring's folder; the stage names it with a random key
+jpeg(os.path.join(DATA, GATE, 'overview.jpg'), 0, 0, PX)
+views = []
+for n, (c, r) in enumerate([(600, 700), (2600, 500), (900, 2700), (2900, 2900), (1700, 1700), (300, 1900), (3300, 1500), (1900, 3300)], 1):
+	jpeg(os.path.join(DATA, GATE, f'native-{n}.jpg'), c, r, 512)
+	views.append({'kind': 'native', 'score': 0.9 if n == 2 else 0.55, 'depth': 0.6, 'window': [c, r, 512, 512],
+	              'footprint': tile(c, r, 512)['geometry'], 'image': f'{GATE}/native-{n}.jpg'})
+for n in range(48):
+	c, r = 80 + (n % 8) * 480, 80 + (n // 8) * 640
+	views.append({'kind': 'patch', 'score': 0.75 if n in (9, 10, 17) else 0.6, 'depth': 0.5, 'window': [c, r, 480, 480],
+	              'footprint': tile(c, r, 480)['geometry'], 'image': None})
+score = sum(v['score'] for v in views) / len(views)
+psql(f"""
+insert into public.v2_evaluation_gates (dataset_id, model_version, ortho_sha256, score, thresholds, empty, overview_path, views, metadata)
+values ({ds}, 'simple_b16_nocrop_mean@2026-12-08', '{SHA}', {score}, '{{"85": 0.4479, "90": 0.4151, "95": 0.3885}}', false,
+	'{GATE}/overview.jpg', '{json.dumps(views)}', '{{"device": "cpu", "views": {{"native": 8, "patch": 48}}}}')""")
 
-
-# --- dataset evaluation: Haiku cannot tell (unsure), a COG issue, four native tiles -----
-ev_vid = version('dataset_evaluation', 'v3-qa', {'decider': 'haiku', 'band_major_at': 90})
-ev = run('dataset_evaluation', ev_vid)
-spots = [(600, 700), (2600, 500), (900, 2700), (2900, 2900)]
-flags = {'cog_issue': 80, 'thumbnail_issue': 10, 'reprocess': 70, 'blurry': 5}
-finish(ev, {
-	'inputs': {'ortho_sha256': SHA},
-	'evidence': {'empty': False, 'band_check': {'likelihood': 0, 'findings': []}, 'coverage': {'tiles': 4, 'tile_picker': 'kmeans-inside-v1'}},
-	'tiles': [tile(c, r, 512) for c, r in spots],
-	'images': [image('dataset_evaluation', ev, 'overview', 0, 0, PX)]
-	+ [image('dataset_evaluation', ev, 'raw', c, r, 512, n) for n, (c, r) in enumerate(spots, start=1)],
-	'dataset_judgements': [
-		{'judge': 'luna-medium', 'verdict': 'major', 'likelihood': 70, 'cog_issue': True, 'thumbnail_issue': False,
-		 'exclude_reason': 'artifacts', 'summary': 'RGB forest scene, sharp; black edge band in the COG', 'raw': {'flags': flags}},
-		{'judge': 'haiku-5.5', 'verdict': 'not_assessable', 'likelihood': 20, 'cog_issue': True, 'thumbnail_issue': False,
-		 'exclude_reason': None, 'summary': 'Sharp RGB forest image with a COG edge artifact', 'raw': {'flags': flags}},
-	],
-})
-
-# --- prediction quality: deadwood major on tiles 3 and 4; on tile 8 Luna says major, Haiku decides ok ---
-pq = run('prediction_quality', version('prediction_quality', 'pq-v2-qa', {'decider': 'haiku'}))
-DW, FC = 9001, 9002
-major = {3, 4, 8}
-tiles, images, judgements = [], [], []
-for n in range(1, 11):
-	c, r = 300 + ((n - 1) % 5) * 720, 900 + ((n - 1) // 5) * 1400
-	tiles.append(tile(c, r, 640))
-	images.append(image('prediction_quality', pq, 'raw', c, r, 640, n))
-	images.append(image('prediction_quality', pq, 'deadwood_overlay', c, r, 640, n, DW, (1, 1, 3)))
-	images.append(image('prediction_quality', pq, 'forest_cover_overlay', c, r, 640, n, FC, (2, 2, 2)))
-	for judge in ('luna-medium', 'haiku-5.5'):
-		disagrees = n == 8 and judge == 'haiku-5.5'
-		# what the model saw: error types with their share of the tile, and its own words
-		bad = n in major and not disagrees
-		judgements.append({
-			'tile_index': n, 'layer': 'deadwood', 'judge': judge, 'verdict': 'major' if bad else 'ok',
-			'likelihood': 90 if bad else 20 if disagrees else 5,
-			'problems': {'m1_dead_missed': {'likelihood': 90, 'area_pct': 12}, 'm4_dw_on_lying_wood': {'likelihood': 60, 'area_pct': 3}} if bad else {},
-			'summary': None, 'raw': {'errors': ['Several dead crowns in the upper half are not marked blue.'] if bad else []},
-		})
-		judgements.append({
-			'tile_index': n, 'layer': 'forest_cover', 'judge': judge, 'verdict': 'minor' if n == 7 else 'ok',
-			'likelihood': 30 if n == 7 else 5, 'problems': {}, 'summary': None, 'raw': {'errors': []},
-		})
-finish(pq, {
-	'inputs': {'ortho_sha256': SHA, 'aoi': None, 'label_ids': {'deadwood': DW, 'forest_cover': FC}},
-	'evidence': {'coverage': {'mode': 'sampled', 'tiles_total': 10, 'tiles': 10, 'exclude_set': 10, 'training_set': 0}},
-	'tiles': tiles,
-	'images': images,
-	'tile_judgements': judgements,
-})
+# --- prediction quality: the patch classifier on the 4 x 4 CLIP grid (51.2 m tiles), for the preferred
+# deadwood and forest cover predictions and a combined_v2 deadwood prediction (the layer drop-down) ---
+PREFERRED = {
+	'deadwood': {'module': 'deadwood_segmentation_v1_moehring', 'checkpoint_name': 'segformer_b5_full_epoch_100.safetensors'},
+	'forest_cover': {'module': 'treecover_segmentation_oam_tcd', 'checkpoint_name': 'restor/tcd-segformer-mit-b5'},
+}
+LABELS = [(9001, 'deadwood', PREFERRED['deadwood']), (9002, 'forest_cover', PREFERRED['forest_cover']),
+          (9003, 'deadwood', {'module': 'deadwood_treecover_combined_v2'})]
+for label_id, layer, config in LABELS:
+	psql(f"""insert into public.v2_labels (id, dataset_id, user_id, label_source, label_type, label_data, model_config)
+		values ({label_id}, {ds}, '{OWNER}', 'model_prediction', 'semantic_segmentation', '{layer}', '{json.dumps(config)}')""")
+GRID = 4  # 204.8 m of COG = 4 x 4 tiles of 512 px at 10 cm
+cells = [(c, r) for r in range(GRID) for c in range(GRID)]
+zero = '[' + ','.join(['0'] * 1024) + ']'
+for c, r in cells:
+	g = tile(c * 1024, r * 1024, 1024)['geometry']  # 1024 px of the 5 cm COG = 512 px of the 10 cm grid
+	psql(f"""insert into public.v2_tile_embeddings (dataset_id, geometry, embedding, pixel_x0, pixel_y0, pixel_x1, pixel_y1)
+		values ({ds}, st_setsrid(st_geomfromgeojson('{json.dumps(g)}'), 4326), '{zero}', {c * 512}, {r * 512}, {c * 512 + 512}, {r * 512 + 512})""")
+# deadwood: majors on three tiles, one ambiguous; the right column lies outside the AOI; tree cover: one minor
+VERDICTS = ('ok', 'minor', 'major', 'ambiguous')
+PROBS = {'ok': [0.7, 0.2, 0.05, 0.05], 'minor': [0.2, 0.6, 0.15, 0.05], 'major': [0.05, 0.15, 0.75, 0.05], 'ambiguous': [0.2, 0.1, 0.1, 0.6]}
+for label_id, layer, config in LABELS:
+	if layer == 'deadwood':
+		verdicts = {(1, 0): 'major', (2, 1): 'major', (0, 3): 'major', (2, 2): 'ambiguous', (1, 2): 'minor'}
+		if label_id == 9003:
+			verdicts = {(1, 0): 'major', (0, 0): 'minor'}
+	else:
+		verdicts = {(2, 3): 'minor'}
+	rows = [(c, r, 0.0 if c == GRID - 1 else 1.0, verdicts.get((c, r), 'ok')) for c, r in cells]
+	inside = [v for c, r, share, v in rows if share >= 0.9]
+	counts = {v: inside.count(v) for v in VERDICTS}
+	scoring = int(psql(f"""insert into public.v2_patch_quality (dataset_id, label_id, layer, model_config, context_label_id,
+		model_version, ortho_sha256, grid_epsg, tiles, complete, inside, ok, minor, major, ambiguous, completed_at)
+		values ({ds}, {label_id}, '{layer}', '{json.dumps(config)}', {9002 if layer == 'deadwood' else 9001}, 'patch_quality_v1',
+		'{SHA}', {SRID}, {len(rows)}, true, {len(inside)}, {counts['ok']}, {counts['minor']}, {counts['major']},
+		{counts['ambiguous']}, now()) returning id"""))
+	values = ','.join(
+		f"({scoring}, {c * 512}, {r * 512}, {share}, '{v}', {', '.join(map(str, PROBS[v]))})" for c, r, share, v in rows
+	)
+	psql(f"""insert into public.v2_patch_quality_tiles (scoring_id, pixel_x0, pixel_y0, aoi_share, verdict, p_ok, p_minor,
+		p_major, p_ambiguous) values {values}""")
 
 # another reviewer already answered georef: not passed
 psql(f"""insert into audit.dataset_human_reviews (dataset_id, check_key, georef_status, reviewed_by)

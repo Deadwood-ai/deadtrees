@@ -168,7 +168,7 @@ def test_only_visible_model_predictions_are_correctable(db):
 	as_admin(db)
 	db.execute('UPDATE public.v2_datasets SET archived=true WHERE id=%s', (archived_dataset,))
 	db.execute(
-		"INSERT INTO audit.legacy_decisions(dataset_id,decision,decided_at) VALUES (%s,'exclude',now())",
+		"INSERT INTO audit.dataset_human_reviews(dataset_id,check_key,decision) VALUES (%s,'dataset_evaluation','exclude')",
 		(excluded_dataset,),
 	)
 	hidden = [(dataset, *create_prediction(db, dataset, owner)) for dataset in (private_dataset, archived_dataset, excluded_dataset)]

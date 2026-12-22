@@ -138,7 +138,7 @@ Common facts:
 Typical order:
 
 ```text
-upload -> odm if raw images -> geotiff -> metadata -> cog -> thumbnail -> deadwood_v1 -> treecover_v1 -> deadwood_treecover_combined_v2 -> aoi_v1 -> embeddings_v1 -> doy_estimation_v1 -> georef_check_v1
+upload -> odm if raw images -> geotiff -> metadata -> cog -> thumbnail -> deadwood_v1 -> treecover_v1 -> deadwood_treecover_combined_v2 -> aoi_v2 -> embeddings_v1 -> doy_estimation_v1 -> georef_check_v2 -> evaluation_gate_v1
 ```
 
 Critical behavior:
@@ -150,10 +150,15 @@ Critical behavior:
 - Do not rerun legacy replacement stages such as `deadwood_v1` or `treecover_v1`
   on datasets that may already have audit edits or geometry corrections. Use
   non-replacing combined-model stages where appropriate.
+- `aoi_v2` (AOI model) needs `geotiff` in the same run; `aoi_v1` stays runnable and
+  stores its own AOI next to v2's (`processor/src/aoi_segmentation/versions.py`).
+  A queued model version always runs that version: a new version gets its own task
+  type, and an old version is never an alias of a newer one.
 - `doy_estimation_v1` (acquisition-date model, `docs/doy-estimation.md`) reads the
   stored COG, so it can be rerun alone; bulk reruns go through
   `scripts/requeue_doy_estimation.py`.
-- `georef_check_v1` (georeferencing check, `docs/georef-check.md`) also reads the
+- `georef_check_v2` (georeferencing check, `docs/georef-check.md`; `georef_check_v1`
+  stays runnable) also reads the
   stored COG and AOI and can be rerun alone; bulk reruns go through
   `scripts/requeue_georef_check.py`.
 - ODM and model stages rely on Docker named volumes to avoid filesystem and UID

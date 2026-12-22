@@ -46,18 +46,13 @@ const finishedAudit = {
   georef_offset_m: 2.6,
   date_replace: true,
   date_new: "2024-07-02",
+  // the patch classifier's tiles inside the AOI (ambiguous ones not counted)
   deadwood_total: 16,
   deadwood_major: 1,
   deadwood_minor: 3,
-  deadwood_reasoning: [
-    { verdict: "major", summary: "Shadows under the canopy are marked as deadwood.", errors: [] },
-  ],
   forest_cover_total: 16,
   forest_cover_major: 0,
   forest_cover_minor: 2,
-  forest_cover_reasoning: [
-    { verdict: "minor", summary: "A small clearing is counted as tree cover.", errors: [] },
-  ],
 };
 const dateEstimate = {
   dataset_id: 77,
@@ -339,7 +334,7 @@ test("mobile owners can inspect excluded datasets without desktop management too
   await details(page).click();
   const drawer = page.getByRole("dialog");
   await expect(drawer).toContainText(
-    "The image did not pass the quality check, so it is not on the public map. It stays in your account.",
+    "The image was excluded after a review, so it is not on the public map. It stays in your account.",
   );
   await expect(drawer.getByTestId("dataset-image-quality")).toHaveText(
     "Excluded from public map",
@@ -390,10 +385,9 @@ test("the panel shows the dataset page's quality findings", async ({
   await expect(drawer.getByTestId("dataset-phenology-probability")).toHaveText("82%");
   await expect(drawer.getByTestId("dataset-audit-deadwood")).toContainText("1/16 major, 3 minor");
   await expect(drawer.getByTestId("dataset-audit-tree-cover")).toContainText("0/16 major, 2 minor");
+  // the classifier gives verdicts only: no reasoning opens
   await drawer.getByTestId("dataset-audit-deadwood").getByText("1/16 major, 3 minor").click();
-  await expect(drawer.getByTestId("dataset-audit-deadwood-reasoning")).toContainText(
-    "Shadows under the canopy are marked as deadwood.",
-  );
+  await expect(drawer.getByTestId("dataset-audit-deadwood-reasoning")).toHaveCount(0);
   for (const retired of ["Generated results", "Quality review", "Not yet reviewed", "Pending"]) {
     await expect(drawer).not.toContainText(retired);
   }
@@ -438,7 +432,7 @@ test("the panel tells the owner an excluded dataset left the public map", async 
   await expect(drawer.getByTestId("dataset-image-quality")).toHaveText(
     "Excluded from public map: not true colour",
   );
-  await expect(drawer).toContainText("did not pass the quality check");
+  await expect(drawer).toContainText("was excluded after a review");
   // the other findings stay visible
   await expect(drawer.getByTestId("dataset-audit-georef")).toHaveText("About 2.6 m off");
   await expect(drawer).toBeInViewport({ ratio: 1 });

@@ -110,6 +110,8 @@ class DownloadStatus(BaseModel):
 	job_id: str
 	message: str = ''
 	download_path: str = ''
+	# Share of the file prepared so far, from 0 to 1, while a build that reports it is processing.
+	progress: float | None = None
 
 
 def parse_dataset_id(dataset_id: str) -> int:
@@ -264,7 +266,12 @@ def _status_response(
 			download_path=export_url(job, user_id),
 		)
 	if status.state == JobState.PROCESSING:
-		return DownloadStatus(status=DownloadStatusEnum.PROCESSING, job_id=job_id, message=f'{noun} is being prepared')
+		message = f'{noun} is being prepared'
+		if status.progress is not None:
+			message += f' ({status.progress:.0%})'
+		return DownloadStatus(
+			status=DownloadStatusEnum.PROCESSING, job_id=job_id, message=message, progress=status.progress
+		)
 	# A missing job was never started, expired, or belongs to content that has since changed.
 	message = status.message or f'{noun} is not being prepared. Please request the download again.'
 	return DownloadStatus(status=DownloadStatusEnum.FAILED, job_id=job_id, message=message)
@@ -314,7 +321,7 @@ async def _dataset_bundle_job(
 		labels = read_export_scope(client, dataset_id) if include_labels else None
 	metadata = metadata_response.data[0] if metadata_response.data else None
 
-	version = content_version([(dataset, ortho, metadata, labels)], token)
+	version = content_version([(dataset, ortho, metadata, labels)])
 	filename = get_bundle_filename(dataset_id, include_labels, include_parquet, use_original_filename, version)
 	job = prepared_job(settings.downloads_path / str(dataset_id) / filename)
 	return job, dataset, ortho, metadata, labels
@@ -410,7 +417,7 @@ async def _labels_job(dataset_id: int, token: str) -> tuple[PreparedFileJob, Exp
 	await get_accessible_dataset(dataset_id=dataset_id, token=token, kind=ExportKind.LABELS)
 	with use_client(token) as client:
 		scope = read_export_scope(client, dataset_id)
-	filename = get_labels_filename(dataset_id, labels_content_version(scope, token))
+	filename = get_labels_filename(dataset_id, labels_content_version(scope))
 	return prepared_job(settings.downloads_path / str(dataset_id) / filename), scope
 
 
@@ -431,7 +438,7 @@ async def get_labels(
 	)
 	job, scope = await _labels_job(dataset_id_int, token)
 	record_download_request(user.id, [dataset_id_int], 'labels')
-	build = partial(create_consolidated_geopackage, dataset_id_int, scope)
+	build = partial(create_consolidated_geopackage, dataset_id_int, scope, progress=job.report_progress)
 	manifest = Manifest(ExportKind.LABELS, (dataset_id_int,))
 	return _start_job(job, background_tasks, build, manifest, f'labels_{dataset_id_int}', 'Labels GeoPackage', user.id)
 
@@ -559,7 +566,6 @@ async def prepare_multi_bundle(
 			label_scopes = {dataset.id: read_export_scope(client, dataset.id) for dataset, *_ in datasets_info}
 	version = content_version(
 		[(dataset, ortho, metadata, label_scopes[dataset.id] if label_scopes is not None else None) for dataset, ortho, metadata, _ in datasets_info],
-		token,
 	)
 	job_id = generate_bundle_job_id(id_list, include_labels, include_parquet, use_original_filename, version)
 	record_download_request(user.id, id_list, 'bundle')

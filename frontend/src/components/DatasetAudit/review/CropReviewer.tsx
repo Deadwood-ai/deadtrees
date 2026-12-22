@@ -1,108 +1,67 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Button, Segmented, Slider, Tag, type InputRef } from "antd";
+import { Button, Segmented, Slider, Tag } from "antd";
 import { CheckOutlined, LeftOutlined, RightOutlined } from "@ant-design/icons";
-import type { AuditVerdict, IAuditImage, ITileJudgement, ITileReview, PredictionLayer, TileReviewInput } from "../../../types/auditChecks";
+import type { IShownImage, ITileReview, ITileVerdict, PredictionLayer } from "../../../types/auditChecks";
 import type { CropImageKind } from "../../../utils/auditChecks";
-import { LAYER_LABELS, stepCrop } from "../../../utils/auditChecks";
-import { LAYER_MODES, cropFindings } from "../../../utils/tileFindings";
-import {
-	MODE_KEYS,
-	draftReview,
-	needsFailureMode,
-	savedLayer,
-	suggestedLayer,
-	toggledProblem,
-	withNote,
-	withProblem,
-	withVerdict,
-	type ILayerDraft,
-} from "../../../utils/cropAnswers";
+import { VERDICT_COLOR, stepCrop } from "../../../utils/auditChecks";
+import { LAYER_MODES, MODE_KEYS, needsFailureMode, suggestedLayer } from "../../../utils/cropAnswers";
 import { useAuditShortcuts } from "../checks/useAuditShortcuts";
+import ClassifierVerdict from "./ClassifierVerdict";
 import CropAnswerPanel, { OVERLAY, PREDICTION_LABELS } from "./CropAnswerPanel";
 import CropImage from "./CropImage";
 import CropImages from "./CropImages";
+import { useCropAnswer, type CropAnswer } from "./useCropAnswer";
 import { usePredictionOpacity } from "./usePredictionOpacity";
-import type { IBenchmarkToggle } from "../benchmark/useBenchmarkToggle";
 
 /** A crop to review, in review order. */
 export interface ICropReviewItem {
 	id: number;
-	/** the call on the tile (audit.tile_calls); null when it has none (or the review is blind) */
-	verdict: AuditVerdict | null;
+	/** the patch classifier's verdict on the tile; null where it did not score it */
+	classifier: ITileVerdict | null;
 }
 
 export interface CropReviewerProps {
 	crops: ICropReviewItem[];
-	/** the prediction layer you answer on each crop: the audit step's, or the benchmark's */
+	/** the prediction layer you answer on each crop: the benchmark's */
 	layer: PredictionLayer;
-	/** the crop's stored image: raw, or a layer's prediction over it */
-	imageOf: (cropId: number, kind: CropImageKind) => IAuditImage | null;
-	/** the models' answers: what they saw, and the problems that come ticked */
-	judgements: ITileJudgement[];
-	/** the answer a tile's call rests on (audit.tile_calls.judgement_id): marked as deciding, the others are greyed */
-	decidingJudgement?: (cropId: number) => number | null;
-	/** the answer a tile has on the layer: in the audit the review its call rests on, in the
-	 * benchmark the tile's label */
+	/** the crop's picture: raw, or the layer's prediction over it */
+	imageOf: (cropId: number, kind: CropImageKind) => IShownImage | null;
+	/** the answer a tile has on the layer: its benchmark label */
 	mine: (cropId: number) => Pick<ITileReview, "verdict" | "problems" | "note"> | null;
 	cropId: number | null;
 	onSelectCrop: (cropId: number) => void;
-	/** stores the answer on one tile, ticked for the layer's benchmark or not; false when nothing was saved */
-	onAnswer: (cropId: number, answer: Pick<TileReviewInput, "verdict" | "problems" | "note">, inBenchmark: boolean) => Promise<boolean>;
-	/** Enter once every crop has your answer: the next step */
-	onDone?: () => void;
-	/** B: the crop goes into the layer's benchmark or out of it again (operators) */
-	benchmark?: Pick<IBenchmarkToggle, "isMember" | "toggle" | "pending">;
-	/** M: back to the map for context */
-	onShowMap?: () => void;
-	/** above the images, e.g. the layer rating that follows from the crops */
+	/** stores the answer on one tile; false when nothing was saved */
+	onAnswer: (cropId: number, answer: CropAnswer) => Promise<boolean>;
+	/** above the images, e.g. who labeled the crop */
 	header?: ReactNode;
 	/** the keys work: the reviewer is on screen */
 	active: boolean;
 	disabled: boolean;
-	/** the models stay hidden until you answer: the benchmark labels blind */
+	/** the classifier stays hidden until you answer: the benchmark labels blind */
 	blind?: boolean;
 	/** a random new benchmark tile: on to another one without labeling this one */
 	onSkip?: () => void;
 }
 
-/** The strip's colours: OK green, minor amber, major red, ambiguous purple, can't tell grey; nothing yet light grey. */
-const VERDICT_COLOR: Record<AuditVerdict, string> = { ok: "#16a34a", minor: "#f59e0b", major: "#dc2626", ambiguous: "#9333ea", not_assessable: "#9ca3af" };
 const NO_CALL = "#d1d5db";
 
-/** The crop review: a crop large with its prediction, the strip of all crops, what the models saw
- * and your answer per error type. The audit's prediction steps and the benchmark use it alike.
- * Keys: ← → crops, Tab next without your answer, T raw or prediction,
- * V side by side, - + prediction opacity (also [ ]), A S D F G H an error type yes or no, O the
- * other failure mode, 1 2 3 4 decision, Enter save and on, B benchmark in or out, M map. */
+/** The benchmark's crop review: a crop large with its prediction, the strip of all crops, the
+ * classifier's verdict (once the crop has a label) and your answer per failure mode.
+ * Keys: ← → crops, Tab next without your answer, T raw or prediction, V side by side,
+ * - + prediction opacity (also [ ]), A S D F G H a failure mode yes or no, O the other failure
+ * mode, 1 2 3 4 decision, Enter save and on. */
 export default function CropReviewer(props: CropReviewerProps) {
-	const { crops, layer, imageOf, judgements, decidingJudgement, mine, cropId, onSelectCrop, onAnswer, onDone, benchmark, onShowMap, header, active, disabled, blind, onSkip } = props;
+	const { crops, layer, imageOf, mine, cropId, onSelectCrop, onAnswer, header, active, disabled, blind, onSkip } = props;
 	const [sideBySide, setSideBySide] = useState(true);
 	const [showPrediction, setShowPrediction] = useState(true);
 	const { opacity, setOpacity, weaker, stronger } = usePredictionOpacity();
-	const [saving, setSaving] = useState(false);
-	// what you changed on a crop and not saved yet
-	const [edits, setEdits] = useState<Map<number, ILayerDraft>>(new Map());
-	const noteField = useRef<InputRef>(null);
 
 	const index = crops.findIndex((c) => c.id === cropId);
 	const crop = index >= 0 ? crops[index] : null;
 	const answered = (id: number) => !!mine(id);
-
-	/** The starting point on a tile: the check's call with the models' findings. */
-	const suggested = (id: number): ILayerDraft => suggestedLayer(judgements, id, layer, crops.find((c) => c.id === id)?.verdict ?? null);
-	/** Your answer on a tile as it stands: what you changed, else what was saved, else the suggestion. */
-	const draftOf = (id: number): ILayerDraft => {
-		const saved = mine(id);
-		return edits.get(id) ?? (saved ? savedLayer(saved, layer) : suggested(id));
-	};
-	const draft = crop ? draftOf(crop.id) : null;
-	const layerDraft: ILayerDraft = draft ?? { verdict: "ok", problems: {}, note: "" };
-	const edit = (change: (d: ILayerDraft) => ILayerDraft): ILayerDraft | null => {
-		if (!crop || disabled) return null;
-		const next = change(layerDraft);
-		setEdits((m) => new Map(m).set(crop.id, next));
-		return next;
-	};
+	// a new label starts blank: the benchmark labels blind
+	const answer = useCropAnswer({ layer, crop: crop?.id ?? null, saved: mine, suggested: () => suggestedLayer(null, layer), onAnswer, disabled });
+	const { draft, edited, saving } = answer;
 
 	const goTo = (id: number | null) => {
 		if (id === null) return;
@@ -118,60 +77,28 @@ export default function CropReviewer(props: CropReviewerProps) {
 		}
 		return null;
 	};
-	/** Where Save and Enter go once every crop has your answer: with a next step (the Audit Review),
-	 * nowhere, as Enter then opens that step; without one (reviewing a benchmark's labels), on to
-	 * the next crop in the list, stopping at the last. */
-	const nextAfter = (): number | null => {
-		const open = nextOpen();
-		if (open !== null || onDone) return open;
-		return crops[crops.findIndex((c) => c.id === cropId) + 1]?.id ?? null;
-	};
+	/** Where Save and Enter go: the next crop without your answer, else (reviewing a benchmark's
+	 * labels) the next crop in the list, stopping at the last. */
+	const nextAfter = (): number | null => nextOpen() ?? crops[index + 1]?.id ?? null;
 
-	/** Stores a tile's answer; false when nothing was saved (minor or major without a failure mode). */
-	const store = async (answer: ILayerDraft | null = draft, inBenchmark = false) => {
-		if (!crop || !answer || disabled || saving || needsFailureMode(answer)) return false;
-		setSaving(true);
-		const saved = await onAnswer(crop.id, draftReview(answer, layer), inBenchmark).finally(() => setSaving(false));
-		if (saved)
-			setEdits((m) => {
-				const rest = new Map(m);
-				rest.delete(crop.id);
-				return rest;
-			});
-		return saved;
-	};
-	/** Saves a crop's answer and goes to the next crop without one (see nextAfter). */
-	const save = async (answer: ILayerDraft | null = draft) => {
-		if (!(await store(answer))) return;
+	/** Saves a crop's answer and goes to the next crop (see nextAfter). */
+	const save = async () => {
+		if (!(await answer.store())) return;
 		goTo(nextAfter());
 	};
-	/** B: the tile goes into the benchmark, your answer stored as its label, or out of it again. */
-	const toggleBenchmark = async () => {
-		if (!benchmark || !crop) return;
-		await benchmark.toggle(crop.id, () => store(draft, true));
-	};
-	/** A crop's colour in the strip: your answer, else the check's call (the deciding model's
-	 * verdict). Blind: nothing before your answer. */
+	/** A crop's colour in the strip: your answer, else the classifier's verdict. Blind: nothing before your answer. */
 	const stripColor = (id: number): string => {
 		const own = mine(id);
 		if (own) return VERDICT_COLOR[own.verdict];
-		const call = blind ? null : crops.find((c) => c.id === id)?.verdict;
+		const call = blind ? null : crops.find((c) => c.id === id)?.classifier?.verdict;
 		return call ? VERDICT_COLOR[call] : NO_CALL;
 	};
 	// one crop alone (a random benchmark tile) has nothing to step through
 	const several = crops.length > 1;
-	const benchmarkName = `${LAYER_LABELS[layer].toLowerCase()} benchmark`;
-	/** A verdict key only decides; Enter saves. */
-	const verdictKey = (verdict: AuditVerdict) => () => void edit((d) => withVerdict(d, verdict, layer));
-	// A S D F G H: the layer's error types in list order
-	const modeKeys = Object.fromEntries(LAYER_MODES[layer].map((mode, i) => [MODE_KEYS[i], () => void edit((d) => toggledProblem(d, mode))]));
-	// Enter saves a crop you have not answered or changed since; on an answered one it goes on to
-	// the next crop without your answer, and once there is none, to the next step
+	// Enter saves a crop you have not answered or changed since; on an answered one it goes on
 	const enter = () => {
-		if (crop && (!answered(crop.id) || edits.has(crop.id))) return void save();
-		const next = nextAfter();
-		if (next !== null) goTo(next);
-		else onDone?.();
+		if (crop && (!answered(crop.id) || edited(crop.id))) return void save();
+		goTo(nextAfter());
 	};
 
 	useAuditShortcuts(
@@ -191,31 +118,18 @@ export default function CropReviewer(props: CropReviewerProps) {
 			"=": stronger,
 			"[": weaker,
 			"]": stronger,
-			...modeKeys,
-			// the field takes the next keys; Escape leaves it
-			o: () => noteField.current?.focus(),
-			"1": verdictKey("ok"),
-			"2": verdictKey("minor"),
-			"3": verdictKey("major"),
-			"4": verdictKey("ambiguous"),
+			...answer.keys,
 			Enter: enter,
-			b: benchmark && crop ? () => void toggleBenchmark() : undefined,
-			m: onShowMap,
 		},
 		active && !!crop,
 	);
 	// before a crop is picked, any of the crop keys starts with the first one
-	useAuditShortcuts({ Enter: () => goTo(crops[0]?.id ?? null), ArrowRight: () => goTo(crops[0]?.id ?? null), m: onShowMap }, active && !crop);
+	useAuditShortcuts({ Enter: () => goTo(crops[0]?.id ?? null), ArrowRight: () => goTo(crops[0]?.id ?? null) }, active && !crop);
 
 	return (
 		<div className="flex h-full min-h-0 w-full gap-3" data-testid="crop-reviewer">
 			<div className="flex min-w-0 flex-1 flex-col gap-2">
 				{header}
-				{crop && onDone && answered(crop.id) && !edits.has(crop.id) && nextOpen() === null && (
-					<div className="rounded bg-emerald-50 px-2 py-1 text-xs text-emerald-900" data-testid="crop-review-done">
-						You answered all crops. Enter: next step
-					</div>
-				)}
 				<div className="flex flex-wrap items-center justify-between gap-2">
 					<div className="flex items-center gap-1.5 text-sm font-semibold">
 						{several && (
@@ -225,7 +139,7 @@ export default function CropReviewer(props: CropReviewerProps) {
 								<Button size="small" icon={<RightOutlined />} aria-label="Next crop" onClick={() => step(1)} />
 							</>
 						)}
-						{crop && answered(crop.id) && !edits.has(crop.id) && (
+						{crop && answered(crop.id) && !edited(crop.id) && (
 							<Tag className="m-0 font-normal" color="blue" icon={<CheckOutlined />}>
 								answered
 							</Tag>
@@ -266,11 +180,6 @@ export default function CropReviewer(props: CropReviewerProps) {
 								{ label: "Prediction", value: "prediction" },
 							]}
 						/>
-						{onShowMap && (
-							<Button size="small" onClick={onShowMap}>
-								Map (M)
-							</Button>
-						)}
 					</div>
 				</div>
 				{crop ? (
@@ -296,7 +205,9 @@ export default function CropReviewer(props: CropReviewerProps) {
 						[nextOpen() ?? stepCrop(crops, cropId, 1)].flatMap((id) =>
 							id === null || id === crop.id
 								? []
-								: [imageOf(id, "raw"), imageOf(id, OVERLAY[layer])].flatMap((image) => (image ? [<CropImage key={image.id} image={image} />] : [])),
+								: [imageOf(id, "raw"), imageOf(id, OVERLAY[layer])].flatMap((image) =>
+										image ? [<CropImage key={"render_path" in image ? image.render_path : image.storage_path} image={image} />] : [],
+									),
 						)}
 				</div>
 				{several && <CropStrip crops={crops} cropId={cropId} color={stripColor} answered={answered} onSelect={goTo} />}
@@ -305,26 +216,8 @@ export default function CropReviewer(props: CropReviewerProps) {
 				</div>
 			</div>
 			<aside className="flex w-80 flex-shrink-0 flex-col gap-3 overflow-y-auto border-l border-gray-100 pl-3">
-				{crop && draft && (
-					<CropAnswerPanel
-						layer={layer}
-						findings={cropFindings(judgements, crop.id, layer, decidingJudgement?.(crop.id) ?? null)}
-						draft={layerDraft}
-						onProblem={(mode, answer) => edit((d) => withProblem(d, mode, answer))}
-						onNote={(note) => edit((d) => withNote(d, note))}
-						noteRef={noteField}
-						onSubmit={enter}
-						onVerdict={(verdict) => edit((d) => withVerdict(d, verdict, layer))}
-						disabled={disabled || saving}
-						blind={blind}
-						benchmark={{
-							member: benchmark ? benchmark.isMember(crop.id) : null,
-							onToggle: () => void toggleBenchmark(),
-							disabled: disabled || saving || !!benchmark?.pending,
-							name: benchmarkName,
-						}}
-					/>
-				)}
+				{crop && !blind && crop.classifier && <ClassifierVerdict verdict={crop.classifier} />}
+				{crop && draft && <CropAnswerPanel {...answer.panel} onSubmit={enter} />}
 				{crop && (
 					<div className="mt-auto flex flex-col gap-1.5 border-t border-gray-100 pt-2">
 						{onSkip && (

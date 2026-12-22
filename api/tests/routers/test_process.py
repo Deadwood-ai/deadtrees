@@ -92,7 +92,7 @@ def test_create_processing_task_marks_aoi_required(test_dataset, auth_token):
 	"""AOI applicability is persisted so completion logic only waits for AOI when requested."""
 	response = client.put(
 		f'/datasets/{test_dataset}/process',
-		json={'task_types': ['geotiff', 'cog', 'thumbnail', 'aoi_v1']},
+		json={'task_types': ['geotiff', 'cog', 'thumbnail', 'aoi_v2']},
 		headers={'Authorization': f'Bearer {auth_token}'},
 	)
 
@@ -228,8 +228,8 @@ def test_create_processing_task_rejects_public_non_owner_without_mutating_status
 	assert queue == []
 
 
-def test_privileged_non_owner_rerun_replaces_the_owners_task(test_dataset, auth_token, test_user2):
-	"""A privileged rerun must replace the owner's waiting task, not queue a second one."""
+def test_privileged_non_owner_rerun_adds_to_the_owners_task(test_dataset, auth_token, test_user, test_user2):
+	"""A privileged rerun adds its stages to the owner's waiting task, not a second task."""
 	response = client.put(
 		f'/datasets/{test_dataset}/process',
 		json={'task_types': ['metadata']},
@@ -253,7 +253,7 @@ def test_privileged_non_owner_rerun_replaces_the_owners_task(test_dataset, auth_
 	assert response.status_code == 200
 	with use_service_client() as service_client:
 		queue = service_client.table(settings.queue_table).select('id,user_id,task_types').eq('dataset_id', test_dataset).execute().data
-	assert queue == [{'id': response.json()['id'], 'user_id': test_user2, 'task_types': ['geotiff', 'cog']}]
+	assert queue == [{'id': response.json()['id'], 'user_id': test_user, 'task_types': ['geotiff', 'metadata', 'cog']}]
 
 
 def test_create_processing_task_invalid_dataset(auth_token):
@@ -405,9 +405,8 @@ def test_priority_queue_order(auth_token, test_user):
 				supabaseClient.table(settings.datasets_table).delete().eq('id', dataset_id).execute()
 
 
-def test_rerun_removes_old_queue_items(test_dataset, auth_token):
-	"""Test that rerunning a dataset removes old queue items"""
-	# Create initial task
+def test_rerun_adds_to_the_waiting_queue_item(test_dataset, auth_token):
+	"""A rerun of a dataset with a waiting task adds its stages to that task: nothing waiting is lost."""
 	response = client.put(
 		f'/datasets/{test_dataset}/process',
 		json={'task_types': ['geotiff', 'cog', 'thumbnail'], 'priority': 2},
@@ -416,29 +415,20 @@ def test_rerun_removes_old_queue_items(test_dataset, auth_token):
 	assert response.status_code == 200
 	first_task_id = response.json()['id']
 
-	# Verify task exists in queue
-	with use_client(auth_token) as supabaseClient:
-		response = supabaseClient.table(settings.queue_table).select('*').eq('dataset_id', test_dataset).execute()
-		assert len(response.data) == 1
-		assert response.data[0]['id'] == first_task_id
-
-	# Rerun the same dataset (should remove old task)
 	response = client.put(
 		f'/datasets/{test_dataset}/process',
 		json={'task_types': ['metadata'], 'priority': 1},
 		headers={'Authorization': f'Bearer {auth_token}'},
 	)
 	assert response.status_code == 200
-	second_task_id = response.json()['id']
+	assert response.json()['id'] == first_task_id
 
-	# Verify only new task exists, old one was removed
 	with use_client(auth_token) as supabaseClient:
 		response = supabaseClient.table(settings.queue_table).select('*').eq('dataset_id', test_dataset).execute()
 		assert len(response.data) == 1
-		assert response.data[0]['id'] == second_task_id
-		assert response.data[0]['id'] != first_task_id
-		assert 'metadata' in response.data[0]['task_types']
-		assert response.data[0]['priority'] == 1
+		assert response.data[0]['id'] == first_task_id
+		assert response.data[0]['task_types'] == ['geotiff', 'metadata', 'cog', 'thumbnail']
+		assert response.data[0]['priority'] == 2
 
 
 def test_rerun_blocks_active_processing(test_dataset, auth_token, test_user):
@@ -502,7 +492,7 @@ def test_rerun_succeeds_after_failed_processing(test_dataset, auth_token):
 			}
 		).eq('dataset_id', test_dataset).execute()
 
-	# Rerun should succeed (removes old task, adds new one)
+	# Rerun should succeed; the waiting task gains the stages
 	response = client.put(
 		f'/datasets/{test_dataset}/process',
 		json={'task_types': ['geotiff', 'cog', 'thumbnail', 'metadata'], 'priority': 1},
@@ -510,7 +500,7 @@ def test_rerun_succeeds_after_failed_processing(test_dataset, auth_token):
 	)
 	assert response.status_code == 200
 	second_task_id = response.json()['id']
-	assert second_task_id != first_task_id
+	assert second_task_id == first_task_id
 
 	# Verify new task is in queue with correct task types
 	with use_client(auth_token) as supabaseClient:
@@ -521,7 +511,7 @@ def test_rerun_succeeds_after_failed_processing(test_dataset, auth_token):
 		assert 'cog' in response.data[0]['task_types']
 		assert 'thumbnail' in response.data[0]['task_types']
 		assert 'metadata' in response.data[0]['task_types']
-		assert response.data[0]['priority'] == 1
+		assert response.data[0]['priority'] == 2  # the waiting task's higher priority
 		assert response.data[0]['is_processing'] is False
 
 		status_response = supabaseClient.table(settings.statuses_table).select('*').eq('dataset_id', test_dataset).execute()
@@ -569,16 +559,14 @@ def test_rerun_combined_task_resets_only_combined_prediction_flag(test_dataset, 
 		assert status['is_combined_model_done'] is False
 
 
-def test_rerun_multiple_old_queue_items(test_dataset, auth_token, test_user):
-	"""Test that rerunning removes multiple old queue items for the same dataset"""
-	# Create multiple tasks manually (simulating duplicate entries)
-	# Note: Direct queue manipulation requires authenticated user context
+def test_rerun_folds_duplicate_queue_items_into_one(test_dataset, auth_token, test_user):
+	"""Duplicate waiting tasks of a dataset are folded into the oldest with the rerun's stages."""
 	task_ids = []
 	with use_client(auth_token) as supabaseClient:
-		for i in range(3):
+		for _ in range(3):
 			task_data = {
 				'dataset_id': test_dataset,
-				'user_id': test_user,  # Use test_user fixture instead of auth call
+				'user_id': test_user,
 				'task_types': ['geotiff', 'cog'],
 				'priority': 2,
 				'is_processing': False,
@@ -586,26 +574,38 @@ def test_rerun_multiple_old_queue_items(test_dataset, auth_token, test_user):
 			response = supabaseClient.table(settings.queue_table).insert(task_data).execute()
 			task_ids.append(response.data[0]['id'])
 
-	# Verify all 3 tasks exist
-	with use_client(auth_token) as supabaseClient:
-		response = supabaseClient.table(settings.queue_table).select('*').eq('dataset_id', test_dataset).execute()
-		assert len(response.data) == 3
-
-	# Rerun should remove all old tasks and add one new one
 	response = client.put(
 		f'/datasets/{test_dataset}/process',
 		json={'task_types': ['metadata']},
 		headers={'Authorization': f'Bearer {auth_token}'},
 	)
 	assert response.status_code == 200
-	new_task_id = response.json()['id']
+	assert response.json()['id'] == min(task_ids)
 
-	# Verify only new task exists
 	with use_client(auth_token) as supabaseClient:
 		response = supabaseClient.table(settings.queue_table).select('*').eq('dataset_id', test_dataset).execute()
-		assert len(response.data) == 1
-		assert response.data[0]['id'] == new_task_id
-		assert response.data[0]['id'] not in task_ids
+		assert [(r['id'], r['task_types']) for r in response.data] == [(min(task_ids), ['geotiff', 'metadata', 'cog'])]
+
+
+def test_rerun_of_a_failed_dataset_must_redo_the_failed_stage(test_dataset, auth_token):
+	"""An audit backfill cannot clear a real failure: the API answers 409 and changes nothing."""
+	with use_service_client() as supabaseClient:
+		supabaseClient.table(settings.statuses_table).update(
+			{'has_error': True, 'error_message': 'cog processing failed: x', 'error_stage': 'cog'}
+		).eq('dataset_id', test_dataset).execute()
+
+	response = client.put(
+		f'/datasets/{test_dataset}/process',
+		json={'task_types': ['geotiff', 'patch_quality_v1'], 'priority': 1},
+		headers={'Authorization': f'Bearer {auth_token}'},
+	)
+	assert response.status_code == 409
+	assert 'cog_processing' in response.json()['detail']
+
+	with use_service_client() as supabaseClient:
+		status = supabaseClient.table(settings.statuses_table).select('has_error').eq('dataset_id', test_dataset).execute()
+		queue = supabaseClient.table(settings.queue_table).select('id').eq('dataset_id', test_dataset).execute()
+	assert status.data[0]['has_error'] is True and queue.data == []
 
 
 def test_lost_requeue_response_returns_the_task_a_worker_already_claimed(test_dataset, auth_token, monkeypatch):

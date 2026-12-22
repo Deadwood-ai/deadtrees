@@ -1,19 +1,21 @@
 import { Button, Tag, Tooltip } from "antd";
+import { LockOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
 import { isSortable, type IAuditListRow, type IDatasetPlace, type IListSort } from "../../../utils/auditReviewList";
 import { processingColumns } from "./processingColumns";
+import AoiKindTag from "../AoiKindTag";
 import {
-	DECISION_LABELS,
 	REVIEW_ITEM_LABELS,
-	SOURCE_LABELS,
+	evaluationCell,
 	georefText,
 	layerResult,
 	share,
 } from "../../../utils/auditReview";
 import { formatIsoDate } from "../../../utils/acquisitionDate";
+import { FROZEN_AOI_HELP, aoiVersionLabel, isManualAoi } from "../../../utils/aoiVersion";
 import type { PredictionLayer } from "../../../types/auditChecks";
 
-const DECISION_COLORS = { keep: "green", exclude: "red" } as const;
+const EVALUATION_COLORS = { keep: "green", exclude: "red", review: "orange" } as const;
 const NONE = <span className="text-gray-400">—</span>;
 
 const location = (row: IDatasetPlace) => [row.admin_level_3, row.admin_level_1].filter(Boolean).join(", ") || "Unknown";
@@ -73,16 +75,18 @@ export function auditListColumns({
 	const columns: ColumnsType<IAuditListRow> = [
 		...datasetPlaceColumns<IAuditListRow>(),
 		{
-			title: "Evaluation",
+			title: "Evaluation (score)",
 			key: "evaluation",
-			width: 120,
+			width: 140,
 			render: (_, row) => {
-				const decision = row.result?.evaluation_decision;
-				if (!decision) return NONE;
-				const source = row.result?.evaluation_source;
+				const cell = evaluationCell(row.result);
+				if (!cell) return NONE;
 				return (
-					<Tooltip title={source ? `by ${SOURCE_LABELS[source]}` : undefined}>
-						<Tag color={DECISION_COLORS[decision]}>{DECISION_LABELS[decision]}</Tag>
+					<Tooltip title={cell.tooltip || undefined}>
+						<Tag color={EVALUATION_COLORS[cell.tone]} className="m-0 whitespace-nowrap">
+							{cell.label}
+							{cell.score && <span className={cell.scoreAside ? "opacity-60" : ""}> ({cell.score})</span>}
+						</Tag>
 					</Tooltip>
 				);
 			},
@@ -114,6 +118,26 @@ export function auditListColumns({
 				const p = row.result?.phenology_probability;
 				return p == null ? NONE : <Tag color={p >= 0.7 ? "green" : p >= 0.4 ? "gold" : "red"}>{Math.round(p * 100)}%</Tag>;
 			},
+		},
+		{
+			title: "AOI",
+			key: "aoi",
+			width: 130,
+			render: (_, row) =>
+				!row.result?.aoi_exists ? NONE : (
+					<span className="flex flex-wrap items-center gap-1 text-xs">
+						{isManualAoi(row.result.aoi_source) ? (
+							<AoiKindTag source={row.result.aoi_source} fallback={row.result.aoi_fallback} />
+						) : (
+							aoiVersionLabel({ source: row.result.aoi_source, model_version: row.result.aoi_model_version })
+						)}
+						{row.result.aoi_selected && (
+							<Tooltip title={FROZEN_AOI_HELP}>
+								<Tag color="blue" icon={<LockOutlined />} className="m-0">frozen</Tag>
+							</Tooltip>
+						)}
+					</span>
+				),
 		},
 		{ title: "Tree cover major", key: "forest", width: 120, render: (_, row) => <LayerCell row={row} layer="forest_cover" /> },
 		{ title: "Deadwood major", key: "deadwood", width: 120, render: (_, row) => <LayerCell row={row} layer="deadwood" /> },

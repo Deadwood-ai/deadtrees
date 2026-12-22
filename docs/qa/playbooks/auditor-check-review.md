@@ -17,7 +17,7 @@ routes:
 
 Verify the Audit Review page (DT-1486, data model DT-1606): the seven steps in order, each
 check's map mode, answers stored as reviews in `audit.dataset_human_reviews` and
-`audit.tile_human_reviews`, the stored images the checks judged, the evaluation decision
+`audit.tile_human_reviews`, the stored images the checks looked at, the evaluation decision
 (OK or Exclude) and the list tabs.
 
 ## Preconditions
@@ -36,12 +36,17 @@ check's map mode, answers stored as reviews in `audit.dataset_human_reviews` and
    drone image with match lines; the panel switches reference and opacity. The step says
    the references do not support a reliable offset estimate. Answer Passed, Not passed or
    No reference imagery.
-3. Open `1. Dataset evaluation`: the COG and thumbnail facts with the COG issue flagged,
-   "The evaluation could not decide", and the decision OK or Exclude (no Fix).
+3. Open `1. Dataset evaluation`: the evaluation gate's score against its threshold with
+   "Review" and why, the gate's overview and native views with their scores, and the
+   decision OK or Exclude (no Fix) with the COG and thumbnail issues to note.
 4. Open `5. Phenology`: the probability and, where the site has a curve, the phenology
    indicator bar with the acquisition date.
-5. Open `7. Deadwood prediction`: the crop review opens on the first tile; answer it with
-   4 (Ambiguous) and see "Answered 1 of" and the Ambiguous count in the step.
+5. Open `7. Deadwood prediction`: the counts show 3 major of 11 (27%), the drop-down offers
+   the preferred moehring prediction and the combined_v2 one (the layer panel's deadwood
+   drop-down follows, and picking there changes the step), the map colours the 16 tiles by
+   verdict (the right column, outside the AOI, faint) and the list starts with the majors.
+   Click the top tile: the map zooms to it and the panel shows its verdict, probabilities and
+   the rendered images; answer it with 4 (Ambiguous) and save.
 6. Pick OK, add a note and save.
 
 ## Expected Observations
@@ -53,10 +58,11 @@ check's map mode, answers stored as reviews in `audit.dataset_human_reviews` and
   `dataset_evaluation` with `decision` `keep` or `exclude`, `georef` with
   `georef_status`); `reviewed_by` is the auditor and `evidence_key` was filled by the
   database.
-- A tile answer is a new `audit.tile_human_reviews` row, stored at once, with the tile,
-  the layer and the `prediction_label_id` the tile showed; Ambiguous is verdict
-  `ambiguous`. `audit.tile_calls` then shows `by_person` for that tile.
-- Images load through `/api/v1/audit/images/files/<ticket>/...`.
+- A tile answer is a new `audit.tile_human_reviews` row, stored at once, with the tile
+  (made by `audit.ensure_tile`), the layer and the `prediction_label_id` of the shown
+  prediction; Ambiguous is verdict `ambiguous`. The step's counts do not change.
+- Gate images load through `/api/v1/audit/images/files/<ticket>/...`, tile images through
+  `/api/v1/audit/images/render/<ticket>/...`.
 - `audit.dataset_outcomes` for the dataset reflects the answers: the evaluation decision
   `keep` and its source `reviewer`, and the answered checks leave `review_required`.
 
@@ -64,7 +70,7 @@ check's map mode, answers stored as reviews in `audit.dataset_human_reviews` and
 
 - A section's map mode leaves layers behind after closing it, or the drone opacity
   stays changed.
-- A tile answer is stored on the wrong layer, tile or prediction.
+- A tile answer is stored on the wrong layer, tile or prediction, or changes the counts.
 - Images are requested from a static path or fail for an auditor.
 
 ## Evidence To Capture

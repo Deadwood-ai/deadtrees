@@ -38,7 +38,8 @@ export interface IDataset {
   user_id: string;
   created_at: string;
   file_name: string;
-  license: string;
+  /** null only for private core-team uploads (v2_datasets_unlicensed_stays_private). */
+  license: string | null;
   platform: string;
   project_id: string | null;
   authors: string[] | null;
@@ -88,8 +89,7 @@ export interface IDataset {
   // Computed server-side in v2_full_dataset_view (see phenology_probability_at).
   phenology_probability?: number | null;
 
-  // The dataset evaluation's decision (Audit Review): a reviewer's, an earlier manual audit's or
-  // the check's. Only "exclude" hides a dataset; predictions are never hidden by the audit.
+  // The dataset evaluation's decision (Audit Review): a reviewer's or the evaluation gate's. Only "exclude" hides a dataset; predictions are never hidden by the audit.
   audit_decision?: EvaluationDecision | null;
 }
 
@@ -147,6 +147,9 @@ export enum ILicense {
   "CC BY-SA" = "CC BY-SA",
   "CC BY-NC-SA" = "CC BY-NC-SA",
   "MIT" = "MIT",
+  "CC BY-NC" = "CC BY-NC",
+  "ODC-BY" = "ODC-BY",
+  "ODbL" = "ODbL",
 }
 
 export enum IPlatform {

@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { Button, Checkbox, Input, Tag } from "antd";
-import { useAuditImageAccess } from "../../../hooks/useAuditChecks";
-import { auditImageUrl } from "../../../api/auditImages";
-import type { DatasetReviewInput, IAuditImage, IDatasetJudgement, IDatasetReview, EvaluationDecision } from "../../../types/auditChecks";
-import { DECISION_KEYS, EVALUATION_FLAGS, EXCLUDE_REASONS, REASON_KEYS, judgeName, judgementText, type EvaluationFlag } from "../../../utils/auditChecks";
+import { useDatasetThumbnailUrl } from "../../../hooks/useDatasetAccess";
+import { useDatasetById } from "../../../hooks/useDatasets";
+import type { DatasetReviewInput, IDatasetReview, IEvaluationGate, IGateOutput, EvaluationDecision } from "../../../types/auditChecks";
+import { DECISION_KEYS, EVALUATION_FLAGS, EXCLUDE_REASONS, REASON_KEYS, gateText, type EvaluationFlag } from "../../../utils/auditChecks";
 import { evaluationReview, type IEvaluationAnswer } from "../../../utils/auditReview";
 import { useAuditShortcuts, type AuditKeyMap } from "../checks/useAuditShortcuts";
+import GateImages from "../steps/GateImages";
 import LabeledBy from "./LabeledBy";
 
 const REASONS = EXCLUDE_REASONS;
@@ -28,13 +29,13 @@ const draftOf = (label: IDatasetReview | null): Draft => ({
 
 export interface EvaluationReviewerProps {
 	datasetId: number;
-	/** the dataset's overview, thumbnail and evaluation tiles (audit.images) */
-	images: IAuditImage[];
+	/** the evaluation gate's row: its overview and native views are what the labeler sees */
+	gate: IEvaluationGate | null;
 	/** the dataset's label: the newest review, whoever gave it; a new answer replaces it */
 	label: IDatasetReview | null;
-	/** each model's answer on the dataset */
-	models: IDatasetJudgement[];
-	/** benchmark labeling: the models stay hidden until the dataset has a label */
+	/** the gate's call on the dataset */
+	call: IGateOutput | null;
+	/** benchmark labeling: the gate's call and scores stay hidden until the dataset has a label */
 	blind: boolean;
 	/** stores the answer and resolves false when nothing was saved */
 	onSave: (review: DatasetReviewInput) => Promise<boolean>;
@@ -47,11 +48,11 @@ export interface EvaluationReviewerProps {
 	onSkip?: () => void;
 }
 
-/** The dataset evaluation of one dataset, as the old gold labeler asked it: overview, four
- * tiles and the thumbnail; OK (1) or exclude (2), the exclude reasons (Q W E R T I O) and the
- * issues of a kept dataset (A S); Enter saves, Shift+Space keeps and saves.
- * Mount it with key={datasetId}. */
-export default function EvaluationReviewer({ datasetId, images, label, models, blind, onSave, saving, keys = {}, active = true, onSkip }: EvaluationReviewerProps) {
+/** The dataset evaluation of one dataset, as the old gold labeler asked it: the overview, the
+ * evaluation gate's views at native resolution and the thumbnail; OK (1) or exclude (2), the
+ * exclude reasons (Q W E R T I O) and the issues of a kept dataset (A S); Enter saves,
+ * Shift+Space keeps and saves. Mount it with key={datasetId}. */
+export default function EvaluationReviewer({ datasetId, gate, label, call, blind, onSave, saving, keys = {}, active = true, onSkip }: EvaluationReviewerProps) {
 	const [draft, setDraft] = useState<Draft>(draftOf(label));
 	const [problem, setProblem] = useState<string | null>(null);
 	const revealed = !blind || !!label;
@@ -93,7 +94,7 @@ export default function EvaluationReviewer({ datasetId, images, label, models, b
 
 	return (
 		<div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_380px]" data-testid="benchmark-evaluation">
-			<DatasetImages images={images} />
+			<DatasetImages datasetId={datasetId} gate={gate} showScores={revealed} />
 			<aside className="flex min-w-0 flex-col gap-3 text-sm">
 				<div>
 					<div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500">Call</div>
@@ -141,20 +142,11 @@ export default function EvaluationReviewer({ datasetId, images, label, models, b
 				{label && <LabeledBy review={label} />}
 				{revealed ? (
 					<div className="flex flex-col gap-1" data-testid="benchmark-reveal">
-						<div className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">The models</div>
-						{models.length === 0 && <div className="text-xs text-gray-500">No model judged this dataset.</div>}
-						{models.map((j) => (
-							<div key={j.id} className="flex items-baseline gap-2 text-xs">
-								<Tag className="m-0">{judgeName(j.judge)}</Tag>
-								<span>
-									{judgementText(j)}
-									{j.summary?.trim() && ` · ${j.summary.trim()}`}
-								</span>
-							</div>
-						))}
+						<div className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Evaluation gate</div>
+						<div className="text-xs">{call ? gateText(call) : "The evaluation gate has not scored this dataset."}</div>
 					</div>
 				) : (
-					<div className="text-[11px] text-gray-500">Labeled blind: the models show once the dataset has a label.</div>
+					<div className="text-[11px] text-gray-500">Labeled blind: the evaluation gate's call and scores show once the dataset has a label.</div>
 				)}
 				<div className="text-[11px] text-gray-500">
 					<kbd>Shift</kbd>+<kbd>Space</kbd> keep and save · <kbd>←</kbd> <kbd>→</kbd> datasets
@@ -164,26 +156,20 @@ export default function EvaluationReviewer({ datasetId, images, label, models, b
 	);
 }
 
-/** The overview large, the evaluation crops beside it and the website thumbnail below. */
-function DatasetImages({ images }: { images: IAuditImage[] }) {
-	const { data: grant } = useAuditImageAccess();
-	const overview = images.find((i) => i.kind === "overview");
-	const thumbnail = images.find((i) => i.kind === "thumbnail");
-	const crops = images.filter((i) => i.kind === "raw").slice(0, 4);
-	if (!images.length) return <div className="flex items-center justify-center rounded bg-gray-100 p-8 text-sm text-gray-500">The dataset evaluation has not stored images of this dataset yet.</div>;
-	const img = (image: IAuditImage, caption: string, className: string) => (
-		<figure key={image.id} className={`relative m-0 overflow-hidden rounded bg-black ${className}`}>
-			{grant && <img src={auditImageUrl(grant, image.storage_path)} alt={caption} className="h-full w-full object-contain" />}
-			<figcaption className="absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 text-[11px] text-white">{caption}</figcaption>
-		</figure>
-	);
+/** The overview large, the gate's views at native resolution beside it and the website thumbnail below. */
+function DatasetImages({ datasetId, gate, showScores }: { datasetId: number; gate: IEvaluationGate | null; showScores: boolean }) {
+	const { data: dataset } = useDatasetById(datasetId);
+	const thumbnailUrl = useDatasetThumbnailUrl(dataset);
+	if (!gate) return <div className="flex items-center justify-center rounded bg-gray-100 p-8 text-sm text-gray-500">The evaluation gate has not scored this dataset yet.</div>;
 	return (
-		<div className="grid min-w-0 grid-cols-[3fr_2fr] gap-2" data-testid="benchmark-evaluation-images">
-			<div className="flex flex-col gap-2">
-				{overview && img(overview, "Overview", "aspect-square")}
-				{thumbnail && img(thumbnail, "Thumbnail (website)", "aspect-square w-1/2")}
-			</div>
-			<div className="grid grid-cols-2 content-start gap-2">{crops.map((c, i) => img(c, `Crop ${i + 1}`, "aspect-square"))}</div>
+		<div className="flex min-w-0 flex-col gap-2" data-testid="benchmark-evaluation-images">
+			<GateImages gate={gate} showScores={showScores} wide />
+			{thumbnailUrl && (
+				<figure className="relative m-0 aspect-square w-1/5 overflow-hidden rounded bg-black">
+					<img src={thumbnailUrl} alt="Thumbnail (website)" className="h-full w-full object-contain" />
+					<figcaption className="absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 text-[11px] text-white">Thumbnail (website)</figcaption>
+				</figure>
+			)}
 		</div>
 	);
 }

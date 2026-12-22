@@ -1,6 +1,5 @@
 import {
   DatabaseOutlined,
-  GlobalOutlined,
   ReadOutlined,
 } from "@ant-design/icons";
 import { Button, Tag } from "antd";
@@ -11,7 +10,6 @@ import type { IPrepackagedDatasetPackage } from "../api/prepackaged";
 import {
   publicReleases,
   getReleasePreviewTiles,
-  getReleaseHref,
   getReleaseStats,
   type ReleaseStat,
   type GuideRelease,
@@ -198,8 +196,6 @@ function PublicReleaseCard({
       title={release.name}
       summary={release.summary}
       stats={getReleaseStats(release)}
-      actionLabel={isMap ? "Open map" : undefined}
-      actionIcon={isMap ? <GlobalOutlined /> : undefined}
       onOpen={onOpen}
     />
   );
@@ -256,7 +252,7 @@ export default function Releases() {
             <PublicReleaseCard
               key={release.slug}
               release={release}
-              onOpen={() => navigate(getReleaseHref(release))}
+              onOpen={() => navigate(`/releases/${release.slug}`)}
             />
           ))}
 

@@ -104,6 +104,8 @@ const datasetResult = (dataset_id: number, over: Record<string, unknown> = {}) =
   is_processing_done: true,
   evaluation_decision: null,
   evaluation_source: null,
+  evaluation_score: null,
+  evaluation_gate: null,
   cog_issue: false,
   thumbnail_issue: false,
   aoi_exists: false,
@@ -111,6 +113,9 @@ const datasetResult = (dataset_id: number, over: Record<string, unknown> = {}) =
   aoi_source: null,
   aoi_model_version: null,
   aoi_empty: false,
+  aoi_id: 1,
+  aoi_selected: false,
+  aoi_selected_at: null,
   georef_status: null,
   georef_offset_m: null,
   georef_source: null,
@@ -134,10 +139,29 @@ const datasetResult = (dataset_id: number, over: Record<string, unknown> = {}) =
   ...over,
 });
 
-// The dataset to review: the evaluation could not decide, there is no AOI, and the references
-// do not support a reliable georeferencing offset.
+// The evaluation gate scored the dataset to review at 0.62, over the threshold: a person reviews it.
+const gateSquare = [[[13.4, 52.5], [13.401, 52.5], [13.401, 52.501], [13.4, 52.501], [13.4, 52.5]]];
+const evaluationGate = {
+  dataset_id: completeDataset.id,
+  model_version: "simple_b16_nocrop_mean@2026-12-08",
+  ortho_sha256: "sha-complete",
+  score: 0.62,
+  thresholds: { "90": 0.415 },
+  empty: false,
+  overview_path: `audit/evaluation_gate/${completeDataset.id}/overview.jpg`,
+  views: [
+    ...[1, 2].map((n) => ({ kind: "native", score: 0.7, depth: 0.9, window: [0, 0, 512, 512], footprint: { type: "Polygon", coordinates: gateSquare }, image: `audit/evaluation_gate/${completeDataset.id}/native-${n}.jpg` })),
+    { kind: "patch", score: 0.4, depth: 0.5, window: [0, 0, 320, 320], footprint: { type: "Polygon", coordinates: gateSquare }, image: null },
+  ],
+  updated_at: "2026-12-08T10:00:00Z",
+};
+
+// The dataset to review: the gate sends it to review, there is no AOI, and the references do not
+// support a reliable georeferencing offset.
 const datasetResults = [
   datasetResult(completeDataset.id, {
+    evaluation_score: 0.62,
+    evaluation_gate: { status: "review", why: "at_or_above_threshold", score: 0.62, threshold: 0.415, target: 90, model_version: evaluationGate.model_version, scored_at: evaluationGate.updated_at },
     georef_status: "needs_review",
     georef_offset_m: null,
     georef_source: "check",
@@ -149,7 +173,7 @@ const datasetResults = [
   }),
   datasetResult(auditedDataset.id, {
     evaluation_decision: "keep",
-    evaluation_source: "legacy",
+    evaluation_source: "reviewer",
     aoi_exists: true,
     georef_status: "estimated",
     georef_offset_m: 4.1,
@@ -163,8 +187,8 @@ const datasetResults = [
 const reviewList = () =>
   datasets.map(({ id, ...dataset }) => {
     const result = datasetResults.find((r) => r.dataset_id === id)!;
-    const { review_required, evaluation_decision } = result;
-    return { ...dataset, dataset_id: id, result, review_required, evaluation_decision, failed_stage: null, reviewers: [], reference: id === auditedDataset.id };
+    const { review_required, evaluation_decision, evaluation_score, is_processing_done } = result;
+    return { ...dataset, dataset_id: id, result, review_required, evaluation_decision, evaluation_score, is_processing_done, failed_stage: null, reviewers: [], reference: id === auditedDataset.id };
   });
 
 const place = (id: number) => {
@@ -234,6 +258,18 @@ const flags = [
   },
 ];
 
+// The check's grid near (8.0, 48.0): 1000 x 1000 px of 1 Mercator metre (~0.67 m on the ground).
+const georefGrid = { bounds_3857: [890456, 6106755, 891456, 6107755], width: 1000, height: 1000 };
+const lonLatOf = (x: number, y: number) => [(x / 6378137) * (180 / Math.PI), (2 * Math.atan(Math.exp(y / 6378137)) - Math.PI / 2) * (180 / Math.PI)];
+// Esri's fit moves the image 6 px east and 4 px north (~4.8 m NE); 14 of the 40 stored matches
+// agree with it, the other 26 point anywhere within ~30 m, as on repetitive canopy.
+const esriPairs = Array.from({ length: 40 }, (_, i) => {
+  const [x, y] = [890456 + 25 * i, 6106755 + ((37 * i) % 1000)];
+  const wobble = (k: number) => Math.sin(i * 12.9898 + k * 78.233) * 43758.5453 % 1;
+  const [dx, dy] = i < 14 ? [6 + wobble(1), 4 + wobble(2)] : [45 * wobble(3), 45 * wobble(4)];
+  return [...lonLatOf(x, y), ...lonLatOf(x + dx, y + dy), i < 14 ? 1 : 0];
+});
+
 // The georeferencing check: Esri has plenty of matches but bunched in three grid cells, the DOP's
 // are inconsistent, so no reference supports an offset estimate.
 const georefCheck = {
@@ -249,13 +285,14 @@ const georefCheck = {
   edge_support: 0,
   used_aoi: true,
   reference_evidence: [
-    { provider: "esri", group: "esri", matches: 2400, inliers: 2300, inlier_fraction: 0.95, cells: 3, support: 0, edge_support: 0, p50_m: null, p90_m: null, holdout_p90_m: [], vote: null, qualified: false, decides: false, reason: "clustered_matches", sample_pairs: [[8.0, 48.0, 8.0003, 48.0], [8.001, 48.001, 8.0013, 48.001]] },
-    { provider: "de-bw-dop20", group: "de-bw-dop20", matches: 1800, inliers: 800, inlier_fraction: 0.44, cells: 15, support: 0, edge_support: 0, p50_m: null, p90_m: null, holdout_p90_m: [], vote: null, qualified: false, decides: false, reason: "inconsistent_matches", sample_pairs: [] },
-    { provider: "wayback-12457", group: "esri", matches: 4, inliers: 0, inlier_fraction: 0, cells: 0, support: 0, edge_support: 0, p50_m: null, p90_m: null, holdout_p90_m: [], vote: null, qualified: false, decides: false, reason: "no_fit", sample_pairs: [] },
+    { provider: "esri", group: "esri", matches: 2400, inliers: 2300, inlier_fraction: 0.95, cells: 3, support: 0, edge_support: 0, p50_m: null, p90_m: null, holdout_p90_m: [], vote: null, qualified: false, decides: false, reason: "clustered_matches", matrix: [[1, 0, 6], [0, 1, -4]], sample_pairs: esriPairs },
+    { provider: "de-bw-dop20", group: "de-bw-dop20", matches: 1800, inliers: 800, inlier_fraction: 0.44, cells: 15, support: 0, edge_support: 0, p50_m: null, p90_m: null, holdout_p90_m: [], vote: null, qualified: false, decides: false, reason: "inconsistent_matches", matrix: null, sample_pairs: [] },
+    { provider: "wayback-12457", group: "esri", matches: 4, inliers: 0, inlier_fraction: 0, cells: 0, support: 0, edge_support: 0, p50_m: null, p90_m: null, holdout_p90_m: [], vote: null, qualified: false, decides: false, reason: "no_fit", matrix: null, sample_pairs: [] },
   ],
   reference_errors: { maptiler: "blank imagery" },
   metadata: {
     seconds: 9.4,
+    grid: georefGrid,
     references: {
       esri: { group: "esri", zoom: 18, capture_date: null, viewer: { kind: "xyz", url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", max_zoom: 18, attribution: "Esri" } },
       "de-bw-dop20": { group: "de-bw-dop20", zoom: null, capture_date: null, viewer: { kind: "wms", url: "https://owsproxy.lgl-bw.de/owsproxy/ows/WMS_LGL-BW_ATKIS_DOP_20_C", layers: "IMAGES_DOP_20_RGB", version: "1.3.0", format: "image/jpeg", attribution: "LGL BW" } },
@@ -265,29 +302,24 @@ const georefCheck = {
   updated_at: "2026-10-02T06:00:00Z",
 };
 
-// the prediction check's current run on the dataset to review: two tiles, judged by Haiku and Luna
-const square = [[[13.4, 52.5], [13.401, 52.5], [13.401, 52.501], [13.4, 52.501], [13.4, 52.5]]];
+// the patch classifier's scorings of the dataset to review: the preferred deadwood model and a
+// second one, over the same two grid tiles (the major one first, the other with its audit tile)
+const square = (x: number) => ({ type: "Polygon", coordinates: [[[13.4 + x, 52.5], [13.401 + x, 52.5], [13.401 + x, 52.501], [13.4 + x, 52.501], [13.4 + x, 52.5]]] });
+const scoring = (scoring_id: number, label_id: number, model: string, is_preferred: boolean, major: number) => ({
+  scoring_id, dataset_id: completeDataset.id, label_id, layer: "deadwood", model, is_preferred, context_label_id: 7101, model_version: "patch_quality_v1",
+  tiles: 2, inside: 2, ok: 2 - major, minor: 0, major, ambiguous: 0, completed_at: "2026-12-15T10:00:00Z",
+});
 const auditRows: Record<string, Array<Record<string, unknown>>> = {
-  current_runs: [{ dataset_id: completeDataset.id, check_key: "prediction_quality", run_id: 55 }],
-  tiles: [41, 42].map((id) => ({ id, dataset_id: completeDataset.id, geometry: { type: "Polygon", coordinates: square } })),
-  images: [41, 42].flatMap((tile) =>
-    ["raw", "deadwood_overlay"].map((kind, i) => ({ id: tile * 10 + i, run_id: 55, dataset_id: completeDataset.id, tile_id: tile, prediction_label_id: i ? 7001 : null, kind, storage_path: `audit/t/${tile}-${kind}.png`, width: 1, height: 1 })),
-  ),
-  tile_vlm_judgements: [41, 42].flatMap((tile) => [
-    { id: tile, run_id: 55, tile_id: tile, layer: "deadwood", judge: "haiku-4.5", verdict: tile === 41 ? "major" : "ok", problems: { m1_dead_missed: { likelihood: tile === 41 ? 90 : 5 } }, summary: "Dead crowns unmarked." },
-    // Luna shares no prefix with Haiku, but only the call's judgement_id says who decides
-    { id: tile + 100, run_id: 55, tile_id: tile, layer: "deadwood", judge: "luna-medium", verdict: "ok", problems: {}, summary: "Looks fine." },
-  ]),
+  patch_quality_layers: [scoring(55, 7001, "deadwood_segmentation_v1_moehring", true, 1), scoring(56, 7002, "deadwood_treecover_combined_v2", false, 0)],
 };
-/** audit.tile_calls: a person's review of the prediction, else Haiku's answer (its judgement_id). */
-const tileCalls = () =>
-  [41, 42].map((tile) => {
-    const review = savedTileReviews.filter((r) => r.tile_id === tile).at(-1);
-    return { dataset_id: completeDataset.id, run_id: 55, tile_id: tile, layer: "deadwood", prediction_label_id: 7001, verdict: review?.verdict ?? (tile === 41 ? "major" : "ok"), by_person: !!review, review_id: review?.id ?? null, judgement_id: tile };
-  });
+const patchQualityTiles = [
+  { pixel_x0: 512, pixel_y0: 0, geometry: square(0.001), aoi_share: 1, verdict: "major", p_ok: 0.05, p_minor: 0.1, p_major: 0.8, p_ambiguous: 0.05, tile_id: null },
+  { pixel_x0: 0, pixel_y0: 0, geometry: square(0), aoi_share: 0.95, verdict: "ok", p_ok: 0.9, p_minor: 0.05, p_major: 0.03, p_ambiguous: 0.02, tile_id: 41 },
+];
 
 let savedAnswerPayloads: Array<Record<string, unknown>> = [];
 let savedTileReviews: Array<Record<string, unknown>> = [];
+let ensuredTiles: Array<Record<string, unknown>> = [];
 let legacyAuditWrites = 0;
 let auditLeaseCalls: Array<{ rpc: string; body: Record<string, unknown> }> = [];
 let auditWriteLeaseHeaders: Array<string | undefined> = [];
@@ -441,10 +473,19 @@ const fulfillSupabaseRequest = async (
     return;
   }
 
+  if (resource === "v2_evaluation_gates") {
+    const forDataset = url.searchParams.get("dataset_id") === `eq.${completeDataset.id}`;
+    await fulfillJson(route, forDataset ? [evaluationGate] : []);
+    return;
+  }
+
   if (resource === "dataset_outcomes") {
+    // only the columns the page selects, as PostgREST answers: a column it forgets stays unset
+    const columns = (url.searchParams.get("select") ?? "*").split(",").map((c) => c.trim());
+    const selected = (r: Record<string, unknown>) => (columns.includes("*") ? r : Object.fromEntries(columns.map((c) => [c, r[c]])));
     const idFilter = url.searchParams.get("dataset_id");
     const row = datasetResults.find((r) => idFilter === `eq.${r.dataset_id}`);
-    await fulfillJson(route, idFilter ? (wantsObject ? (row ?? null) : row ? [row] : []) : datasetResults);
+    await fulfillJson(route, idFilter ? (wantsObject ? (row ? selected(row) : null) : row ? [selected(row)] : []) : datasetResults.map(selected));
     return;
   }
 
@@ -461,10 +502,6 @@ const fulfillSupabaseRequest = async (
 
   if (resource && resource in auditRows) {
     await fulfillJson(route, auditRows[resource]);
-    return;
-  }
-  if (resource === "tile_calls") {
-    await fulfillJson(route, tileCalls());
     return;
   }
   if (resource === "tile_human_reviews") {
@@ -508,6 +545,13 @@ const fulfillSupabaseRequest = async (
 };
 
 const fulfillRpc = async (route: Route, rpcName: string | undefined) => {
+  if (rpcName === "patch_quality_tiles") return fulfillJson(route, patchQualityTiles);
+  // the audit tile of a grid tile, made on first use
+  if (rpcName === "ensure_tile") {
+    ensuredTiles.push(route.request().postDataJSON() as Record<string, unknown>);
+    return fulfillJson(route, 42);
+  }
+
   if (rpcName === "review_list_options") {
     await fulfillJson(route, {
       countries: ["Germany"],
@@ -605,6 +649,7 @@ test.describe("auditor local e2e", () => {
   test.beforeEach(() => {
     savedAnswerPayloads = [];
     savedTileReviews = [];
+    ensuredTiles = [];
     legacyAuditWrites = 0;
     savedAoiPayloads = [];
     auditLeaseCalls = [];
@@ -622,7 +667,7 @@ test.describe("auditor local e2e", () => {
   });
 
   for (const canAudit of [true, false]) {
-    test(`${canAudit ? "auditor" : "non-auditor"} sees the AI search on the dataset archive`, async ({
+    test(`${canAudit ? "auditor" : "non-auditor"} sees the visual search on the dataset archive`, async ({
       page,
     }) => {
       await installAuthenticatedUser(page, { canAudit });
@@ -630,7 +675,7 @@ test.describe("auditor local e2e", () => {
       await page.goto("/dataset");
       await dismissCookieBanner(page);
 
-      // Open-vocabulary AI search is public: the mode switch is offered to
+      // Visual search is public: the mode switch is offered to
       // every visitor next to the plain location/author search.
       await expect(page.getByTestId("dataset-search-input")).toBeVisible();
       await expect(
@@ -650,7 +695,8 @@ test.describe("auditor local e2e", () => {
     await expect(page.getByRole("heading", { name: "Audit Review", exact: true })).toBeVisible();
     const table = page.getByTestId("audit-review-table");
     await expect(table.getByText("Local Forest").first()).toBeVisible();
-    await expect(page.getByTestId("audit-list-count")).toHaveText("3 of 3 datasets");
+    // the list opens on finished datasets: the incomplete one is left out
+    await expect(page.getByTestId("audit-list-count")).toHaveText("2 of 3 datasets");
     const count = page.getByTestId("audit-list-count");
 
     await page.getByText("Pending audit reviews").click();
@@ -659,12 +705,19 @@ test.describe("auditor local e2e", () => {
     await expect(count).toContainText("1 of 3 datasets");
     await expect(table.getByText("Needs review", { exact: true })).toBeVisible();
     await expect(table.locator(".ant-tag").filter({ hasText: "Georeferencing" })).toBeVisible();
+    // the gate sent it to review and nobody decided yet: Review with the gate's score
+    await expect(table.locator(".ant-tag").filter({ hasText: /^Review \(0\.62\)$/ })).toBeVisible();
 
     await page.getByText("All audits").click();
     await page.getByText("Filters").click();
     await page.getByPlaceholder("ID").fill(String(auditedDataset.id));
     await expect(count).toHaveText("1 of 3 datasets");
     await expect(table.locator(".ant-tag").filter({ hasText: /^OK$/ })).toBeVisible();
+    await page.getByRole("button", { name: "Clear filters" }).click();
+    // the gate's score: only the dataset it scored 0.62
+    await page.getByLabel("Evaluation score from").fill("0.5");
+    await expect(count).toHaveText("1 of 3 datasets");
+    await expect(table.locator(".ant-tag").filter({ hasText: /^Review \(0\.62\)$/ })).toBeVisible();
     await page.getByRole("button", { name: "Clear filters" }).click();
 
     // the lists apart from the audit, under Other
@@ -697,7 +750,8 @@ test.describe("auditor local e2e", () => {
   test("the processing stages show behind a switch, and failed datasets have their own filter", async ({ page }) => {
     await installAuthenticatedUser(page, { canAudit: true });
 
-    await page.goto("/dataset-audit");
+    // every stage, not just the finished datasets the list opens on
+    await page.goto("/dataset-audit?stage=any");
     await dismissCookieBanner(page);
     const table = page.getByTestId("audit-review-table");
     await expect(table.getByText("Local Forest").first()).toBeVisible();
@@ -713,7 +767,6 @@ test.describe("auditor local e2e", () => {
     await expect(combined).toBeVisible();
 
     const failedRequest = page.waitForRequest((request) => new URL(request.url()).searchParams.get("has_error") === "is.true");
-    await page.getByText("Filters").click();
     await page.getByRole("combobox", { name: "Processing Any stage" }).click();
     await page.getByTitle("Failed", { exact: true }).click();
     await failedRequest;
@@ -848,10 +901,18 @@ test.describe("auditor local e2e", () => {
     await expect(georef.getByText("800 of 1800 (44%)")).toBeVisible();
     for (const answer of ["Passed (≤ 15 m)", "Not passed (> 15 m)", "No reference imagery"]) await expect(georef.getByText(answer)).toBeVisible();
 
-    // opening the section puts the map into georeferencing mode: reference picker, match lines, opacity
+    // opening the section puts the map into georeferencing mode: reference picker, what to draw on
+    // the drone image, the shift plot with the fit in words, opacity
     const panel = page.getByText("Map mode: Georeferencing").locator("..");
     await expect(panel).toBeVisible();
     await expect(panel.getByText("Esri World Imagery (current) · 2300 matches")).toBeVisible();
+    await expect(panel.getByTestId("audit-georef-fit")).toContainText("Fit: 4.8 m NE, scale 1.000, rotation 0.0°. 40 of 2400 matches drawn.");
+    const plot = panel.getByTestId("audit-georef-offset-plot");
+    await expect(plot.locator("circle[r='2.5']")).toHaveCount(14);
+    await expect(plot.locator("circle[r='2']")).toHaveCount(26);
+    await panel.getByRole("checkbox", { name: "Rejected matches (grey)" }).uncheck();
+    await expect(plot.locator("circle[r='2']")).toHaveCount(0);
+    for (const toggle of ["Fitted shift (blue +)", "Matches that agree", "Match lines"]) await expect(panel.getByRole("checkbox", { name: toggle })).toBeVisible();
     await expect(panel.getByText("Unavailable: maptiler (blank imagery)")).toBeVisible();
     await expect(panel.getByRole("slider")).toBeVisible();
     await panel.locator(".ant-select").click();
@@ -895,6 +956,22 @@ test.describe("auditor local e2e", () => {
     await expect(page.getByRole("button", { name: /^3\. Georeferencing/ })).not.toContainText("Review required");
   });
 
+  test("the evaluation step shows the gate's call and what it saw", async ({ page }) => {
+    await installAuthenticatedUser(page, { canAudit: true });
+    await page.route(/arcgisonline\.com|wayback\.maptiles\.arcgis\.com|lgl-bw\.de/, (route) => route.fulfill({ status: 204 }));
+    await page.route("**/audit/images/access", (route) => fulfillJson(route, { files_url: "/audit-files", render_url: "/audit-render", expires_at: Math.floor(Date.now() / 1000) + 3600 }));
+    await page.route("**/audit-files/**", (route) => route.fulfill({ status: 404 }));
+
+    await page.goto(`/dataset-audit/${completeDataset.id}`);
+    await dismissCookieBanner(page);
+
+    const evaluation = await section(page, "Dataset evaluation");
+    await expect(evaluation.getByTestId("audit-evaluation-gate")).toContainText("Review: score 0.62, threshold 0.41 (90 % target)", { timeout: 20_000 });
+    // the overview and the two native views, numbered as the crops on the map, with their scores
+    await expect(evaluation.getByTestId("gate-images").getByRole("img")).toHaveCount(3);
+    await expect(evaluation.getByTestId("gate-images")).toContainText("2 · 0.70");
+  });
+
   test("an exclusion is not saved without its reason", async ({ page }) => {
     await installAuthenticatedUser(page, { canAudit: true });
     await page.route(/arcgisonline\.com|wayback\.maptiles\.arcgis\.com|lgl-bw\.de/, (route) => route.fulfill({ status: 204 }));
@@ -927,35 +1004,40 @@ test.describe("auditor local e2e", () => {
     ).toBeVisible();
   });
 
-  test("the crop review stores a tile answer as a review of the prediction shown, at once", async ({ page }) => {
+  test("a prediction step ranks the classifier's tiles and stores a tile verdict as a review of the scored prediction", async ({ page }) => {
     await installAuthenticatedUser(page, { canAudit: true });
-    await page.route("**/audit/images/access", (route) => fulfillJson(route, { files_url: "/audit-files", expires_at: Math.floor(Date.now() / 1000) + 3600 }));
-    await page.route("**/audit-files/**", (route) => route.fulfill({ status: 404 }));
+    await page.route("**/audit/images/access", (route) => fulfillJson(route, { files_url: "/audit-files", render_url: "/audit-render", expires_at: Math.floor(Date.now() / 1000) + 3600 }));
+    await page.route("**/audit-render/**", (route) => route.fulfill({ status: 404 }));
 
     await page.goto(`/dataset-audit/${completeDataset.id}?section=deadwood`);
     await dismissCookieBanner(page);
-    await expect(page.getByTestId("crop-position")).toHaveText("Crop 1 of 2", { timeout: 20_000 });
-    await expect(page.getByTestId("audit-crop-findings")).toContainText("Haiku (decides)");
-    await expect(page.getByTestId("audit-crop-findings")).not.toContainText("Luna (decides)");
-
-    // the call is major: the answer starts major, with the problem the model saw
+    // the preferred model's prediction first (the other one is in the drop-down), with its counts over the tiles inside the AOI
+    const step = page.getByTestId("audit-prediction-step-deadwood");
+    await expect(step.getByTestId("audit-prediction-model")).toContainText("deadwood_segmentation_v1_moehring (preferred)", { timeout: 20_000 });
+    await expect(step.getByTestId("audit-layer-counts")).toContainText("Major 1 (50%)");
+    // the tiles, the highest p major first; a click opens the tile's panel over the map
+    const rows = step.getByTestId("audit-tile-list").locator("tbody tr");
+    await expect(rows).toHaveCount(2);
+    await rows.first().click();
+    const panel = page.getByTestId("tile-panel");
+    await expect(panel.getByTestId("tile-position")).toHaveText("Tile 1 of 2");
+    await expect(panel.getByTestId("classifier-verdict")).toContainText("p major 0.80");
+    await expect(panel.getByAltText("The tile's raw image")).toHaveAttribute("src", new RegExp(`/audit-render/${completeDataset.id}/512/0/raw\\.jpg$`));
+    await expect(panel.getByAltText("The tile's deadwood overlay image")).toHaveAttribute("src", /\/overlay-7001\.jpg$/);
+    // the verdict starts from the classifier's major, which needs a failure mode: A dead trees missed, Enter saves
+    await page.keyboard.press("Enter");
+    expect(savedTileReviews).toHaveLength(0);
+    await page.keyboard.press("a");
     await page.keyboard.press("Enter");
     await expect.poll(() => savedTileReviews.length).toBe(1);
+    // the tile had no audit tile yet: it gets one first
+    expect(ensuredTiles).toEqual([{ p_dataset_id: completeDataset.id, p_pixel_x0: 512, p_pixel_y0: 0 }]);
     // the database adds who reviewed (the mock adds the id and time)
-    expect(savedTileReviews[0]).toEqual({
-      id: expect.any(Number),
-      created_at: expect.any(String),
-      dataset_id: completeDataset.id,
-      tile_id: 41,
-      layer: "deadwood",
-      prediction_label_id: 7001,
-      verdict: "major",
-      problems: { m1_dead_missed: true },
-      in_benchmark: false,
-    });
-    // the call now rests on the review, and Enter went on to the next tile
-    await expect(page.getByTestId("crop-position")).toHaveText("Crop 2 of 2");
-    await expect(page.getByRole("button", { name: "Crop 1, answered" })).toBeVisible();
+    const review = { dataset_id: completeDataset.id, tile_id: 42, layer: "deadwood", prediction_label_id: 7001, verdict: "major", problems: { m1_dead_missed: true } };
+    expect(savedTileReviews[0]).toEqual({ id: expect.any(Number), created_at: expect.any(String), ...review, note: null, in_benchmark: false });
+    // on to the next tile by p major; the counts stay the classifier's, and Save stores nothing more
+    await expect(panel.getByTestId("tile-position")).toHaveText("Tile 2 of 2");
+    await expect(step.getByTestId("audit-layer-counts")).toContainText("Major 1 (50%)");
     expect(savedAnswerPayloads).toHaveLength(0);
   });
 

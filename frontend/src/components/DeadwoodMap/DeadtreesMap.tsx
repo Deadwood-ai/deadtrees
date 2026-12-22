@@ -41,8 +41,12 @@ import getPixelValueOfCoordinate from "../../utils/getPixelValueOfCoordinate";
 import {
   getDeadwoodCOGUrl,
   getForestCOGUrl,
+  getInferenceDayOfYearCOGUrl,
+  DEFAULT_MAP_MODEL_VERSION,
   type MapModelVersion,
 } from "../../utils/getDeadwoodCOGUrl";
+import { formatDayOfYear } from "../../utils/inferenceDayOfYear";
+import type { ClickedValues } from "./MapLegend";
 import {
   getCachedCoverCogSource,
   MAP_MAX_TILES_LOADING,
@@ -108,11 +112,6 @@ const PREVIEW_WARNING_STORAGE_KEY = "deadtrees-preview-warning-shown";
 const PREVIEW_WARNING_EVENT = "deadtrees:preview-warning-visibility";
 type FlagDrawMode = "bbox" | "polygon";
 
-interface ClickedValues {
-  forestPct: number;
-  deadwoodPct: number;
-}
-
 interface PublicTreeObservationFormValues {
   condition: PublicTreeCondition;
   treeTypeGroup: PublicTreeTypeGroup;
@@ -123,7 +122,9 @@ interface PublicTreeObservationFormValues {
 const DeadtreesMap = () => {
   const [map, setMap] = useState<Map | null>(null);
   const [selectedYear, setSelectedYear] = useState<string>("2025");
-  const [modelVersion, setModelVersion] = useState<MapModelVersion>("v5");
+  const [modelVersion, setModelVersion] = useState<MapModelVersion>(
+    DEFAULT_MAP_MODEL_VERSION,
+  );
   const [bounds, setBounds] = useState<number[]>([]);
   const [sliderValue, setSliderValue] = useState<number>(1);
   const mapContainer = useRef<HTMLDivElement | null>(null);
@@ -180,7 +181,7 @@ const DeadtreesMap = () => {
   const [deadwoodWarningModalOpen, setDeadwoodWarningModalOpen] =
     useState(false);
 
-  // Auth privilege — needed before polygonAnalysis so effectiveModelVersion is available
+  // Auth privilege
   const { user, status: authStatus } = useAuth();
   const { canAudit, isLoading: privilegesLoading } = useCanAudit();
   const canUsePublicTreeObservations = canUseCoreTeamAppFeature({
@@ -192,11 +193,9 @@ const DeadtreesMap = () => {
     canUsePublicTreeObservations && isPlacingPublicObservation;
   const showPublicObservationDrawer =
     canUsePublicTreeObservations && publicObservationDrawerOpen;
-  // Non-auditors are locked to v1; auditors can freely switch
-  const effectiveModelVersion: MapModelVersion = canAudit ? modelVersion : "v1";
 
   // Polygon analysis (drawing + stats)
-  const polygonAnalysis = usePolygonAnalysis(mapRef, effectiveModelVersion);
+  const polygonAnalysis = usePolygonAnalysis(mapRef, modelVersion);
   const userLocation = useUserLocationLayer(mapRef);
   const isMobile = useIsMobile();
   const {
@@ -318,15 +317,25 @@ const DeadtreesMap = () => {
       if (skipIfDrawing) return;
       if (mapRef.current) {
         // Fetch both deadwood and forest values (forest also gives us the cell bounds)
-        const [deadwoodResult, forestResult] = await Promise.all([
+        const dayOfYearUrl = getInferenceDayOfYearCOGUrl(modelVersion);
+        const [deadwoodResult, forestResult, dayOfYear] = await Promise.all([
           getPixelValueOfCoordinate({
             coordinates: event.coordinate,
-            cogUrl: getDeadwoodCOGUrl(year, effectiveModelVersion),
+            cogUrl: getDeadwoodCOGUrl(year, modelVersion),
           }),
           getPixelValueOfCoordinate({
             coordinates: event.coordinate,
-            cogUrl: getForestCOGUrl(year, effectiveModelVersion),
+            cogUrl: getForestCOGUrl(year, modelVersion),
           }),
+          // The date is extra context: a missing file must not break the click.
+          dayOfYearUrl
+            ? getPixelValueOfCoordinate({
+                coordinates: event.coordinate,
+                cogUrl: dayOfYearUrl,
+              })
+                .then(({ value }) => Number(value) || null)
+                .catch(() => null)
+            : null,
         ]);
 
         // Use cell bounds from forest raster to create the polygon
@@ -378,11 +387,17 @@ const DeadtreesMap = () => {
               </span>`);
             }
 
+            const dateLine =
+              dayOfYear === null
+                ? ""
+                : `<div style="margin-top: 4px; color: ${palette.neutral[700]};">Predicted for ${formatDayOfYear(dayOfYear)}</div>`;
+
             tooltipElement.innerHTML = `
             <div style="display: flex; align-items: center; gap: 12px; color: ${palette.neutral[800]};">
               ${layerParts.join("")}
               <button id="close-cell-tooltip" style="background: none; border: none; cursor: pointer; color: ${palette.neutral[500]}; font-size: 16px; line-height: 1; padding: 0 0 0 4px;">&times;</button>
             </div>
+            ${dateLine}
           `;
             // Add close button handler
             const closeBtn = tooltipElement.querySelector(
@@ -406,10 +421,10 @@ const DeadtreesMap = () => {
         }
 
         // Update state to display in legend panel
-        setClickedValues({ forestPct, deadwoodPct });
+        setClickedValues({ forestPct, deadwoodPct, dayOfYear });
       }
     },
-    [showDeadwood, showForest, effectiveModelVersion],
+    [showDeadwood, showForest, modelVersion],
   );
 
   useEffect(() => {
@@ -436,7 +451,7 @@ const DeadtreesMap = () => {
       // Forest layer: Light green → Dark green gradient based on cover intensity
       const forestLayer = new TileLayerWebGL({
         source: getCachedCoverCogSource(
-          getForestCOGUrl(selectedYear, effectiveModelVersion),
+          getForestCOGUrl(selectedYear, modelVersion),
         ),
         className: "forest-layer",
         style: {
@@ -468,7 +483,7 @@ const DeadtreesMap = () => {
       // Low values are more transparent, high values are more visible
       const deadwoodLayer = new TileLayerWebGL({
         source: getCachedCoverCogSource(
-          getDeadwoodCOGUrl(selectedYear, effectiveModelVersion),
+          getDeadwoodCOGUrl(selectedYear, modelVersion),
         ),
         className: "deadwood-layer",
         visible: true, // Both layers visible by default
@@ -711,7 +726,7 @@ const DeadtreesMap = () => {
     }
   }, [
     selectedYear,
-    effectiveModelVersion,
+    modelVersion,
     isDrawingFlag,
     polygonAnalysis.isDrawing,
     showPublicObservationPlacement,
@@ -724,19 +739,19 @@ const DeadtreesMap = () => {
       // Use cached sources - instant if already loaded
       forestLayerRef.current.setSource(
         getCachedCoverCogSource(
-          getForestCOGUrl(selectedYear, effectiveModelVersion),
+          getForestCOGUrl(selectedYear, modelVersion),
         ),
       );
       deadwoodLayerRef.current.setSource(
         getCachedCoverCogSource(
-          getDeadwoodCOGUrl(selectedYear, effectiveModelVersion),
+          getDeadwoodCOGUrl(selectedYear, modelVersion),
         ),
       );
       // Maintain visibility state after source update
       forestLayerRef.current.setVisible(showForest);
       deadwoodLayerRef.current.setVisible(showDeadwood);
     }
-  }, [selectedYear, effectiveModelVersion, showForest, showDeadwood]);
+  }, [selectedYear, modelVersion, showForest, showDeadwood]);
 
   // Mark the first local imagery result as handled. The selected release is
   // initialized above; do not force the basemap back on if the user toggled it off.
@@ -830,7 +845,7 @@ const DeadtreesMap = () => {
     if (source) {
       source.clear();
       const visibleFlags = mapFlags.filter(
-        (f) => !f.model_version || f.model_version === effectiveModelVersion,
+        (f) => !f.model_version || f.model_version === modelVersion,
       );
       visibleFlags.forEach((flag: IMapFlag) => {
         const [minLon, minLat, maxLon, maxLat] = flag.bbox;
@@ -860,7 +875,7 @@ const DeadtreesMap = () => {
         source.addFeature(feature);
       });
     }
-  }, [mapFlags, user, getFlagStyle, effectiveModelVersion]);
+  }, [mapFlags, user, getFlagStyle, modelVersion]);
 
   // Toggle flags layer visibility
   useEffect(() => {
@@ -1097,7 +1112,7 @@ const DeadtreesMap = () => {
         bbox: pendingFlagBbox,
         description: flagDescription.trim(),
         year: selectedYear,
-        model_version: effectiveModelVersion,
+        model_version: modelVersion,
       });
       message.success("Flag added successfully");
       setFlagModalOpen(false);
@@ -1111,7 +1126,7 @@ const DeadtreesMap = () => {
     pendingFlagBbox,
     flagDescription,
     selectedYear,
-    effectiveModelVersion,
+    modelVersion,
     createFlagMutation,
   ]);
 
@@ -1381,7 +1396,7 @@ const DeadtreesMap = () => {
             clickedValues={clickedValues}
             variant="floating-card"
             modelVersion={modelVersion}
-            onModelVersionChange={canAudit ? setModelVersion : undefined}
+            onModelVersionChange={setModelVersion}
           />
         </div>
 
@@ -1467,6 +1482,8 @@ const DeadtreesMap = () => {
           publicContributionsCount={publicTreeObservations.length}
           showPublicObservationControls={canUsePublicTreeObservations}
           opacity={sliderValue}
+          modelVersion={modelVersion}
+          onModelVersionChange={setModelVersion}
           onClose={() => setMobileMapPanel(null)}
           onMapStyleChange={handleMapStyleChange}
           setShowForest={setShowForest}

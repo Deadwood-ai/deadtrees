@@ -10,6 +10,7 @@ from shared.models import (
 	LabelPayloadData,
 	LabelSourceEnum,
 	LabelTypeEnum,
+	QueueTask,
 	RawImages,
 	TREECOVER_V1_MODEL_CONFIG,
 	TaskTypeEnum,
@@ -50,6 +51,21 @@ def test_legacy_task_type_aliases_normalize_to_v1_tasks():
 	assert TaskTypeEnum('treecover') == TaskTypeEnum.treecover_v1
 	assert TaskTypeEnum.from_string('deadwood') == TaskTypeEnum.deadwood_v1
 	assert TaskTypeEnum.from_string('treecover') == TaskTypeEnum.treecover_v1
+
+
+def test_each_aoi_model_version_runs_as_named():
+	"""A queued model version runs as that version; it is never a former name of another (DT-1680)."""
+	assert TaskTypeEnum('aoi_v1') == TaskTypeEnum.aoi_v1 != TaskTypeEnum.aoi_v2
+	assert QueueTask(
+		id=1,
+		dataset_id=1,
+		user_id='u',
+		task_types=['geotiff', 'aoi_v1'],
+		priority=2,
+		is_processing=False,
+		current_position=1,
+		estimated_time=0.0,
+	).task_types == [TaskTypeEnum.geotiff, TaskTypeEnum.aoi_v1]
 
 
 def test_label_model_config_input_alias_deserializes_to_model_metadata():

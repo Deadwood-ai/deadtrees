@@ -11,6 +11,17 @@ import {
 } from "./aoiSaveProvenance";
 import { withoutEmptyGeometry } from "../utils/aoiGeometry";
 
+/** One of a dataset's AOIs, as the picker lists it. */
+export interface AOIVersion {
+  id: number;
+  source: string;
+  model_version: string | null;
+  created_at: string;
+  is_whole_image: boolean;
+  /** counts only without a model AOI (public.v2_aoi_fallbacks) */
+  fallback: boolean;
+}
+
 export interface AOIData {
   id?: number;
   dataset_id: number;
@@ -100,7 +111,8 @@ export function useDatasetContributors() {
   });
 }
 
-// Hook to get AOI data for a dataset
+/** The dataset's effective AOI (public.v2_dataset_aoi): the one a reviewer picked, else a
+ * manual AOI, else the newest model version's, else a fallback AOI. Maps, exports and the later checks all use it. */
 export function useDatasetAOI(datasetId: number | undefined) {
   return useQuery({
     queryKey: ["dataset-aoi", datasetId],
@@ -108,18 +120,66 @@ export function useDatasetAOI(datasetId: number | undefined) {
       if (!datasetId) return null;
 
       const { data, error } = await supabase
-        .from("v2_aois")
+        .from("v2_dataset_aoi")
         .select("*")
         .eq("dataset_id", datasetId)
-        .order("created_at", { ascending: false })
-        .limit(1);
+        .maybeSingle();
 
       if (error) throw error;
-
-      // Return the first item if it exists, otherwise null
-      return data && data.length > 0 ? withoutEmptyGeometry(data[0]) : null;
+      return data ? withoutEmptyGeometry(data) : null;
     },
     enabled: !!datasetId,
+  });
+}
+
+/** Every AOI of a dataset (each model version's and people's), newest first, for the picker. */
+export function useDatasetAOIVersions(datasetId: number | undefined) {
+  return useQuery({
+    queryKey: ["dataset-aoi-versions", datasetId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("v2_aois")
+        .select("id,source,model_version,created_at,is_whole_image,v2_aoi_fallbacks(reason)")
+        .eq("dataset_id", datasetId!)
+        .order("created_at", { ascending: false });
+      if (error) throw error;
+      // one-to-one, so PostgREST embeds an object or null; the client types it as a list
+      return (data ?? []).map(({ v2_aoi_fallbacks: f, ...aoi }) => ({
+        ...(aoi as Omit<AOIVersion, "fallback">),
+        fallback: Array.isArray(f) ? f.length > 0 : !!f,
+      }));
+    },
+    enabled: !!datasetId,
+  });
+}
+
+function invalidateAOIQueries(queryClient: ReturnType<typeof useQueryClient>, datasetId: number) {
+  queryClient.invalidateQueries({ queryKey: ["dataset-aoi", datasetId] });
+  queryClient.invalidateQueries({ queryKey: ["dataset-aoi-versions", datasetId] });
+  // the review results and the audit list show which AOI counts
+  queryClient.invalidateQueries({ queryKey: AUDIT_RESULTS_KEY });
+}
+
+/** A reviewer picks which AOI counts for the dataset (aoiId), or returns it to the default (null). */
+export function usePickDatasetAOI() {
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ datasetId, aoiId, leaseId }: { datasetId: number; aoiId: number | null; leaseId: string }) => {
+      if (!user?.id) throw new Error("User must be logged in to pick the AOI");
+      const selections = supabase.from("v2_aoi_selections");
+      const { error } = aoiId === null
+        ? await withAuditLease(selections.delete().eq("dataset_id", datasetId), leaseId)
+        : await withAuditLease(
+            selections.upsert(
+              { dataset_id: datasetId, aoi_id: aoiId, selected_by: user.id, selected_at: new Date().toISOString() },
+              { onConflict: "dataset_id" },
+            ),
+            leaseId,
+          );
+      if (error) throw error;
+    },
+    onSuccess: (_, { datasetId }) => invalidateAOIQueries(queryClient, datasetId),
   });
 }
 
@@ -134,18 +194,17 @@ export function useSaveDatasetAOI() {
         throw new Error("User must be logged in to save AOI");
       }
 
-      // Check if AOI already exists for this dataset
+      // The edit starts from the dataset's effective AOI
       const { data: existingAOI, error: existingAOIError } = await supabase
-        .from("v2_aois")
-        .select("id,user_id,source,corrected_from_aoi_id,image_quality,notes")
+        .from("v2_dataset_aoi")
+        .select("id,user_id,source,corrected_from_aoi_id,image_quality,notes,is_selected")
         .eq("dataset_id", aoiData.dataset_id)
-        .order("created_at", { ascending: false })
-        .limit(1);
+        .maybeSingle();
 
       if (existingAOIError) throw existingAOIError;
 
       let result;
-      const latestAOI = existingAOI?.[0] as ExistingAOI | undefined;
+      const latestAOI = (existingAOI ?? undefined) as (ExistingAOI & { is_selected: boolean }) | undefined;
       const saveTarget = resolveAOISaveTarget(latestAOI, user.id);
       const revisionMetadata = resolveAOIRevisionMetadata(latestAOI, aoiData);
       const updatedAt = new Date().toISOString();
@@ -194,13 +253,22 @@ export function useSaveDatasetAOI() {
         result = data;
       }
 
+      // A reviewer who picked the AOI they edited keeps the edit as the pick.
+      if (latestAOI?.is_selected && result.id !== latestAOI.id) {
+        const { error } = await withAuditLease(
+          supabase.from("v2_aoi_selections").update({ aoi_id: result.id, selected_by: user.id, selected_at: updatedAt })
+            .eq("dataset_id", aoiData.dataset_id),
+          leaseId,
+        );
+        if (error) throw error;
+      }
+
       return result;
     },
     onSuccess: (savedAOI, { aoi }) => {
+      // the saved AOI is now the effective one (a person's, or the moved pick)
       queryClient.setQueryData(["dataset-aoi", aoi.dataset_id], savedAOI);
-      queryClient.invalidateQueries({ queryKey: ["dataset-aoi", aoi.dataset_id] });
-      // the review results read whether the dataset has an AOI
-      queryClient.invalidateQueries({ queryKey: AUDIT_RESULTS_KEY });
+      invalidateAOIQueries(queryClient, aoi.dataset_id);
     },
   });
 }

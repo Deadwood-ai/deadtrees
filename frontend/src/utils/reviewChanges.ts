@@ -32,10 +32,11 @@ export function reviewChanges(reviews: IAuditReviews | undefined, result: IAudit
   add("Georeferencing", georef, georef?.georef_status ? GEOREF_LABELS[georef.georef_status].split(" (")[0] : null);
   const date = datasetReview("acquisition_date");
   add("Acquisition date", date, typeof date?.date_replace === "boolean" ? (date.date_replace ? "Replace the reported date" : "Keep the reported date") : null);
+  // tile verdicts change no count: they are notes and benchmark labels, listed by the tiles they cover
   for (const [layer, step] of [["forest_cover", "Tree cover"], ["deadwood", "Deadwood"]] as const) {
     const rows = (reviews?.tileReviews ?? []).filter((r) => r.layer === layer);
-    const latest = rows.reduce<ITileReview | undefined>((l, r) => (!l || r.id > l.id ? r : l), undefined);
-    add(step, latest, rows.length ? `${rows.length} crop decision${rows.length > 1 ? "s" : ""}` : null);
+    const tiles = new Set(rows.map((r) => r.tile_id)).size;
+    add(step, rows[0], tiles ? `${tiles} tile verdict${tiles > 1 ? "s" : ""}` : null);
   }
   return changes;
 }

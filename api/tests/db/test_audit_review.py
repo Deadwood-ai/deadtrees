@@ -1,5 +1,6 @@
-"""Audit Review results, worked out on read: tile calls, the evaluation decision, the reviews that
-count, dataset_outcomes with review_required, the public surface and the dataset page's summary."""
+"""Audit Review results, worked out on read: the patch classifier's counts, the evaluation decision,
+the reviews that count, dataset_outcomes with review_required, the public surface and the dataset
+page's summary."""
 
 import json
 from datetime import date
@@ -15,41 +16,17 @@ from api.tests.db.test_acquisition_date_estimates import (  # noqa: F401
 	db,
 	upsert_estimate,
 )
-from api.tests.db.test_audit_checks import (
-	add_labels,
-	add_rules,
-	create_run,
-	dataset_judgement,
-	finish,
-	pq_run,
-	raises,
-	register_version,
-	tile_ids,
-	tile_judgement,
-)
+from api.tests.db.test_audit_checks import add_labels, audit_tile, raises
+from api.tests.db.test_dataset_evaluation import add_ortho, write_gate
 from api.tests.db.test_georef_checks import write_check
+from api.tests.db.test_patch_quality import add_grid, store
 
 
 def outcome(db, dataset, *columns):
 	as_admin(db)
-	return db.execute(f'SELECT {", ".join(columns)} FROM audit.dataset_outcomes WHERE dataset_id=%s', (dataset,)).fetchone()
-
-
-def calls(db, dataset, layer='deadwood'):
-	as_admin(db)
 	return db.execute(
-		'SELECT verdict::text, by_person FROM audit.tile_calls WHERE dataset_id=%s AND layer=%s ORDER BY tile_id', (dataset, layer)
-	).fetchall()
-
-
-def add_ortho(db, dataset, sha='a' * 64):
-	as_admin(db)
-	db.execute(
-		'INSERT INTO public.v2_orthos (dataset_id,ortho_file_name,version,ortho_file_size,bbox,sha256,ortho_upload_runtime) '
-		"VALUES (%s,'o.tif',1,1,'BOX(7.80 48.00,7.81 48.01)',%s,0.1) "
-		'ON CONFLICT (dataset_id) DO UPDATE SET sha256=excluded.sha256',
-		(dataset, sha),
-	)
+		f'SELECT {", ".join(columns)} FROM audit.dataset_outcomes WHERE dataset_id=%s', (dataset,)
+	).fetchone()
 
 
 def review(db, user, dataset, check='dataset_evaluation', **columns):
@@ -72,21 +49,9 @@ def tile_review(db, user, dataset, tile_id, label, verdict, layer='deadwood'):
 	as_admin(db)
 
 
-def legacy(db, dataset, decision):
-	as_admin(db)
-	db.execute(
-		"INSERT INTO audit.legacy_decisions(dataset_id,decision,decided_at) VALUES (%s,%s,now() - interval '1 year')",
-		(dataset, decision),
-	)
-
-
-def evaluation(db, dataset, verdict, version_id=None, **evidence):
-	"""A done dataset evaluation run whose deciding judge (Haiku) answers verdict (None: no answer)."""
-	version_id = version_id or register_version(db, 'dataset_evaluation', f'de-{dataset}-{verdict}')
-	judgements = [dataset_judgement('luna-medium', 'ok')]
-	if verdict:
-		judgements.append(dataset_judgement('haiku-5.5', verdict, cog=True, reason='blurry' if verdict == 'major' else None))
-	return finish(db, create_run(db, dataset, version_id, check='dataset_evaluation'), dataset_judgements=judgements, evidence=evidence)
+def gate(db, dataset, call):
+	"""The evaluation gate scored the dataset's ortho: keep (under the threshold) or review."""
+	write_gate(db, dataset, 0.1 if call == 'keep' else 0.9)
 
 
 def decision(db, dataset):
@@ -97,99 +62,38 @@ def decision(db, dataset):
 
 
 # ---------------------------------------------------------------------------
-# Tile calls
+# The patch classifier's counts
 # ---------------------------------------------------------------------------
 
 
-def test_the_deciding_judge_makes_the_call_and_a_persons_review_of_that_prediction_wins(db):
+def test_a_persons_tile_review_leaves_the_classifiers_counts_alone(db):
+	"""The counts are the classifier's verdicts on the preferred models' predictions (docs/patch-quality.md)."""
 	auditor, dataset = create_user(db, can_audit=True), create_dataset(db, create_user(db))
+	add_grid(db, dataset, 3)
 	labels = add_labels(db, dataset)
-	version = register_version(db, version='pq-calls')
-	run = pq_run(
-		db,
-		dataset,
-		version,
-		labels,
-		[
-			tile_judgement(1, 'deadwood', 'haiku-5.5', 'major'),
-			tile_judgement(1, 'deadwood', 'luna-medium', 'ok'),
-			# a judge that could not assess the tile makes no call; the others never count
-			tile_judgement(2, 'deadwood', 'haiku-5.5', 'not_assessable'),
-			tile_judgement(2, 'deadwood', 'luna-medium', 'major'),
-			# ambiguous is shown and counts for no side
-			tile_judgement(3, 'deadwood', 'haiku-5.5', 'ambiguous'),
-			tile_judgement(4, 'deadwood', 'luna-medium', 'minor'),
-		],
-	)
-	tiles = tile_ids(db, run)
-	assert calls(db, dataset) == [('major', False), (None, False), ('ambiguous', False), (None, False)]
-	assert outcome(db, dataset, 'deadwood_total', 'deadwood_major', 'deadwood_minor', 'deadwood_ok') == (1, 1, 0, 0)
-
-	# a person's answer on the prediction the run judged wins; one on another prediction does not
-	tile_review(db, auditor, dataset, tiles[0], labels['deadwood'], 'minor')
-	tile_review(db, auditor, dataset, tiles[1], labels['forest_cover'], 'ok')
-	assert calls(db, dataset)[:2] == [('minor', True), (None, False)]
-	assert outcome(db, dataset, 'deadwood_total', 'deadwood_major', 'deadwood_minor') == (1, 0, 1)
-	tile_review(db, auditor, dataset, tiles[1], labels['deadwood'], 'ok')
-	assert outcome(db, dataset, 'deadwood_total', 'deadwood_ok', 'review_required') == (2, 1, [])
-	# a person who can't tell what a tile shows answers ambiguous; can't assess is a model's answer
+	store(db, dataset, labels['deadwood'], [0.9, 0.2, 0.1])
+	counts = ('deadwood_total', 'deadwood_major', 'deadwood_minor', 'deadwood_ok', 'review_required')
+	assert outcome(db, dataset, *counts) == (3, 1, 0, 2, [])
+	tile_id = audit_tile(db, auditor, dataset)
+	tile_review(db, auditor, dataset, tile_id, labels['deadwood'], 'ok')
+	assert outcome(db, dataset, *counts) == (3, 1, 0, 2, [])
+	# a person who can't tell what a tile shows answers ambiguous; can't assess was the LLM judges' answer
 	act_as(db, auditor)
 	raises(
 		db,
 		psycopg.errors.CheckViolation,
 		'INSERT INTO audit.tile_human_reviews(dataset_id,tile_id,layer,prediction_label_id,verdict) VALUES (%s,%s,%s,%s,%s)',
-		(dataset, tiles[2], 'deadwood', labels['deadwood'], 'not_assessable'),
+		(dataset, tile_id, 'deadwood', labels['deadwood'], 'not_assessable'),
 	)
-	as_admin(db)
-
-	# a new prediction is judged again: the reviews of the old one stop counting, the tiles stay
-	new_labels = add_labels(db, dataset)
-	rerun = pq_run(
-		db,
-		dataset,
-		version,
-		new_labels,
-		[tile_judgement(1, 'deadwood', 'haiku-5.5', 'major'), tile_judgement(2, 'deadwood', 'haiku-5.5', 'ok')],
+	# a rerun of the model publishes a new prediction and deletes the old one: the new one's
+	# scoring counts, the reviews of the old one stay
+	new = add_labels(db, dataset)['deadwood']
+	db.execute('DELETE FROM public.v2_labels WHERE id=%s', (labels['deadwood'],))
+	store(db, dataset, new, [0.9, 0.9])
+	assert outcome(db, dataset, *counts) == (2, 2, 0, 0, [])
+	assert db.execute('SELECT count(*) FROM audit.tile_human_reviews WHERE dataset_id=%s', (dataset,)).fetchone() == (
+		1,
 	)
-	assert tile_ids(db, rerun) == tiles[:2]
-	assert calls(db, dataset) == [('major', False), ('ok', False)]
-	assert db.execute(
-		'SELECT count(*) FROM audit.tile_human_reviews WHERE dataset_id=%s', (dataset,)
-	).fetchone() == (3,)
-
-
-def test_new_rules_rework_every_result_without_a_rerun(db):
-	dataset = create_dataset(db, create_user(db))
-	labels = add_labels(db, dataset)
-	version = register_version(db, version='pq-rules')
-	pq_run(
-		db,
-		dataset,
-		version,
-		labels,
-		[tile_judgement(1, 'deadwood', 'haiku-5.5', 'ok'), tile_judgement(1, 'deadwood', 'luna-medium', 'major')],
-	)
-	evaluation_version = register_version(db, 'dataset_evaluation', 'de-rules')
-	other = create_dataset(db, create_user(db))
-	evaluation(db, other, 'ok', evaluation_version)
-	assert calls(db, dataset) == [('ok', False)]
-	assert decision(db, other) == ('keep', 'check')
-
-	as_admin(db)
-	db.execute('SELECT audit.activate_rules(%s)', (add_rules(db, version, {'decider': 'luna'}, name='rules-luna'),))
-	db.execute(
-		'SELECT audit.activate_rules(%s)',
-		(add_rules(db, evaluation_version, {'decider': 'luna', 'band_major_at': 90}, name='rules-luna'),),
-	)
-	assert calls(db, dataset) == [('major', False)]
-	# the dataset evaluation's luna said ok too (see evaluation()); rules naming no judge decide nothing
-	assert decision(db, other) == ('keep', 'check')
-	db.execute(
-		'SELECT audit.activate_rules(%s)',
-		(add_rules(db, evaluation_version, {'decider': 'nobody', 'band_major_at': 90}, name='rules-none'),),
-	)
-	assert decision(db, other) == (None, None)
-	assert outcome(db, other, 'review_required') == (['evaluation'],)
 
 
 # ---------------------------------------------------------------------------
@@ -197,49 +101,50 @@ def test_new_rules_rework_every_result_without_a_rerun(db):
 # ---------------------------------------------------------------------------
 
 
-def test_a_review_beats_a_legacy_keep_which_beats_the_check_which_beats_a_legacy_exclusion(db):
+def test_a_review_beats_the_gate(db):
 	auditor, owner = create_user(db, can_audit=True), create_user(db)
-	only_legacy, check_lifts, legacy_keeps, reviewer, stale = (create_dataset(db, owner) for _ in range(5))
-	for dataset in (only_legacy, check_lifts, stale):
-		legacy(db, dataset, 'exclude')
-	for dataset in (legacy_keeps, reviewer):
-		legacy(db, dataset, 'keep')
-	evaluation(db, check_lifts, 'minor')
-	for dataset in (legacy_keeps, reviewer):
-		evaluation(db, dataset, 'major')
-	add_ortho(db, reviewer)
-	review(db, auditor, reviewer, decision='exclude', exclude_reason='blurry')
+	gate_keeps, gate_reviews, reviewer, stale = (create_dataset(db, owner) for _ in range(4))
+	gate(db, gate_keeps, 'keep')
+	for dataset in (gate_reviews, reviewer, stale):
+		gate(db, dataset, 'review')
+	review(db, auditor, reviewer, decision='exclude', exclude_reason='blurry', cog_issue=True)
 	add_ortho(db, stale)
-	review(db, auditor, stale, decision='keep')
+	review(db, auditor, stale, decision='exclude')
 
-	assert [decision(db, d) for d in (only_legacy, check_lifts, legacy_keeps, reviewer, stale)] == [
-		('exclude', 'legacy'),
+	# the gate keeps or leaves the decision to a person; a person's review counts over it
+	assert [decision(db, d) for d in (gate_keeps, gate_reviews, reviewer, stale)] == [
 		('keep', 'check'),
-		('keep', 'legacy'),
+		(None, None),
 		('exclude', 'reviewer'),
-		('keep', 'reviewer'),
+		('exclude', 'reviewer'),
 	]
-	# a review given on another ortho no longer counts
+	# a review given on another ortho no longer counts: the gate's call is back
 	add_ortho(db, stale, 'b' * 64)
-	assert decision(db, stale) == ('exclude', 'legacy')
+	assert decision(db, stale) == (None, None)
 	assert db.execute(
-		"SELECT stale FROM audit.current_dataset_human_reviews WHERE dataset_id=%s AND check_key='dataset_evaluation'", (stale,)
+		"SELECT stale FROM audit.current_dataset_human_reviews WHERE dataset_id=%s AND check_key='dataset_evaluation'",
+		(stale,),
 	).fetchone() == (True,)
-	ids = [only_legacy, check_lifts, legacy_keeps, reviewer, stale]
+	ids = [gate_keeps, gate_reviews, reviewer, stale]
 	assert db.execute(
 		'SELECT array_agg(i ORDER BY i) FROM audit.excluded_dataset_ids() i WHERE i = ANY(%s)', (ids,)
-	).fetchone() == (sorted([only_legacy, reviewer, stale]),)
-	assert db.execute('SELECT audit.is_dataset_excluded(%s), audit.is_dataset_excluded(%s)', (reviewer, check_lifts)).fetchone() == (
+	).fetchone() == ([reviewer],)
+	assert db.execute(
+		'SELECT audit.is_dataset_excluded(%s), audit.is_dataset_excluded(%s)', (reviewer, gate_keeps)
+	).fetchone() == (
 		True,
 		False,
 	)
-	assert outcome(db, reviewer, 'evaluation_decision', 'evaluation_source', 'cog_issue') == ('exclude', 'reviewer', True)
+	assert outcome(db, reviewer, 'evaluation_decision', 'evaluation_source', 'cog_issue') == (
+		'exclude',
+		'reviewer',
+		True,
+	)
 
 
-def test_an_unsure_check_needs_a_review_until_one_counts(db):
+def test_the_gates_review_needs_a_person_until_a_review_counts(db):
 	auditor, dataset = create_user(db, can_audit=True), create_dataset(db, create_user(db))
-	add_ortho(db, dataset)
-	evaluation(db, dataset, 'not_assessable')
+	gate(db, dataset, 'review')
 	assert decision(db, dataset) == (None, None)
 	assert outcome(db, dataset, 'review_required') == (['evaluation'],)
 	review(db, auditor, dataset, cog_issue=True)
@@ -258,7 +163,11 @@ def test_a_georef_review_settles_needs_review_and_survives_a_rewritten_ortho(db)
 	auditor, dataset = create_user(db, can_audit=True), create_dataset(db, create_user(db))
 	add_ortho(db, dataset)
 	write_check(db, dataset, 'uncertain', 'conflict')
-	assert outcome(db, dataset, 'georef_status', 'georef_source', 'review_required') == ('needs_review', 'check', ['georef'])
+	assert outcome(db, dataset, 'georef_status', 'georef_source', 'review_required') == (
+		'needs_review',
+		'check',
+		['georef'],
+	)
 	review(db, auditor, dataset, 'georef', georef_status='passed')
 	assert outcome(db, dataset, 'georef_status', 'georef_source', 'review_required') == ('passed', 'reviewer', [])
 	# a georeferencing rerun keeps the review, also when it now finds no reference imagery,
@@ -367,17 +276,22 @@ def test_deleting_a_reviewers_account_keeps_their_reviews(db):
 def test_exclusion_hides_a_dataset_from_the_public_surface_only_by_its_decision(db):
 	owner, auditor = create_user(db), create_user(db, can_audit=True)
 	excluded, kept = create_dataset(db, owner), create_dataset(db, owner)
-	legacy(db, excluded, 'exclude')
-	evaluation(db, kept, 'major')
+	# the gate's keep leaves a person's exclusion
+	gate(db, excluded, 'keep')
+	review(db, auditor, excluded, decision='exclude')
+	gate(db, kept, 'review')
 	review(db, auditor, kept)
 	ids = (excluded, kept)
 	act_as_anon(db)
 	public = 'SELECT array_agg(id ORDER BY id) FROM public.v2_full_dataset_view_public WHERE id IN (%s,%s)'
 	assert db.execute(public, ids).fetchone() == ([kept],)
 	assert db.execute(
-		'SELECT internal.is_dataset_excluded_from_public_surface(%s), internal.is_dataset_excluded_from_public_surface(%s)', ids
+		'SELECT internal.is_dataset_excluded_from_public_surface(%s), internal.is_dataset_excluded_from_public_surface(%s)',
+		ids,
 	).fetchone() == (True, False)
-	assert db.execute('SELECT audit_decision, is_audited FROM public.v2_full_dataset_view WHERE id=%s', (kept,)).fetchone() == (
+	assert db.execute(
+		'SELECT audit_decision, is_audited FROM public.v2_full_dataset_view WHERE id=%s', (kept,)
+	).fetchone() == (
 		None,
 		False,
 	)
@@ -386,14 +300,19 @@ def test_exclusion_hides_a_dataset_from_the_public_surface_only_by_its_decision(
 	assert db.execute(
 		'SELECT array_agg(audit_decision ORDER BY id) FROM public.v2_full_dataset_view_owner WHERE id IN (%s,%s)', ids
 	).fetchone() == (['exclude', 'keep'],)
-	assert db.execute('SELECT public.get_dataset_status_details(%s)', (excluded,)).fetchone()[0]['audit_decision'] == 'exclude'
+	assert (
+		db.execute('SELECT public.get_dataset_status_details(%s)', (excluded,)).fetchone()[0]['audit_decision']
+		== 'exclude'
+	)
 	act_as(db, auditor)
-	assert db.execute('SELECT audit_decision, is_audited FROM public.v2_full_dataset_view WHERE id=%s', (kept,)).fetchone() == (
+	assert db.execute(
+		'SELECT audit_decision, is_audited FROM public.v2_full_dataset_view WHERE id=%s', (kept,)
+	).fetchone() == (
 		'keep',
 		True,
 	)
-	# the check lifts the legacy exclusion once it decides
-	evaluation(db, excluded, 'ok')
+	# a person's newer keep lifts it
+	review(db, auditor, excluded)
 	act_as_anon(db)
 	assert db.execute(public, ids).fetchone() == ([excluded, kept],)
 
@@ -407,29 +326,23 @@ def test_predictions_are_never_hidden_by_the_audit(db):
 		)
 	}
 	assert 'audit_decision' in columns and 'phenology_probability' in columns
-	assert not columns & {'show_deadwood_predictions', 'show_forest_cover_predictions', 'final_assessment', 'deadwood_quality'}
+	assert not columns & {
+		'show_deadwood_predictions',
+		'show_forest_cover_predictions',
+		'final_assessment',
+		'deadwood_quality',
+	}
 
 
-def test_the_dataset_page_summary_shows_the_outcome_and_the_deciding_models_reasoning(db):
+def test_the_dataset_page_summary_shows_the_outcome(db):
 	auditor, owner = create_user(db, can_audit=True), create_user(db)
 	dataset, private = create_dataset(db, owner), create_dataset(db, owner, access='private')
 	labels = add_labels(db, dataset)
-	legacy(db, dataset, 'keep')
+	review(db, auditor, dataset)
 	upsert_estimate(db, dataset)
-	run = pq_run(
-		db,
-		dataset,
-		register_version(db, version='pq-summary'),
-		labels,
-		[
-			tile_judgement(1, 'deadwood', 'haiku-5.5', 'major', summary='Dead crowns are missed.'),
-			tile_judgement(1, 'deadwood', 'luna-medium', 'minor', summary='Luna says minor.'),
-			tile_judgement(2, 'deadwood', 'haiku-5.5', 'minor', errors=['m1: a snag at x 520-625, y 60-210 has no blue']),
-			tile_judgement(3, 'deadwood', 'haiku-5.5', 'major', summary='Overruled by a person.'),
-			tile_judgement(1, 'forest_cover', 'haiku-5.5', 'ok', summary='Fine.'),
-		],
-	)
-	tile_review(db, auditor, dataset, tile_ids(db, run)[2], labels['deadwood'], 'ok')
+	# deadwood: a major and an ok inside the AOI, a major at its edge that does not count
+	store(db, dataset, labels['deadwood'], [0.9, 0.1, 0.9], aoi_shares=[1.0, 1.0, 0.5])
+	store(db, dataset, labels['forest_cover'], [0.1])
 	write_check(db, dataset, 'uncertain', 'insufficient', refs=[], reason='no_qualified_reference')
 	act_as_anon(db)
 	summary = db.execute('SELECT public.get_dataset_audit_summary(%s)', (dataset,)).fetchone()[0]
@@ -441,17 +354,12 @@ def test_the_dataset_page_summary_shows_the_outcome_and_the_deciding_models_reas
 		'georef_offset_m': None,
 		'date_replace': True,
 		'date_new': '2022-07-19',
-		'deadwood_total': 3,
+		'deadwood_total': 2,
 		'deadwood_major': 1,
-		'deadwood_minor': 1,
-		'deadwood_reasoning': [
-			{'verdict': 'major', 'summary': 'Dead crowns are missed.', 'errors': []},
-			{'verdict': 'minor', 'summary': None, 'errors': ['m1: a snag at x 520-625, y 60-210 has no blue']},
-		],
+		'deadwood_minor': 0,
 		'forest_cover_total': 1,
 		'forest_cover_major': 0,
 		'forest_cover_minor': 0,
-		'forest_cover_reasoning': [],
 	}
 	# a dataset the caller cannot see has no summary
 	assert db.execute('SELECT public.get_dataset_audit_summary(%s)', (private,)).fetchone() == (None,)
@@ -459,21 +367,20 @@ def test_the_dataset_page_summary_shows_the_outcome_and_the_deciding_models_reas
 
 def test_the_summary_tells_the_owner_why_a_dataset_was_excluded_and_nothing_else(db):
 	auditor, owner = create_user(db, can_audit=True), create_user(db)
-	by_check, by_reviewer, free_text, by_legacy, kept = (create_dataset(db, owner) for _ in range(5))
-	evaluation(db, by_check, 'major')
+	by_reviewer, free_text, no_reason, kept = (create_dataset(db, owner) for _ in range(4))
 	for dataset, reason in ((by_reviewer, 'too_dark'), (free_text, 'Looks like a test flight, ask the uploader')):
 		add_ortho(db, dataset)
 		review(db, auditor, dataset, decision='exclude', exclude_reason=reason, note='internal note')
-	legacy(db, by_legacy, 'exclude')
-	evaluation(db, kept, 'minor')
+	review(db, auditor, no_reason, decision='exclude')
+	gate(db, kept, 'keep')
 
 	act_as(db, owner)
 	reasons = [
 		db.execute("SELECT public.get_dataset_audit_summary(%s) -> 'evaluation_reason'", (d,)).fetchone()[0]
-		for d in (by_check, by_reviewer, free_text, by_legacy, kept)
+		for d in (by_reviewer, free_text, no_reason, kept)
 	]
-	# the check's and a reviewer's code; free text reads as other; an old exclusion and a keep have none
-	assert reasons == ['blurry', 'too_dark', 'other', None, None]
+	# a reviewer's code; free text reads as other; an exclusion without a reason and a keep have none
+	assert reasons == ['too_dark', 'other', None, None]
 	summary = db.execute('SELECT public.get_dataset_audit_summary(%s)', (free_text,)).fetchone()[0]
 	assert 'internal note' not in str(summary) and str(auditor) not in str(summary)
 
@@ -481,7 +388,8 @@ def test_the_summary_tells_the_owner_why_a_dataset_was_excluded_and_nothing_else
 def test_only_the_owner_and_audit_readers_learn_why_a_public_dataset_was_excluded(db):
 	auditor, owner, other = create_user(db, can_audit=True), create_user(db), create_user(db)
 	dataset = create_dataset(db, owner)
-	evaluation(db, dataset, 'major')
+	add_ortho(db, dataset)
+	review(db, auditor, dataset, decision='exclude', exclude_reason='blurry')
 
 	def summary():
 		return db.execute('SELECT public.get_dataset_audit_summary(%s)', (dataset,)).fetchone()[0]
@@ -500,19 +408,19 @@ def test_only_the_owner_and_audit_readers_learn_why_a_public_dataset_was_exclude
 
 def test_only_audit_readers_see_the_results(db):
 	user, auditor, dataset = create_user(db), create_user(db, can_audit=True), create_dataset(db, create_user(db))
-	legacy(db, dataset, 'exclude')
-	for view in ('evaluation_decisions', 'current_dataset_human_reviews', 'tile_calls', 'evaluation_calls'):
+	review(db, auditor, dataset, decision='exclude')
+	store(db, dataset, add_labels(db, dataset)['deadwood'], [0.9])
+	for view in ('evaluation_decisions', 'current_dataset_human_reviews', 'patch_quality_layers'):
 		act_as(db, user)
 		assert db.execute(f'SELECT count(*) FROM audit.{view} WHERE dataset_id=%s', (dataset,)).fetchone() == (0,), view
 		act_as(db, auditor)
 		db.execute(f'SELECT * FROM audit.{view} WHERE dataset_id=%s', (dataset,)).fetchall()
 	# a user who sees the dataset sees its row, without anything the audit found
+	found = 'SELECT evaluation_decision, deadwood_total FROM audit.dataset_outcomes WHERE dataset_id=%s'
 	act_as(db, user)
-	assert db.execute('SELECT evaluation_decision FROM audit.dataset_outcomes WHERE dataset_id=%s', (dataset,)).fetchone() == (None,)
+	assert db.execute(found, (dataset,)).fetchone() == (None, None)
 	act_as(db, auditor)
-	assert db.execute('SELECT evaluation_decision FROM audit.dataset_outcomes WHERE dataset_id=%s', (dataset,)).fetchone() == (
-		'exclude',
-	)
+	assert db.execute(found, (dataset,)).fetchone() == ('exclude', 1)
 	act_as_anon(db)
 	raises(db, psycopg.errors.InsufficientPrivilege, 'SELECT audit.is_dataset_excluded(%s)', (dataset,))
 
@@ -537,23 +445,20 @@ def test_the_review_list_filters_counts_and_pages_on_the_server(db):
 		'INSERT INTO public.v2_metadata(dataset_id,metadata,version) VALUES (%s,%s,1)',
 		(pending, '{"gadm": {"admin_level_1": "Listland", "admin_level_3": "Listtown"}}'),
 	)
-	db.execute("INSERT INTO public.dataset_flags(dataset_id,created_by,description,status) VALUES (%s,%s,'seam','open')", (pending, user))
-	db.execute('INSERT INTO public.reference_datasets(dataset_id) VALUES (%s)', (failed,))
-	legacy(db, excluded, 'exclude')
-	labels = add_labels(db, pending)
-	pq_run(
-		db,
-		pending,
-		register_version(db, version='pq-list'),
-		labels,
-		[tile_judgement(1, 'deadwood', 'haiku-5.5', 'major'), tile_judgement(2, 'deadwood', 'haiku-5.5', 'ok')],
+	db.execute(
+		"INSERT INTO public.dataset_flags(dataset_id,created_by,description,status) VALUES (%s,%s,'seam','open')",
+		(pending, user),
 	)
+	db.execute('INSERT INTO public.reference_datasets(dataset_id) VALUES (%s)', (failed,))
+	review(db, create_user(db, can_audit=True), excluded, decision='exclude')
+	store(db, pending, add_labels(db, pending)['deadwood'], [0.9, 0.1])
 	review(db, auditor, pending, 'georef', georef_status='passed')
 
 	def rows(where='true', columns='dataset_id'):
 		act_as(db, auditor)
 		return db.execute(
-			f'SELECT {columns} FROM audit.review_list WHERE dataset_id = ANY(%s) AND {where} ORDER BY dataset_id DESC', (ids,)
+			f'SELECT {columns} FROM audit.review_list WHERE dataset_id = ANY(%s) AND {where} ORDER BY dataset_id DESC',
+			(ids,),
 		).fetchall()
 
 	# archived datasets are not listed; the tabs and filters are plain conditions
@@ -570,9 +475,9 @@ def test_the_review_list_filters_counts_and_pages_on_the_server(db):
 	# not finished leaves out the failed one, which names its stage
 	assert rows('NOT is_processing_done AND NOT has_error') == [(excluded,)]
 	assert rows('has_error', 'dataset_id, failed_stage, error_message') == [(failed, 'cog_processing', 'gdal broke')]
-	assert rows(f'dataset_id = {pending}', 'deadwood_major_share, is_cog_done, flags, edits, (outcome).review_required') == [
-		(50, True, 1, 0, ['aoi'])
-	]
+	assert rows(
+		f'dataset_id = {pending}', 'deadwood_major_share, is_cog_done, flags, edits, (outcome).review_required'
+	) == [(50, True, 1, 0, ['aoi'])]
 	# the outcome is the dataset's row of dataset_outcomes
 	assert db.execute(
 		'SELECT to_jsonb(l.outcome) = to_jsonb(o) FROM audit.review_list l JOIN audit.dataset_outcomes o USING (dataset_id) WHERE dataset_id=%s',
@@ -586,10 +491,13 @@ def test_the_review_list_filters_counts_and_pages_on_the_server(db):
 
 	# the filters' choices; only auditors see who reviewed
 	options = db.execute('SELECT audit.review_list_options()').fetchone()[0]
-	assert 'Listland' in options['countries'] and 'cog_processing' in options['stages'] and 'idle' not in options['stages']
+	assert (
+		'Listland' in options['countries'] and 'cog_processing' in options['stages'] and 'idle' not in options['stages']
+	)
 	assert {'id': str(auditor), 'email': f'{auditor}@example.invalid'} in options['reviewers']
 	act_as(db, user)
 	assert db.execute('SELECT audit.review_list_options()').fetchone()[0]['reviewers'] == []
 	assert db.execute(
-		'SELECT reviewers, evaluation_decision FROM audit.review_list WHERE dataset_id IN (%s,%s) ORDER BY dataset_id', (excluded, pending)
+		'SELECT reviewers, evaluation_decision FROM audit.review_list WHERE dataset_id IN (%s,%s) ORDER BY dataset_id',
+		(excluded, pending),
 	).fetchall() == [([], None), ([], None)]

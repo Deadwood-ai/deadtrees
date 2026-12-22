@@ -2,7 +2,7 @@
  * filters from its URL, so "Review existing labels" steps through the table's subset only. */
 
 import { VERDICT_WORD, evaluationAnswerText } from "./auditChecks";
-import { MODE_LABELS } from "./tileFindings";
+import { MODE_LABELS } from "./cropAnswers";
 import type { IBenchmarkTarget } from "./benchmarkLabels";
 
 /** The table columns with a filter. */

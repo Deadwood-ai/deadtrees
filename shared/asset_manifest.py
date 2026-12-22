@@ -4,6 +4,7 @@ from __future__ import annotations
 DEADWOOD_V1_MODEL_CHECKPOINT_NAME = 'segformer_b5_full_epoch_100.safetensors'
 COMBINED_MODEL_CHECKPOINT_NAME = 'ckpt_weighted_brownweight15_goldentestweight7.safetensors'
 AOI_V1_MODEL_CHECKPOINT_NAME = 'b1_50epoch_best_macro_f1.safetensors'
+AOI_V2_MODEL_CHECKPOINT_NAME = 'b1_exp10_epoch15_outside_recall_balanced.safetensors'
 # acquisition-date model: two 5-seed ensembles (with / without Sentinel-2),
 # their calibration in manifest.json, and the frozen DINOv2 backbone. The
 # directory name is the model version stored with every estimate; v2 is not
@@ -15,11 +16,41 @@ DOY_ESTIMATION_MODEL_FILES = (
 	'dinov2_vitb14_reg4.safetensors',
 	*(f'{kind}_seed{seed}.safetensors' for kind in ('s2', 'nos2') for seed in range(5)),
 )
-# georeferencing check: the RoMa v2 matcher checkpoint and a local copy of the
-# DINOv3 hub repository its backbone code is loaded from
-GEOREF_CHECK_MODEL_DIR_NAME = 'georef_check_v1'
-GEOREF_CHECK_TASK_TYPE = 'georef_check_v1'
+# georeferencing check: per version (task type = model directory, see
+# processor/src/georef_check/versions.py) the RoMa v2 matcher checkpoint and a
+# local copy of the DINOv3 hub repository its backbone code is loaded from
+GEOREF_CHECK_VERSIONS = ('georef_check_v1', 'georef_check_v2')
 GEOREF_CHECK_MODEL_FILES = ('manifest.json', 'romav2.safetensors', 'dinov3/hubconf.py')
+# evaluation gate: the view classifier as plain arrays and CLIP ViT-B/16
+# (scripts/package_evaluation_gate_model.py)
+EVALUATION_GATE_MODEL_DIR_NAME = 'evaluation_gate_v1'
+EVALUATION_GATE_TASK_TYPE = 'evaluation_gate_v1'
+EVALUATION_GATE_MODEL_FILES = (
+	'manifest.json',
+	'gate.npz',
+	*(
+		f'clip/{name}'
+		for name in (
+			'config.json',
+			'model.safetensors',
+			'preprocessor_config.json',
+			'tokenizer.json',
+			'tokenizer_config.json',
+			'special_tokens_map.json',
+			'vocab.json',
+			'merges.txt',
+		)
+	),
+)
+# patch classifier (prediction quality per tile): the frozen DINOv2 backbone and three heads
+# (scripts/package_patch_quality_model.py)
+PATCH_QUALITY_MODEL_DIR_NAME = 'patch_quality_v1'
+PATCH_QUALITY_TASK_TYPE = 'patch_quality_v1'
+PATCH_QUALITY_MODEL_FILES = (
+	'manifest.json',
+	'dinov2_vitb14_reg4.safetensors',
+	*(f'head_s{seed}.safetensors' for seed in range(3)),
+)
 
 GADM_ASSET_PATH = 'gadm/gadm_410.gpkg'
 BIOME_ASSET_PATH = 'biom/terres_ecosystems.gpkg'
@@ -56,11 +87,13 @@ def processor_model_checkpoint_specs(
 		DEADWOOD_V1_MODEL_CHECKPOINT_NAME: (1000, ('_orig_mod.decoder.blocks.0.conv1.1.num_batches_tracked',)),
 		COMBINED_MODEL_CHECKPOINT_NAME: (600, ('model.decode_head.batch_norm.bias',)),
 		AOI_V1_MODEL_CHECKPOINT_NAME: (200, ('model.decode_head.batch_norm.bias',)),
+		AOI_V2_MODEL_CHECKPOINT_NAME: (200, ('model.decode_head.batch_norm.bias',)),
 	}
 	tasks = {
 		DEADWOOD_V1_MODEL_CHECKPOINT_NAME: 'deadwood_v1',
 		COMBINED_MODEL_CHECKPOINT_NAME: 'deadwood_treecover_combined_v2',
 		AOI_V1_MODEL_CHECKPOINT_NAME: 'aoi_v1',
+		AOI_V2_MODEL_CHECKPOINT_NAME: 'aoi_v2',
 	}
 	return {name: spec for name, spec in specs.items() if tasks[name] not in task_blacklist}
 
@@ -69,8 +102,13 @@ def required_processor_asset_files(task_blacklist: set[str] | frozenset[str] = f
 	files = [f'models/{name}' for name in processor_model_checkpoint_specs(task_blacklist)]
 	if DOY_ESTIMATION_TASK_TYPE not in task_blacklist:
 		files.extend(f'models/{DOY_ESTIMATION_MODEL_DIR_NAME}/{name}' for name in DOY_ESTIMATION_MODEL_FILES)
-	if GEOREF_CHECK_TASK_TYPE not in task_blacklist:
-		files.extend(f'models/{GEOREF_CHECK_MODEL_DIR_NAME}/{name}' for name in GEOREF_CHECK_MODEL_FILES)
+	for version in GEOREF_CHECK_VERSIONS:
+		if version not in task_blacklist:
+			files.extend(f'models/{version}/{name}' for name in GEOREF_CHECK_MODEL_FILES)
+	if EVALUATION_GATE_TASK_TYPE not in task_blacklist:
+		files.extend(f'models/{EVALUATION_GATE_MODEL_DIR_NAME}/{name}' for name in EVALUATION_GATE_MODEL_FILES)
+	if PATCH_QUALITY_TASK_TYPE not in task_blacklist:
+		files.extend(f'models/{PATCH_QUALITY_MODEL_DIR_NAME}/{name}' for name in PATCH_QUALITY_MODEL_FILES)
 	if METADATA_TASK_TYPE not in task_blacklist:
 		files.extend(GEOPACKAGE_SPECS)
 		files.extend((f'{PHENOLOGY_ASSET_PATH}/.zgroup', f'{PHENOLOGY_ASSET_PATH}/.zmetadata'))

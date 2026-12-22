@@ -79,10 +79,13 @@ export default function DatasetInfoSidebar({
           </Tooltip>
         </div>
 
-        <InfoRow label="Author" tooltip={`Dataset author(s): ${dataset.authors?.join(", ") || "Unknown"}${isFromGeonadir ? " (via GeoNadir)" : ""}`}>
-          <Typography.Text strong>
-            {getTruncatedAuthorDisplay(dataset.authors, isFromGeonadir)}
-          </Typography.Text>
+        <InfoRow label="Author" tooltip="Who made the dataset. Hover the names to see all of them.">
+          {/* the names are truncated: the full list shows on them */}
+          <Tooltip title={`${dataset.authors?.join(", ") || "Unknown"}${isFromGeonadir ? " (via GeoNadir)" : ""}`} placement="topRight">
+            <Typography.Text strong className="cursor-help" data-testid="dataset-authors">
+              {getTruncatedAuthorDisplay(dataset.authors, isFromGeonadir)}
+            </Typography.Text>
+          </Tooltip>
         </InfoRow>
 
         <InfoRow
@@ -142,7 +145,15 @@ export default function DatasetInfoSidebar({
           <Tag color="default" style={{ margin: 0 }}>{dataset.platform || "Unknown"}</Tag>
         </InfoRow>
         <InfoRow label="License" tooltip="Data license governing usage and distribution rights.">
-          <Tag color="blue" style={{ margin: 0 }}>{dataset.license || "Not specified"}</Tag>
+          {dataset.license ? (
+            <Tag color="blue" style={{ margin: 0 }}>{dataset.license}</Tag>
+          ) : (
+            <Tooltip title="Datasets without a license stay private.">
+              <Tag style={{ margin: 0 }} data-testid="dataset-no-license">
+                No license
+              </Tag>
+            </Tooltip>
+          )}
         </InfoRow>
         <InfoRow label="File Size" tooltip="Size of the orthomosaic file.">
           <Typography.Text>{formatOrthoFileSize(dataset.ortho_file_size)}</Typography.Text>

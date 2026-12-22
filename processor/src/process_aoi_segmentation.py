@@ -9,7 +9,8 @@ from shared.logging import LogContext, LogCategory
 from shared.retry import retry_on_transient_error
 
 from .utils.local_ortho import ensure_local_ortho
-from .aoi_segmentation_v1.predict_aoi import predict_aoi
+from .aoi_segmentation.predict_aoi import predict_aoi
+from .aoi_segmentation.versions import AoiModelVersion
 from .exceptions import AuthenticationError, DatasetError, ProcessingError
 
 
@@ -21,12 +22,12 @@ def _fetch_ortho(dataset_id: int, token: str) -> Ortho:
 	return Ortho(**response.data[0])
 
 
-def process_aoi_segmentation(task: QueueTask, token: str, temp_dir: Path):
+def process_aoi_segmentation(version: AoiModelVersion, task: QueueTask, token: str, temp_dir: Path):
 	"""Generate an Area-of-Interest polygon for a dataset before it is audited.
 
 	Mirrors the other segmentation stages: resolve the ortho, ensure it is
-	available locally, run the SegFormer-B1 AOI model, and store the resulting
-	polygon in ``v2_aois`` so auditors begin from a prediction.
+	available locally, run ``version`` of the SegFormer-B1 AOI model, and store the
+	resulting polygon in ``v2_aois`` as that version's AOI.
 	"""
 	import torch
 
@@ -91,7 +92,7 @@ def process_aoi_segmentation(task: QueueTask, token: str, temp_dir: Path):
 				extra={'file_path': str(file_path)},
 			),
 		)
-		predict_aoi(task.dataset_id, file_path, user.id, token)
+		predict_aoi(version, task.dataset_id, file_path, user.id, token)
 
 		if torch.cuda.is_available():
 			torch.cuda.empty_cache()

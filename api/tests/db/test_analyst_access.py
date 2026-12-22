@@ -131,8 +131,11 @@ def test_role_inventory_reads_and_effective_privileges(db):
 	tables = db.execute("SELECT schemaname,tablename,cmd FROM pg_policies WHERE policyname='analyst_select'").fetchall()
 	# + v2_acquisition_date_estimates, acquisition_date_decisions
 	# + dataset_access_grants, dataset_access_events, v2_georef_checks, processor_hosts, processor_heartbeats
-	# + the twelve tables of the audit schema (audit.labeling_queue since DT-1644)
-	assert len(tables) == 73
+	# + the twelve tables of the audit schema (audit.labeling_queue since DT-1644), v2_evaluation_gates
+	# - audit.legacy_decisions, dropped (DT-1659)
+	# + v2_aoi_selections (DT-1676), v2_aoi_fallbacks (DT-1682)
+	# + v2_patch_quality, v2_patch_quality_tiles; five of the audit tables moved to audit_legacy (DT-1677)
+	assert len(tables) == 77
 	for schema, table, command in tables:
 		assert command == 'SELECT'
 		for privilege in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'TRIGGER', 'REFERENCES'):
@@ -153,6 +156,19 @@ def test_role_inventory_reads_and_effective_privileges(db):
 		"WHERE n.nspname='public' AND p.prosecdef AND has_function_privilege('team_analyst',p.oid,'EXECUTE') "
 		"AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e'))"
 	).fetchone()[0]
+	# the LLM audit's history (DT-1677) is read-only, also its images table without a policy
+	legacy = db.execute(
+		"SELECT relname::text FROM pg_class WHERE relnamespace='audit_legacy'::regnamespace AND relkind='r'"
+	).fetchall()
+	assert len(legacy) == 6
+	for (table,) in legacy:
+		assert db.execute(
+			'SELECT has_table_privilege(%s,%s,%s)', ('team_analyst', f'audit_legacy.{table}', 'SELECT')
+		).fetchone()[0]
+		for privilege in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'TRIGGER', 'REFERENCES'):
+			assert not db.execute(
+				'SELECT has_table_privilege(%s,%s,%s)', ('team_analyst', f'audit_legacy.{table}', privilege)
+			).fetchone()[0]
 	for schema in ('auth', 'storage', 'vault', 'internal'):
 		assert not db.execute("SELECT has_schema_privilege(%s,%s,'USAGE')", ('team_analyst', schema)).fetchone()[0]
 	assert db.execute(

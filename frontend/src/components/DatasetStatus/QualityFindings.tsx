@@ -13,7 +13,7 @@ const IMAGE_WORDS: Record<ImageCheck["kind"], string | null> = {
   excluded: "Excluded from public map",
 };
 
-/** The automated image quality check, pending until it decided; an exclusion says why. */
+/** The image quality check: automatic, but only a person excludes; pending until decided, an exclusion says why. */
 function ImageQualityRow({ dataset }: { dataset: ContributorDataset }) {
   const check = imageCheck(dataset);
   const { data: summary } = useDatasetAuditSummary(dataset.id);
@@ -22,7 +22,7 @@ function ImageQualityRow({ dataset }: { dataset: ContributorDataset }) {
   return (
     <InfoRow
       label="Image quality"
-      tooltip="An automated check of the whole orthophoto: sharp, true colour, shows trees, no large artifacts or holes. Images that fail stay in your account but are left off the public map."
+      tooltip="The whole orthophoto is checked automatically: sharp, true colour, shows trees, no large artifacts or holes. A person decides any exclusion; an excluded image stays in your account but is left off the public map."
     >
       <Typography.Text style={word ? { color: check.color } : undefined} data-testid="dataset-image-quality">
         {word ? (reason ? `${word}: ${reason}` : word) : <Pending />}

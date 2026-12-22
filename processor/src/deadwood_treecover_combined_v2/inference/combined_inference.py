@@ -17,10 +17,11 @@ from transformers import SegformerConfig, SegformerForSemanticSegmentation
 from processor.src.utils.geometry_validation import repair_polygon
 from processor.src.utils.inference_dataset import MASK_TIFF_LAYOUT, InferenceDataset, normalize_imagenet, predict_tiles
 from processor.src.utils.segmentation import (
+    MAX_JOINED_BLOCK_VERTICES,
+    explode_polygons,
     filter_polygons_by_area,
     image_reprojector,
-    mask_to_polygons_in_blocks,
-    mask_to_polygons_scanline,
+    mask_to_polygons_cut_where_large,
     reproject_polygons,
 )
 
@@ -50,43 +51,16 @@ CHAIKIN_ITERATIONS = 1      # corner-cutting smoothing passes after VW
 # segments first keeps every boundary within 25 cm of the simplified one.
 MAX_SMOOTHING_SEGMENT = 1.0  # m
 
-# Treecover is polygonized in fixed blocks so no single forest polygon spans a whole
-# tile: one polygon with 87k holes and 5M vertices kept post-processing busy for hours
-# and is too heavy for the database and map (DT-1379). Each block is read with a
-# margin, simplified, then clipped to the block, so neighbours meet without gaps.
-TREECOVER_BLOCK_SIZE = 4096  # pixels; about 200 m at the 5 cm inference resolution
-TREECOVER_BLOCK_PADDING = 128  # pixels; well beyond how far VW and Chaikin move a boundary
+# Deadwood and treecover are polygonized in fixed blocks and cut only through large
+# patches (see mask_to_polygons_cut_where_large). Each block is read with a margin,
+# simplified, then clipped to the block, so neighbours meet without gaps.
+BLOCK_SIZE = 4096  # pixels; about 200 m at the 5 cm inference resolution
+BLOCK_PADDING = 128  # pixels; well beyond how far VW and Chaikin move a boundary
 # The area filter sees each polygon within its padded block. Anything reaching the block
 # crosses the 128 px margin, so it covers at least 128 px and passes the 0.1 m² filter at
 # any resolution from 5 cm up. Clipping may leave smaller pieces along the block lines;
-# they are parts of larger polygons and are kept, so no forest goes missing at a seam.
-# A clip that GEOS cannot compute in floating point is retried on this grid, in metres
-# (15646). Snap rounding is robust for valid input; 1 mm is far below a 5 cm pixel.
-BLOCK_CLIP_GRID_SIZE = 0.001
+# they are parts of larger polygons and are kept, so nothing goes missing at a seam.
 
-
-def _explode_polygons(geom):
-    """Flatten a geometry into its constituent (non-empty) Polygons."""
-    if geom is None or geom.is_empty:
-        return []
-    if geom.geom_type == 'Polygon':
-        return [geom]
-    if geom.geom_type in ('MultiPolygon', 'GeometryCollection'):
-        return [p for g in geom.geoms for p in _explode_polygons(g)]
-    return []
-
-
-def _clip_to_block(polygon, block):
-    """``polygon`` intersected with ``block``.
-
-    GEOS's floating-point overlay raises a TopologyException on an invalid polygon, and
-    rarely on near-coincident edges of a valid one. Only then is the polygon repaired
-    and clipped again with snap rounding, so the common path costs no validity check.
-    """
-    try:
-        return polygon.intersection(block)
-    except shapely.errors.GEOSException:
-        return shapely.intersection(repair_polygon(polygon), block, grid_size=BLOCK_CLIP_GRID_SIZE)
 
 
 def _chaikin_ring(coords, iterations):
@@ -143,8 +117,8 @@ def _simplify_and_smooth(polygon):
             return [polygon]
         simplified = shapely.segmentize(simplified, MAX_SMOOTHING_SEGMENT)
         smoothed = []
-        for part in _explode_polygons(simplified):
-            smoothed.extend(_explode_polygons(_chaikin_polygon(part, CHAIKIN_ITERATIONS)))
+        for part in explode_polygons(simplified):
+            smoothed.extend(explode_polygons(_chaikin_polygon(part, CHAIKIN_ITERATIONS)))
         return smoothed if smoothed else [polygon]
     except Exception:
         return [polygon]
@@ -260,13 +234,12 @@ class CombinedInference:
             with rasterio.open(input_tif) as src:
                 orig_crs = src.crs
 
-            # Polygonize directly from the temp files — GDAL reads scanline-by-scanline
-            # so no full-res array is materialised. Deadwood is a subset of treecover;
-            # the treecover file stores 1 wherever class != background so they merge
-            # naturally without a union step.
+            # Polygonize the temp files block by block, so no full-res array is
+            # materialised. Deadwood is a subset of treecover; the treecover file stores
+            # 1 wherever class != background so they merge naturally without a union step.
             progress('Combined inference finished; polygonizing deadwood')
-            deadwood_polygons = self._polygons_from_mask(tmp_class_path, CLASS_DEADWOOD, 'deadwood', src_crs, orig_crs, progress)
-            treecover_polygons = self._treecover_polygons_in_blocks(tmp_treecover_path, src_crs, orig_crs, progress)
+            deadwood_polygons = self._polygons_in_blocks(tmp_class_path, CLASS_DEADWOOD, 'deadwood', src_crs, orig_crs, progress)
+            treecover_polygons = self._polygons_in_blocks(tmp_treecover_path, 1, 'treecover', src_crs, orig_crs, progress)
             return deadwood_polygons, treecover_polygons
 
         finally:
@@ -274,42 +247,17 @@ class CombinedInference:
                 if p and os.path.exists(p):
                     os.unlink(p)
 
-    def _polygons_from_mask(self, mask_path, class_value, name, inference_crs, orig_crs, progress):
+    def _polygons_in_blocks(self, mask_path, class_value, name, inference_crs, orig_crs, progress):
         started = time.monotonic()
         with rasterio.open(mask_path) as ds:
-            polygons = mask_to_polygons_scanline(ds, class_value)
+            polygons = mask_to_polygons_cut_where_large(ds, class_value, BLOCK_SIZE, BLOCK_PADDING, self._simplify_polygons)
         largest = max((len(p.interiors) for p in polygons), default=0)
         progress(
-            f'Polygonized {name}: {len(polygons)} polygons, up to {largest} holes in one, '
-            f'in {time.monotonic() - started:.0f} s; simplifying'
-        )
-        started = time.monotonic()
-        polygons = self._filter_polygons(polygons, inference_crs, orig_crs)
-        progress(f'Simplified {name} to {len(polygons)} polygons in {time.monotonic() - started:.0f} s')
-        return polygons
-
-    def _treecover_polygons_in_blocks(self, mask_path, inference_crs, orig_crs, progress):
-        started = time.monotonic()
-        polygons = []
-        with rasterio.open(mask_path) as ds:
-            for core_bounds, block_polygons in mask_to_polygons_in_blocks(
-                ds, 1, TREECOVER_BLOCK_SIZE, TREECOVER_BLOCK_PADDING
-            ):
-                # A full intersection, not clip_by_rect: GEOS's rectangle clipping can build
-                # a three-point ring where a boundary runs along the block edge (13412).
-                block = shapely.box(*core_bounds)
-                for polygon in self._simplify_polygons(block_polygons):
-                    for part in _explode_polygons(_clip_to_block(polygon, block)):
-                        polygons.extend(_explode_polygons(repair_polygon(part)))
-        largest = max((len(p.interiors) for p in polygons), default=0)
-        progress(
-            f'Polygonized and simplified treecover in {TREECOVER_BLOCK_SIZE} px blocks: {len(polygons)} polygons, '
-            f'up to {largest} holes in one, in {time.monotonic() - started:.0f} s'
+            f'Polygonized and simplified {name} in {BLOCK_SIZE} px blocks, joined across block lines '
+            f'up to {MAX_JOINED_BLOCK_VERTICES} vertices: {len(polygons)} polygons, up to {largest} holes in one, '
+            f'in {time.monotonic() - started:.0f} s'
         )
         return reproject_polygons(polygons, inference_crs, orig_crs)
-
-    def _filter_polygons(self, polygons, inference_crs, orig_crs):
-        return reproject_polygons(self._simplify_polygons(polygons), inference_crs, orig_crs)
 
     def _simplify_polygons(self, polygons):
         polygons = filter_polygons_by_area(polygons, MINIMUM_POLYGON_AREA)

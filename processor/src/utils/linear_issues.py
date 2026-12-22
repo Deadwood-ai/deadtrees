@@ -50,9 +50,13 @@ STAGE_KEY_ALIASES = {
 	'treecover_segmentation': 'forest_cover_segmentation',
 	'deadwood_treecover_combined_v2': 'deadwood_treecover_combined_segmentation',
 	'aoi_v1': 'aoi_segmentation',
+	'aoi_v2': 'aoi_segmentation',
 	'embeddings_v1': 'embedding_processing',
 	'doy_estimation_v1': 'doy_estimation',
 	'georef_check_v1': 'georef_check',
+	'georef_check_v2': 'georef_check',
+	'evaluation_gate_v1': 'evaluation_gate',
+	'patch_quality_v1': 'patch_quality',
 	'processing': 'unknown',
 }
 
@@ -76,6 +80,8 @@ def get_stage_display_name(stage: str) -> str:
 		'embedding_processing': 'Embeddings',
 		'doy_estimation': 'Acquisition date',
 		'georef_check': 'Georeferencing check',
+		'evaluation_gate': 'Evaluation gate',
+		'patch_quality': 'Patch quality',
 		'processing': 'Processing',
 		'unknown': 'Unknown stage',
 	}

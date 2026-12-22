@@ -127,12 +127,12 @@ describe("sanitizeEventProperties", () => {
 });
 
 describe("sanitizeAnalyticsUrl", () => {
-  it("redacts free-text archive and AI searches", () => {
+  it("redacts free-text archive and visual searches", () => {
     expect(
       sanitizeAnalyticsUrl(
-        "/dataset?text=Private+Author&q=private+forest&search=ai",
+        "/dataset?text=Private+Author&q=private+forest&search=visual",
       ),
-    ).toBe("/dataset?text=%5Bredacted%5D&q=%5Bredacted%5D&search=ai");
+    ).toBe("/dataset?text=%5Bredacted%5D&q=%5Bredacted%5D&search=visual");
   });
   it("strips Supabase recovery tokens from URL fragments", () => {
     expect(

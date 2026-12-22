@@ -132,7 +132,7 @@ export default function OrthoTileSearch({
         testId="ortho-tile-search-unavailable"
         onDismiss={() => setNoticeDismissed(true)}
       >
-        AI search is not available for this image.
+        Visual search is not available for this image.
       </SearchNotice>
     );
   }
@@ -142,7 +142,7 @@ export default function OrthoTileSearch({
         testId="ortho-tile-search-availability-error"
         onDismiss={() => setNoticeDismissed(true)}
       >
-        AI search is temporarily unavailable. Try refreshing the page.
+        Visual search is temporarily unavailable. Try refreshing the page.
       </SearchNotice>
     );
   }
@@ -187,7 +187,8 @@ export default function OrthoTileSearch({
             <div className="text-xs">
               <p className="mb-1">
                 Describe what you are looking for in plain language. The
-                best-matching areas of this image are highlighted in magenta.
+                areas of this image that look most like it are highlighted in
+                magenta.
               </p>
               <p className="mb-0.5 font-medium">Try, for example:</p>
               <p className="mb-0">
@@ -200,7 +201,7 @@ export default function OrthoTileSearch({
           <Button
             type="text"
             size="small"
-            aria-label="How AI search works"
+            aria-label="How visual search works"
             icon={<InfoCircleOutlined className="text-gray-400" />}
             data-testid="ortho-tile-search-help"
           />

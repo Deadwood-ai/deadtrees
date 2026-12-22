@@ -14,6 +14,10 @@ Example:
 
 The legacy deadwood_v1 and treecover_v1 stages replace the current model
 predictions, so they are rejected unless --allow-legacy-replacement is passed.
+
+A request adds its stages to a dataset's waiting task, so nothing queued is lost.
+A failed dataset is refused (HTTP 409) unless the request redoes the stage that
+failed, so a backfill cannot hide a failure.
 """
 
 from __future__ import annotations
@@ -36,6 +40,8 @@ REQUIRED_KEYS = [
 
 
 LEGACY_REPLACEMENT_TASK_TYPES = frozenset({"deadwood_v1", "treecover_v1"})
+
+TOKEN_REFRESH_EVERY = 500  # processor JWTs expire after an hour
 
 
 def _load_env_subset(path: Path, keys: list[str]) -> dict[str, str]:
@@ -179,25 +185,16 @@ def main() -> int:
 
 	supabase_url = env["SUPABASE_URL"].rstrip("/")
 
-	# 1) Get processor token
-	status, token_resp = _http_json(
-		"POST",
-		f"{supabase_url}/auth/v1/token?grant_type=password",
-		headers={"apikey": env["SUPABASE_KEY"], "Accept": "application/json"},
-		body={"email": env["PROCESSOR_USERNAME"], "password": env["PROCESSOR_PASSWORD"]},
-		timeout_s=60,
-	)
-
-	if status != 200 or not isinstance(token_resp, dict) or "access_token" not in token_resp:
-		print(f"token request failed (HTTP {status}): {token_resp}", file=sys.stderr)
+	token = _login(env, supabase_url)
+	if token is None:
 		return 3
-
-	token = token_resp["access_token"]
 
 	payload = {"task_types": task_types, "priority": int(args.priority)}
 
 	ok = 0
-	for dataset_id in dataset_ids:
+	for n, dataset_id in enumerate(dataset_ids):
+		if n and n % TOKEN_REFRESH_EVERY == 0:
+			token = _login(env, supabase_url) or token
 		code, resp = _http_json(
 			"PUT",
 			f"{args.api_base.rstrip('/')}/datasets/{dataset_id}/process",

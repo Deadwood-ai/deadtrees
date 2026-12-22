@@ -13,10 +13,13 @@ orthophoto. Branch: `feat/open-vocab-tile-search`.
    `v2_tile_embeddings` with its WGS84 footprint.
 2. **Query (API `POST /search/embed`).** The text query is encoded with the same
    model into a 1024-d vector (a pgvector literal).
-3. **Dataset ranking (`search_datasets_by_embedding`).** Each dataset is scored
-   by its **single best-matching tile** after calibration against the stored
-   background-prompt similarities (`bg_sims`). So a dataset ranks high if *any
-   one tile* strongly matches the query relative to generic background prompts.
+3. **Dataset ranking (`search_datasets_by_embedding`).** The RPC walks the tile
+   index from the closest tile outwards and keeps the first three in-AOI tiles of
+   each visible dataset until it has `match_count` datasets (at most 20000 tiles
+   scanned). Each dataset is scored by its **best of those tiles** after
+   calibration against the stored background-prompt similarities (`bg_sims`). So
+   a dataset ranks high if *any one tile* strongly matches the query relative to
+   generic background prompts, however many tiles other datasets hold.
 4. **Tile ranking / highlight (`search_tiles_by_embedding`).** For one dataset,
    tiles are returned ordered by similarity with their GeoJSON footprints; the
    frontend draws them as highlight rectangles (opacity ∝ relevance) and zooms to
@@ -63,7 +66,7 @@ cd frontend && npm run dev:local
 ```
 
 Then on `/dataset`:
-- Type a query in the **AI search** box → the list reorders by `% match`.
+- Type a query in the **Visual search** box → the list reorders by `% match`.
 - **Middle-click** (or Ctrl/Cmd-click) a row → opens the dataset in a new tab.
 - Click a ranked row → detail page opens with the query forwarded (`?q=`) and the
   best-matching tiles highlighted; the **Search this orthophoto** box runs the

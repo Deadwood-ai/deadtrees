@@ -72,13 +72,13 @@ describe("renderSitemap", () => {
     expect(sitemap).toContain("<loc>https://deadtrees.earth/</loc>");
     expect(sitemap).toContain("<loc>https://deadtrees.earth/releases/dte-aerial-bench</loc>");
     expect(sitemap).toContain("<loc>https://deadtrees.earth/releases/tree-cover-aerial-global</loc>");
+    expect(sitemap).toContain("<loc>https://deadtrees.earth/releases/sentinel-2-satellite-map</loc>");
   });
 
-  it("leaves out sign-in, internal and redirecting pages", () => {
+  it("leaves out sign-in and internal pages", () => {
     expect(sitemap).not.toContain("/sign-in");
     expect(sitemap).not.toContain("/factory");
     expect(sitemap).not.toContain("disturbance-benchmark");
-    expect(sitemap).not.toContain("sentinel-2-satellite-map");
   });
 });
 

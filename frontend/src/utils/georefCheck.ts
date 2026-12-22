@@ -1,10 +1,13 @@
 import type { IGeorefCheck, IGeorefReferenceEvidence } from "../types/georefCheck";
+import { formatIsoDate } from "./acquisitionDate";
 
-// Readable names for the registry (processor/src/georef_check_v1/providers.json);
+// Readable names for the registry (processor/src/georef_check/providers.json);
 // georefCheck.test.ts checks that every registry entry has one.
 export const PROVIDER_NAMES: Record<string, string> = {
-  maptiler: "MapTiler satellite",
   mapbox: "Mapbox satellite",
+  // dropped from the registry (DT-1667), still named in older checks
+  maptiler: "MapTiler satellite",
+  "yandex-sat": "Yandex satellite",
   "azure-maps": "Azure Maps imagery",
   "nz-linz-aerial": "LINZ aerial (NZ)",
   "de-bw-dop20": "DOP Baden-Württemberg (DE)",
@@ -71,19 +74,62 @@ export const PROVIDER_NAMES: Record<string, string> = {
   "au-tas-thelist-ortho": "theLIST orthophoto (AU)",
   "au-vic-vicmap-aerial": "Vicmap aerial (AU)",
   "bing-aerial": "Bing aerial",
-  "yandex-sat": "Yandex satellite",
   "us-wa-king-2025": "King County imagery (US)",
   "us-ca-santaclara-2025": "Santa Clara County imagery (US)",
   "ca-qc-msp-orthos": "Quebec orthophotos (CA)",
   "ge-napr-ortho": "NAPR orthophoto (GE)",
   "esri-clarity": "Esri World Imagery Clarity",
   "ca-bc-openmaps-1m": "British Columbia orthophoto (CA)",
+  "me-uzn-dof2025": "UZN orthophoto 2025 (ME)",
+  "fi-mml-ortokuva-kapsi": "MML orthophoto (FI)",
+  "bg-mzh-ortho2023": "MZH orthophoto 2023 (BG)",
+  "bg-mzh-ortho2024": "MZH orthophoto 2024 (BG)",
+  "bg-mzh-ortho2025": "MZH orthophoto 2025 (BG)",
+  "cy-dls-ortho2019": "DLS orthophoto 2019 (CY)",
+  "al-asig-orto2015": "ASIG orthophoto 2015 (AL)",
+  "is-natt-grunnkort-loftmynd": "NÁTT aerial photo (IS)",
+  "ua-vinnytsia-tg2021": "Vinnytsia orthophoto 2021 (UA)",
+  "pt-mad-orto2023": "Madeira orthophoto 2023 (PT)",
+  "it-ven-agea2024": "Veneto AGEA 2024 (IT)",
+  "it-bas-orto2013": "Basilicata orthophoto 2013 (IT)",
+  "it-bas-agea2020": "Basilicata AGEA 2020 (IT)",
+  "it-er-agea2020": "Emilia-Romagna AGEA 2020 (IT)",
+  "it-er-rer2023_24": "Emilia-Romagna orthophoto 2023–24 (IT)",
+  "it-pug-orto2023": "Apulia orthophoto 2023 (IT)",
+  "it-sic-orto2022": "Sicily orthophoto 2022 (IT)",
+  "it-fvg-trueorto2020": "Friuli Venezia Giulia true orthophoto (IT)",
+  "hr-dgu-dof2024": "DGU DOF 2024 (HR)",
+  "pa-stri-bci-lidar-ortho2023": "STRI Barro Colorado orthophoto 2023 (PA)",
+  "us-ak-ahri-2020": "Alaska high-resolution imagery 2020 (US)",
+  "ca-yt-aerial": "Yukon aerial imagery (CA)",
+  "ca-sk-sgic-ortho": "SGIC orthophoto (CA)",
+  "lc-lidar-ortho2022": "Saint Lucia orthophoto 2022",
+  "jm-noaa-melissa-20251031a": "NOAA Hurricane Melissa, 31 Oct 2025 (JM)",
+  "jm-noaa-melissa-20251101a": "NOAA Hurricane Melissa, 1 Nov 2025 (JM)",
+  "jm-noaa-melissa-20251102b": "NOAA Hurricane Melissa, 2 Nov 2025 (JM)",
+  "co-igac-orto-padilla": "IGAC orthophoto (CO)",
+  "br-bdgex-ortoimagem-scn25": "BDGEx orthoimage (BR)",
+  "ph-namria-orthoimage2011": "NAMRIA orthoimage 2011 (PH)",
+  "ph-namria-ortho-yolanda": "NAMRIA post-Yolanda orthoimage (PH)",
+  "nc-georep-imagerie": "Géorep imagery (NC)",
+  "nz-marlborough-aerials": "Marlborough aerial (NZ)",
+  "hk-landsd-imagery": "Lands Department aerial (HK)",
 };
+
+// The matcher weights of each check version (processor/src/georef_check/versions.py)
+const CHECK_VERSIONS: Record<string, string> = { "romav2.0.1": "v1", "romav2.0.1-ft1": "v2" };
+
+/** Which check version ran and when, e.g. "Check v2 (14 Dec 2026)". */
+export function describeCheckVersion(check: Pick<IGeorefCheck, "model_version" | "updated_at">): string {
+  const version = CHECK_VERSIONS[check.model_version] ?? check.model_version;
+  return `Check ${version} (${formatIsoDate(check.updated_at.slice(0, 10))})`;
+}
 
 /** Human name of a reference provider, with its capture date where known. */
 export function describeReference(check: IGeorefCheck, provider: string): string {
   const captured = check.metadata.references?.[provider]?.capture_date;
   if (provider === "esri") return "Esri World Imagery (current)";
+  // Wayback captures appear only in checks before rules v4 (DT-1675)
   if (provider.startsWith("wayback-")) return `Esri Wayback${captured ? `, captured ${captured}` : ""}`;
   return PROVIDER_NAMES[provider] ?? provider;
 }

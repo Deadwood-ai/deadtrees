@@ -21,6 +21,7 @@ _tables = {
 	'metadata': 'v2_metadata',
 	'labels': 'v2_labels',
 	'aois': 'v2_aois',
+	'dataset_aoi': 'v2_dataset_aoi',
 	'deadwood_geometries': 'v2_deadwood_geometries',
 	'forest_cover_geometries': 'v2_forest_cover_geometries',
 	'label_objects': 'v1_label_objects',
@@ -176,9 +177,8 @@ class Settings(BaseSettings):
 	SENTINEL2_S3_ACCESS_KEY_ID: str = ''
 	SENTINEL2_S3_SECRET_ACCESS_KEY: str = ''
 
-	# Optional satellite references of the georeferencing check (georef_check_v1)
-	# besides the keyless ones in processor/src/georef_check_v1/providers.py.
-	MAPTILER_API_KEY: str = ''
+	# Optional satellite references of the georeferencing check (every version)
+	# besides the keyless ones in processor/src/georef_check/providers.py.
 	MAPBOX_ACCESS_TOKEN: str = ''
 	AZURE_MAPS_KEY: str = ''
 	LINZ_API_KEY: str = ''  # New Zealand aerial basemap (free key)
@@ -400,6 +400,11 @@ class Settings(BaseSettings):
 	@property
 	def aois_table(self) -> str:
 		return self._tables['aois']
+
+	@property
+	def dataset_aoi_view(self) -> str:
+		"""One effective AOI per dataset (the frozen pick, else a person's, else the newest model's, else a fallback)."""
+		return self._tables['dataset_aoi']
 
 	@property
 	def deadwood_geometries_table(self) -> str:

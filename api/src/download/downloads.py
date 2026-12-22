@@ -3,6 +3,7 @@ import io
 import tempfile
 import json
 from pathlib import Path
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Set, Tuple, Union
 
@@ -13,7 +14,7 @@ import pandas as pd
 from shared.logging import UnifiedLogger
 from shared.settings import settings
 from shared.db import use_service_client
-from shared.pagination import fetch_all_rows, iter_pages
+from shared.pagination import fetch_all_rows, iter_pages_by_creation
 from shared.models import Label, Dataset, LicenseEnum, LabelDataEnum, LabelSourceEnum
 from shared.labels import get_model_preferences
 
@@ -46,9 +47,9 @@ class ExportScope:
 
 
 def read_export_scope(client, dataset_id: int) -> ExportScope:
-	"""Read the labels and AOIs visible to the client's user."""
+	"""Read the labels visible to the client's user and the dataset's effective AOI."""
 	labels = fetch_all_rows(lambda: client.table(settings.labels_table).select('*').eq('dataset_id', dataset_id).order('id'))
-	aois = fetch_all_rows(lambda: client.table(settings.aois_table).select('*').eq('dataset_id', dataset_id).order('id'))
+	aois = client.table(settings.dataset_aoi_view).select('*').eq('dataset_id', dataset_id).execute().data
 	return ExportScope(labels=[Label(**label) for label in labels], aois=aois)
 
 
@@ -333,14 +334,31 @@ def bundle_multi_dataset(
 # session, and it only reads geometries of labels in the user's ExportScope.
 
 
-def label_to_geopackage(label_file, label: Label) -> io.BytesIO:
-	"""Convert a single label to GeoPackage format"""
+def _geometries_table(label: Label) -> str:
+	if label.label_data == LabelDataEnum.deadwood:
+		return settings.deadwood_geometries_table
+	return settings.forest_cover_geometries_table
+
+
+def count_label_geometries(label: Label) -> int:
+	"""How many geometries label_to_geopackage will write for ``label``."""
+	with use_service_client() as client:
+		response = (
+			client.table(_geometries_table(label))
+			.select('id', count='exact')
+			.eq('label_id', label.id)
+			.not_.is_('is_deleted', 'true')
+			.limit(1)
+			.execute()
+		)
+	return response.count or 0
+
+
+def label_to_geopackage(label_file, label: Label, on_page: Callable[[int], None] = lambda rows: None) -> io.BytesIO:
+	"""Convert a single label to GeoPackage format, calling ``on_page`` with the rows of each written page"""
 	# Geometries of a label from the user's ExportScope (service client, see note above)
 	with use_service_client() as client:
-		if label.label_data == LabelDataEnum.deadwood:
-			geom_table = settings.deadwood_geometries_table
-		else:
-			geom_table = settings.forest_cover_geometries_table
+		geom_table = _geometries_table(label)
 
 		# Check if file already exists to determine if we need to append
 		path = Path(label_file)
@@ -364,14 +382,15 @@ def label_to_geopackage(label_file, label: Label) -> io.BytesIO:
 		layer_exists = layer_name in existing_layers
 		total_geometries = 0
 
-		# Stream each page to disk to keep memory bounded.
-		pages = iter_pages(
+		# Stream each page to disk to keep memory bounded. Each page continues after the last
+		# row: with an offset in id order, Postgres walked the whole table's id index for the
+		# first pages of a large label and ran past the statement timeout (DT-1685).
+		pages = iter_pages_by_creation(
 			lambda: client.table(geom_table)
 			.select('*')
 			.eq('label_id', label.id)
 			# Treat NULL as "not deleted" (IS NOT TRUE); the column has no NOT NULL constraint.
 			.not_.is_('is_deleted', 'true')
-			.order('id')
 		)
 		for page in pages:
 			total_geometries += len(page)
@@ -411,6 +430,7 @@ def label_to_geopackage(label_file, label: Label) -> io.BytesIO:
 			else:
 				label_gdf.to_file(label_file, driver='GPKG', layer=layer_name)
 				layer_exists = True
+			on_page(len(page))
 
 			if total_geometries % 10000 == 0:
 				logger.info(f'Fetched and wrote {total_geometries} geometries for label {label.id}')
@@ -491,6 +511,18 @@ def get_exportable_labels(scope: ExportScope) -> List[Label]:
 	return filter_exportable_dataset_labels(scope.labels, get_model_preferences())
 
 
+# CITATION.cff expects SPDX license identifiers
+SPDX_LICENSE_IDS = {
+	LicenseEnum.cc_by: 'CC-BY-4.0',
+	LicenseEnum.cc_by_sa: 'CC-BY-SA-4.0',
+	LicenseEnum.cc_by_nc_sa: 'CC-BY-NC-SA-4.0',
+	LicenseEnum.mit: 'MIT',
+	LicenseEnum.cc_by_nc: 'CC-BY-NC-4.0',
+	LicenseEnum.odc_by: 'ODC-By-1.0',
+	LicenseEnum.odbl: 'ODbL-1.0',
+}
+
+
 def create_citation_file(datasets: Union[Dataset, List[Dataset]], filestream=None) -> str:
 	"""Write CITATION.cff; a multi-dataset bundle cites every dataset's authors, DOI and license."""
 	datasets = [datasets] if isinstance(datasets, Dataset) else datasets
@@ -516,8 +548,12 @@ def create_citation_file(datasets: Union[Dataset, List[Dataset]], filestream=Non
 	if identifiers:
 		template['identifiers'] = identifiers
 
-	licenses = list(dict.fromkeys(f'{dataset.license.value}-4.0'.upper() for dataset in datasets))
-	template['license'] = licenses[0] if len(licenses) == 1 else licenses
+	# Unlicensed datasets (private core-team uploads) add no license entry.
+	licenses = list(dict.fromkeys(SPDX_LICENSE_IDS[dataset.license] for dataset in datasets if dataset.license))
+	if licenses:
+		template['license'] = licenses[0] if len(licenses) == 1 else licenses
+	else:
+		template.pop('license', None)
 
 	# create a buffer to write to
 	if filestream is None:
@@ -527,8 +563,16 @@ def create_citation_file(datasets: Union[Dataset, List[Dataset]], filestream=Non
 	return filestream
 
 
-def create_license_file(license_enum: LicenseEnum) -> str:
+NO_LICENSE_TEXT = (
+	'No license has been chosen for this dataset. All rights remain with its authors:\n'
+	'ask them before you share or reuse the data.\n'
+)
+
+
+def create_license_file(license_enum: Optional[LicenseEnum]) -> str:
 	"""Create license file content based on the license type"""
+	if license_enum is None:
+		return NO_LICENSE_TEXT
 	license_file = TEMPLATE_PATH / f'{license_enum.value.replace(" ", "-")}.txt'
 	if not license_file.exists():
 		raise ValueError(f'License template file not found for {license_enum.value}')
@@ -539,7 +583,7 @@ def create_license_file(license_enum: LicenseEnum) -> str:
 
 def create_license_text(datasets: List[Dataset]) -> str:
 	"""LICENSE.txt content: the license text, or for mixed licenses each text with its datasets."""
-	dataset_ids_by_license: Dict[LicenseEnum, List[int]] = {}
+	dataset_ids_by_license: Dict[Optional[LicenseEnum], List[int]] = {}
 	for dataset in datasets:
 		dataset_ids_by_license.setdefault(dataset.license, []).append(dataset.id)
 
@@ -550,8 +594,9 @@ def create_license_text(datasets: List[Dataset]) -> str:
 	sections = []
 	for license_enum, dataset_ids in dataset_ids_by_license.items():
 		ids = ', '.join(str(dataset_id) for dataset_id in dataset_ids)
-		summary.append(f'- {license_enum.value}: datasets {ids}')
-		sections.append(f'{"=" * 72}\n{license_enum.value} (datasets {ids})\n{"=" * 72}\n\n{create_license_file(license_enum)}')
+		name = license_enum.value if license_enum else 'No license'
+		summary.append(f'- {name}: datasets {ids}')
+		sections.append(f'{"=" * 72}\n{name} (datasets {ids})\n{"=" * 72}\n\n{create_license_file(license_enum)}')
 	return '\n'.join(summary) + '\n\n' + '\n\n'.join(sections)
 
 
@@ -605,6 +650,8 @@ def export_dataset_aois(aois: List[Dict], gpkg_file: str):
 				'aoi_id': aoi['id'],
 				'source': aoi.get('source', 'manual'),
 				'corrected_from_aoi_id': aoi.get('corrected_from_aoi_id'),
+				'model_version': aoi.get('model_version'),
+				'is_selected': aoi.get('is_selected'),
 			},
 		}
 		for aoi in aois
@@ -615,13 +662,19 @@ def export_dataset_aois(aois: List[Dict], gpkg_file: str):
 	logger.info(f'Added AOI layer with {len(features)} features to geopackage')
 
 
-def create_consolidated_geopackage(dataset_id: int, scope: ExportScope, gpkg_file: Path) -> Path:
+def create_consolidated_geopackage(
+	dataset_id: int,
+	scope: ExportScope,
+	gpkg_file: Path,
+	progress: Callable[[int, int], None] = lambda done, total: None,
+) -> Path:
 	"""Write a single GeoPackage with one layer per label type/source plus the AOI layer.
 
 	Args:
 		dataset_id: The dataset ID to export
 		scope: The labels and AOIs the requesting user may read
 		gpkg_file: Where to write the GeoPackage (must not exist yet)
+		progress: Called with the geometries written so far and the total, after every page
 
 	Raises:
 		ValueError: If the user can read no exportable labels of the dataset
@@ -636,8 +689,17 @@ def create_consolidated_geopackage(dataset_id: int, scope: ExportScope, gpkg_fil
 		)
 
 	logger.info(f'Processing {len(filtered_labels)} labels for dataset {dataset_id}')
+	total = sum(count_label_geometries(label) for label in filtered_labels)
+	written = 0
+	progress(written, total)
+
+	def page_written(rows: int) -> None:
+		nonlocal written
+		written += rows
+		progress(written, total)
+
 	for label in filtered_labels:
-		label_to_geopackage(str(gpkg_file), label)
+		label_to_geopackage(str(gpkg_file), label, page_written)
 	export_dataset_aois(scope.aois, str(gpkg_file))
 
 	logger.info(f'Created consolidated geopackage for dataset {dataset_id} at {gpkg_file}')

@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 import json
+import re
 
 import fiona
 import geopandas as gpd
@@ -17,15 +18,18 @@ SQUARE = {'type': 'Polygon', 'coordinates': [[[8, 48], [8.1, 48], [8.1, 48.1], [
 
 
 class FakeQuery:
-	"""Applies `eq` filters and `range` to in-memory rows; other calls pass through."""
+	"""Applies `eq` filters, the paging of shared.pagination, `order` and `range` to in-memory rows
+	and counts them; other calls pass through."""
 
 	def __init__(self, rows):
 		self.rows = rows
 		self.filters = []
+		self.after = None
+		self.ordering = []
 		self.offset = 0
-		self.limit = None
+		self.row_limit = None
 
-	def select(self, *_):
+	def select(self, *_, **__):
 		return self
 
 	def eq(self, column, value):
@@ -39,19 +43,34 @@ class FakeQuery:
 	def is_(self, *_):
 		return self
 
-	def order(self, *_):
+	def or_(self, expression):
+		# the one shape shared.pagination.iter_pages_by_creation sends
+		at, same, row_id = re.fullmatch(r'created_at\.gt\."(.+)",and\(created_at\.eq\."(.+)",id\.gt\.(\d+)\)', expression).groups()
+		assert at == same
+		self.after = (at, int(row_id))
+		return self
+
+	def order(self, column):
+		self.ordering.append(column)
 		return self
 
 	def range(self, start, end):
-		self.offset, self.limit = start, end - start + 1
+		self.offset, self.row_limit = start, end - start + 1
+		return self
+
+	def limit(self, count):
+		self.row_limit = count
 		return self
 
 	def execute(self):
-		rows = [row for row in self.rows if all(row.get(col) == val for col, val in self.filters)]
+		matching = [row for row in self.rows if all(row.get(col) == val for col, val in self.filters)]
+		rows = sorted(matching, key=lambda row: [row[column] for column in self.ordering])
+		if self.after:
+			rows = [row for row in rows if (row['created_at'], row['id']) > self.after]
 		rows = rows[self.offset :]
-		if self.limit is not None:
-			rows = rows[: self.limit]
-		return SimpleNamespace(data=rows)
+		if self.row_limit is not None:
+			rows = rows[: self.row_limit]
+		return SimpleNamespace(data=rows, count=len(matching))
 
 
 class FakeClient:
@@ -65,7 +84,7 @@ class FakeClient:
 def _export(tmp_path, monkeypatch, label_aoi_id):
 	tables = {
 		settings.deadwood_geometries_table: [
-			{'id': 1, 'label_id': 10, 'geometry': SQUARE, 'properties': {}},
+			{'id': 1, 'label_id': 10, 'created_at': '2026-12-15T12:00:00+00:00', 'geometry': SQUARE, 'properties': {}},
 		],
 		settings.aois_table: [
 			{'id': 100, 'dataset_id': 1, 'geometry': SQUARE, 'notes': 'own aoi', 'image_quality': 1},

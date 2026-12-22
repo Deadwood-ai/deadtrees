@@ -19,7 +19,7 @@ from shared.zip_utils import (
 	InvalidZipArchiveError,
 )
 
-from ..upload.upload import create_dataset_entry
+from ..upload.upload import check_license_choice, create_dataset_entry
 from ..upload.abandoned_uploads import UPLOAD_ID_PATTERN, retention_days
 from ..upload.chunk_session import MAX_CHUNK_BYTES, MAX_CHUNKS, UPLOAD_SESSIONS_DIR, locked_chunk_session, measure_chunk
 from ..upload.upload_status import UploadStatus, list_unfinished_uploads, read_upload_status
@@ -82,10 +82,11 @@ def upload_chunk(
 	upload_id: Annotated[str, Form(pattern=UPLOAD_ID_PATTERN.pattern)],
 	token: Annotated[str, Depends(oauth2_scheme)],
 	# Dataset required fields
-	license: Annotated[LicenseEnum, Form()],
 	platform: Annotated[PlatformEnum, Form()],
 	authors: Annotated[List[str], Form()],  # List of authors
 	# Dataset optional fields
+	# Left out only by core-team members uploading a private dataset (check_license_choice).
+	license: Annotated[Optional[LicenseEnum], Form()] = None,
 	project_id: Annotated[Optional[str], Form()] = None,
 	aquisition_year: Annotated[Optional[int], Form()] = None,
 	aquisition_month: Annotated[Optional[int], Form()] = None,
@@ -104,6 +105,7 @@ def upload_chunk(
 	if not user:
 		logger.error('Invalid token provided for upload', LogContext(category=LogCategory.AUTH, token=token))
 		raise HTTPException(status_code=401, detail='Invalid token')
+	check_license_choice(license, data_access, str(user.id))
 
 	# Auto-detect upload type if not provided (backward compatibility)
 	if upload_type is None:

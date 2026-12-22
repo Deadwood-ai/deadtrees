@@ -3,7 +3,6 @@ import {
   dteAerialRelease,
   getDteAerialPatchImages,
   getPublicReleaseBySlug,
-  getReleaseHref,
   getReleaseStats,
   publicReleases,
   satelliteMapRelease,
@@ -36,9 +35,8 @@ describe("Sentinel-2 satellite map release", () => {
     );
   });
 
-  it("opens the live satellite map instead of a release detail page", () => {
-    expect(getReleaseHref(satelliteMapRelease)).toBe("/deadtrees");
-    expect(getReleaseHref(dteAerialRelease)).toBe("/releases/dte-aerial-bench");
+  it("links its release page to the live satellite map", () => {
+    expect(satelliteMapRelease.links.artifact).toBe("/deadtrees");
   });
 
   it("uses the bundled map screenshot as its preview", () => {
@@ -51,7 +49,6 @@ describe("Sentinel-2 satellite map release", () => {
   it("reports the years and coverage the map shows", () => {
     expect(getReleaseStats(satelliteMapRelease)).toEqual([
       { label: "Years", value: "2017–2025" },
-      { label: "Annual maps", value: "9" },
       { label: "Coverage", value: "Europe" },
     ]);
   });

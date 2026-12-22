@@ -37,9 +37,20 @@ STATUS_SNAPSHOT_FIELDS = (
 	'has_error',
 )
 
-# Stages that only add evidence for the audit. A run of nothing else changes nothing the
-# uploader sees, so it sends no email, whether it succeeds or fails.
-AUDIT_ONLY_TASKS = frozenset({TaskTypeEnum.doy_estimation_v1, TaskTypeEnum.georef_check_v1})
+# Stages that only add evidence for the audit or the image search. A run of nothing else
+# changes nothing the uploader sees, so it sends no email, whether it succeeds or fails. The
+# geotiff stage that some of them need beside them (it standardizes the ortho locally and
+# refreshes its metadata) does not change that.
+AUDIT_ONLY_TASKS = frozenset(
+	{
+		TaskTypeEnum.embeddings_v1,
+		TaskTypeEnum.doy_estimation_v1,
+		TaskTypeEnum.georef_check_v1,
+		TaskTypeEnum.georef_check_v2,
+		TaskTypeEnum.evaluation_gate_v1,
+		TaskTypeEnum.patch_quality_v1,
+	}
+)
 
 MAX_DELIVERY_ATTEMPTS = 3
 SENDING_STALE_AFTER = timedelta(minutes=10)
@@ -86,8 +97,10 @@ def is_dataset_user_visible_ready(status: dict[str, Any], file_name: str) -> boo
 
 
 def is_audit_only(task: QueueTask) -> bool:
-	"""A run of audit check stages only, e.g. the georeferencing check over the archive."""
-	return bool(task.task_types) and set(task.task_types) <= AUDIT_ONLY_TASKS
+	"""A run of audit check stages only, e.g. the georeferencing check over the archive, with
+	or without the geotiff stage they read the ortho from."""
+	checks = set(task.task_types) - {TaskTypeEnum.geotiff}
+	return bool(checks) and checks <= AUDIT_ONLY_TASKS
 
 
 def build_recipient_roles(owner_user_id: str, requester_user_id: str) -> dict[str, list[str]]:

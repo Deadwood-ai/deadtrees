@@ -638,3 +638,9 @@ def test_get_next_task_claims_every_priority_by_default(monkeypatch):
 
 def test_get_next_task_skips_tasks_below_min_priority(monkeypatch):
 	assert _next_task_filters(monkeypatch, 4) == [('gte', 'priority', 4)]
+
+
+def test_a_blacklisted_task_type_also_excludes_its_former_names(monkeypatch):
+	# a former name of the same model is excluded with it; another model version is not (DT-1680)
+	monkeypatch.setattr(settings, 'PROCESSOR_TASK_BLACKLIST', 'aoi_v2,deadwood_v1')
+	assert sorted(queue_runtime_module.get_task_blacklist()) == ['aoi_v2', 'deadwood', 'deadwood_v1']

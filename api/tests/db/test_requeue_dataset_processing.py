@@ -23,6 +23,8 @@ ALL_DONE_FLAGS = (
 	'is_embeddings_done',
 	'is_doy_estimation_done',
 	'is_georef_check_done',
+	'is_evaluation_gate_done',
+	'is_patch_quality_done',
 )
 
 
@@ -105,27 +107,72 @@ def status_row(db, dataset, columns):
 	return dict(zip(columns, row))
 
 
-def test_privileged_non_owner_replaces_the_owners_waiting_task(db):
+def test_privileged_non_owner_adds_to_the_owners_waiting_task(db):
 	owner, auditor = create_user(db), create_user(db, can_view_all_private=True)
 	dataset = create_dataset(db, owner, data_access='private')
-	insert_queue_row(db, dataset, owner)
+	waiting = insert_queue_row(db, dataset, owner)
 
 	act_as(db, auditor)
 	task_id, task_user, task_types, _, _ = requeue(db, dataset, ['geotiff', 'cog'])
 
-	assert queue_rows(db, dataset) == [(task_id, auditor, ['geotiff', 'cog'], False)]
-	assert task_user == auditor and task_types == ['geotiff', 'cog']
+	# the owner's waiting task keeps its place and requester and gains the stages, in pipeline order
+	assert queue_rows(db, dataset) == [(waiting, owner, ['geotiff', 'metadata', 'cog'], False)]
+	assert (task_id, task_user, task_types) == (waiting, owner, ['geotiff', 'metadata', 'cog'])
 
 
-def test_requeue_twice_leaves_one_task(db):
+def test_requeue_twice_leaves_one_task_with_both_requests_at_the_higher_priority(db):
 	owner = create_user(db)
 	dataset = create_dataset(db, owner)
 
 	act_as(db, owner)
-	requeue(db, dataset, ['metadata'])
-	second_id = requeue(db, dataset, ['cog'], priority=5)[0]
+	first_id = requeue(db, dataset, ['metadata'])[0]
+	assert requeue(db, dataset, ['cog'], priority=5)[0] == first_id
+	assert requeue(db, dataset, ['metadata'], priority=1)[3] == 5
 
-	assert queue_rows(db, dataset) == [(second_id, owner, ['cog'], False)]
+	assert queue_rows(db, dataset) == [(first_id, owner, ['metadata', 'cog'], False)]
+
+
+def test_duplicate_waiting_tasks_are_folded_into_the_oldest(db):
+	owner = create_user(db)
+	dataset = create_dataset(db, owner)
+	oldest = insert_queue_row(db, dataset, owner)
+	insert_queue_row(db, dataset, owner)
+
+	act_as(db, owner)
+	requeue(db, dataset, ['thumbnail'])
+
+	assert queue_rows(db, dataset) == [(oldest, owner, ['metadata', 'thumbnail'], False)]
+
+
+@pytest.mark.parametrize(
+	'error_stage, task_type',
+	[
+		('cog', 'cog'),
+		('convert', 'geotiff'),
+		('patch_quality', 'patch_quality_v1'),
+		('georef_check', 'georef_check_v2'),
+	],
+)
+def test_a_failure_is_cleared_only_by_a_request_that_redoes_its_stage(db, error_stage, task_type):
+	owner = create_user(db)
+	dataset = create_dataset(db, owner)
+	as_admin(db)
+	db.execute(
+		"UPDATE public.v2_statuses SET has_error=true, error_message='failed', error_stage=%s WHERE dataset_id=%s",
+		(error_stage, dataset),
+	)
+	# an audit-style backfill that does not redo the failed stage
+	others = ['thumbnail'] if task_type == 'geotiff' else ['geotiff', 'thumbnail']
+
+	act_as(db, owner)
+	error = expect_rejected(db, '55000', dataset, others)
+	assert 'redo that stage' in str(error)
+	assert queue_rows(db, dataset) == []
+	assert status_row(db, dataset, ['has_error', 'error_stage']) == {'has_error': True, 'error_stage': error_stage}
+
+	act_as(db, owner)
+	requeue(db, dataset, [task_type])
+	assert status_row(db, dataset, ['has_error', 'error_stage']) == {'has_error': False, 'error_stage': None}
 
 
 @pytest.mark.parametrize('claim', [{'is_processing': True}, {'claimed_by': 'worker-1'}])
@@ -164,13 +211,13 @@ def test_failure_after_status_reset_rolls_everything_back(db):
 		"UPDATE public.v2_statuses SET has_error=true, error_message='stale failure', error_stage='cog', is_cog_done=true WHERE dataset_id=%s",
 		(dataset,),
 	)
-	# Fail the final queue insert, after the status reset and queue delete ran.
+	# Fail the final queue write, after the status reset ran.
 	db.execute(
 		"""
-		CREATE FUNCTION pg_temp.fail_queue_insert() RETURNS trigger LANGUAGE plpgsql AS $$
-		BEGIN RAISE EXCEPTION 'simulated queue insert failure'; END $$;
-		CREATE TRIGGER fail_queue_insert BEFORE INSERT ON public.v2_queue
-		FOR EACH ROW EXECUTE FUNCTION pg_temp.fail_queue_insert();
+		CREATE FUNCTION pg_temp.fail_queue_write() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'simulated queue write failure'; END $$;
+		CREATE TRIGGER fail_queue_write BEFORE INSERT OR UPDATE ON public.v2_queue
+		FOR EACH ROW EXECUTE FUNCTION pg_temp.fail_queue_write();
 		"""
 	)
 
@@ -197,7 +244,7 @@ def test_failed_status_resets_only_requested_stage_flags(db):
 	)
 
 	act_as(db, owner)
-	requeue(db, dataset, ['geotiff', 'deadwood_treecover_combined_v2', 'aoi_v1'])
+	requeue(db, dataset, ['geotiff', 'deadwood_treecover_combined_v2', 'aoi_v2'])
 
 	status = status_row(db, dataset, ['has_error', 'error_message', 'current_status', 'is_aoi_required', *ALL_DONE_FLAGS])
 	reset = {'is_ortho_done', 'is_combined_model_done', 'is_aoi_done'}
@@ -305,11 +352,11 @@ def requeue_and_commit(owner, dataset, task_types):
 		return task_id
 
 
-def test_concurrent_requeues_leave_one_task(committed_dataset):
+def test_concurrent_requeues_leave_one_task_with_both_requests(committed_dataset):
 	admin, dataset, owner = committed_dataset
 	with psycopg.connect(local_db_url(), user='supabase_admin') as first:
 		act_as(first, owner)
-		requeue(first, dataset, ['metadata'])
+		first_id = requeue(first, dataset, ['metadata'])[0]
 
 		thread, outcome = run_in_thread(lambda: requeue_and_commit(owner, dataset, ['cog']))
 		thread.join(timeout=1)
@@ -319,10 +366,10 @@ def test_concurrent_requeues_leave_one_task(committed_dataset):
 	thread.join(timeout=10)
 	assert 'error' not in outcome
 	rows = admin.execute('SELECT id, task_types FROM public.v2_queue WHERE dataset_id=%s', (dataset,)).fetchall()
-	assert rows == [(outcome['result'], ['cog'])]
+	assert rows == [(first_id, ['metadata', 'cog'])] and outcome['result'] == first_id
 
 
-def test_worker_claim_during_requeue_finds_the_task_replaced(committed_dataset):
+def test_worker_claim_during_requeue_claims_the_task_with_the_added_stages(committed_dataset):
 	admin, dataset, owner = committed_dataset
 	waiting = admin.execute(
 		"INSERT INTO public.v2_queue(dataset_id,user_id,task_types) VALUES (%s,%s,'{metadata}') RETURNING id", (dataset, owner)
@@ -341,7 +388,7 @@ def test_worker_claim_during_requeue_finds_the_task_replaced(committed_dataset):
 
 	with psycopg.connect(local_db_url(), user='supabase_admin') as api:
 		act_as(api, owner)
-		new_task = requeue(api, dataset, ['cog'])[0]
+		assert requeue(api, dataset, ['cog'])[0] == waiting
 
 		thread, outcome = run_in_thread(worker_claim)
 		thread.join(timeout=1)
@@ -349,6 +396,9 @@ def test_worker_claim_during_requeue_finds_the_task_replaced(committed_dataset):
 		api.commit()
 
 	thread.join(timeout=10)
-	assert outcome == {'result': []}
-	rows = admin.execute('SELECT id, is_processing FROM public.v2_queue WHERE dataset_id=%s', (dataset,)).fetchall()
-	assert rows == [(new_task, False)]
+	# the claim returns the row as the requeue left it, so the worker runs the added stage too
+	assert outcome == {'result': [(waiting,)]}
+	rows = admin.execute(
+		'SELECT id, is_processing, task_types FROM public.v2_queue WHERE dataset_id=%s', (dataset,)
+	).fetchall()
+	assert rows == [(waiting, True, ['metadata', 'cog'])]

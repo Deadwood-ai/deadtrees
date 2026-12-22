@@ -10,12 +10,14 @@ import AuditHeader from "./AuditHeader";
 import { MapPageSkeleton } from "../PageSkeletons";
 import AuditFooter from "./AuditFooter";
 import AuditSections from "./checks/AuditSections";
-import { INITIAL_CHECK_VIEW, STEP_ORDER, nextStep, openStep, type IAuditCheckView } from "./checks/auditCheckView";
+import { INITIAL_CHECK_VIEW, type IAuditCheckView } from "./checks/auditCheckView";
 import { AUDIT_SECTIONS, auditSection, type AuditSectionId } from "../../utils/auditChecks";
+import { pickScoring } from "../../utils/patchQuality";
 import { AuditLockBlocked, AuditLockLostNotice, AuditOpenElsewhere } from "./AuditLockNotices";
 import AuditMapWithControls, { AuditMapWithControlsHandle } from "./AuditMapWithControls";
 import { MAP_AUDIT_SIDEBAR_WIDTH_CLASS, MAP_FLOATING_TOP_CLASS } from "../../theme/mapLayout";
 import { useIsMobile } from "../../hooks/useIsMobile";
+import { useShownPredictions } from "./useShownPredictions";
 
 interface DatasetAuditDetailProps {
 	dataset: IDataset;
@@ -52,6 +54,9 @@ export default function DatasetAuditDetail({ dataset }: DatasetAuditDetailProps)
 	const updateCheckView = useCallback((patch: Partial<IAuditCheckView>) => setCheckView((v) => ({ ...v, ...patch })), []);
 	useEffect(() => setCheckView(initialView()), [dataset.id, initialView]);
 	const openSection = checkView.section ? auditSection(checkView.section) : null;
+	const predictions = useShownPredictions(dataset.id);
+	// the open prediction step's scoring of the shown prediction: its tiles on the map
+	const scoring = openSection?.layer ? pickScoring(auditChecks?.scorings ?? [], openSection.layer, predictions.shown[openSection.layer]) : null;
 
 	if (state.isLoading) {
 		return <MapPageSkeleton label={state.isLockingAudit ? "Securing the review lock" : "Loading the review"} />;
@@ -93,6 +98,7 @@ export default function DatasetAuditDetail({ dataset }: DatasetAuditDetailProps)
 						hasAOI={aoi.hasAOI && !aoi.isDirty}
 						view={checkView}
 						setView={updateCheckView}
+						predictions={predictions}
 						panels={{
 							cog: {
 								dataset,
@@ -110,6 +116,7 @@ export default function DatasetAuditDetail({ dataset }: DatasetAuditDetailProps)
 								isSaving: aoi.isSaving,
 								onSaveAOI: aoi.handleSave,
 							},
+							aoiPick: { leaseId: auditLeaseId, editsPending: aoi.isDirty },
 							georefCheck: state.georefCheck,
 							dateEstimate: state.dateEstimate,
 						}}
@@ -151,20 +158,20 @@ export default function DatasetAuditDetail({ dataset }: DatasetAuditDetailProps)
 						dataset={dataset}
 						onAOIChange={aoi.handleChange}
 						onToolbarStateChange={aoi.setToolbarState}
+						predictions={predictions}
 						checkMap={{
 							section: openSection,
 							georefCheck: state.georefCheck ?? null,
 							evidence: openSection?.checkKey ? auditChecks?.checks[openSection.checkKey] : undefined,
 							cropId: checkView.cropId,
 							onSelectCrop: (cropId) => updateCheckView({ cropId }),
-							cropReview: {
+							tiles: {
 								datasetId: dataset.id,
-								reviews: state.auditReviews,
-								judgements: auditChecks?.tileJudgements ?? [],
+								scoring,
+								tile: checkView.tile,
+								onSelectTile: (tile) => updateCheckView({ tile }),
+								reviews: state.auditReviews?.tileReviews ?? [],
 								disabled: !auditLeaseId,
-								mapOnly: checkView.mapOnly,
-								setMapOnly: (mapOnly) => updateCheckView({ mapOnly }),
-								onNextStep: () => checkView.section && openStep(updateCheckView, nextStep(STEP_ORDER, checkView.section)),
 							},
 						}}
 					/>

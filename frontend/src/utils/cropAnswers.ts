@@ -1,5 +1,25 @@
-import type { AuditVerdict, ITileJudgement, ITileReview, PredictionLayer, ProblemTag, TileReviewInput } from "../types/auditChecks";
-import { LAYER_MODES, cropFindings } from "./tileFindings";
+import type { AuditVerdict, ITileReview, PredictionLayer, ProblemTag, TileReviewInput } from "../types/auditChecks";
+
+/** The failure modes a reviewer answers on a tile (the benchmark labels' vocabulary), in words. */
+export const MODE_LABELS: Record<string, string> = {
+	m1_dead_missed: "Dead trees missed",
+	m2_dw_on_live_vegetation: "Deadwood on live trees",
+	m3_dw_on_non_vegetation: "Deadwood on bare ground",
+	m4_dw_on_lying_wood: "Lying wood marked as deadwood",
+	m7_dw_artifact: "Broken or cut-off prediction",
+	m10_dw_branches_partial: "Dead branches not fully labeled",
+	m5_fc_trees_missed: "Trees missed",
+	m6_fc_on_non_trees: "Tree cover on non-trees",
+	m7_fc_artifact: "Broken or cut-off prediction",
+	m9_fc_gaps_filled: "Gaps between crowns not identified",
+	m11_fc_trees_partial: "Parts of trees not labeled",
+};
+
+/** The failure modes a reviewer answers per prediction layer. */
+export const LAYER_MODES: Record<PredictionLayer, readonly string[]> = {
+	deadwood: ["m1_dead_missed", "m2_dw_on_live_vegetation", "m3_dw_on_non_vegetation", "m4_dw_on_lying_wood", "m7_dw_artifact", "m10_dw_branches_partial"],
+	forest_cover: ["m5_fc_trees_missed", "m6_fc_on_non_trees", "m9_fc_gaps_filled", "m7_fc_artifact", "m11_fc_trees_partial"],
+};
 
 /** A reviewer's answer to one error type on a tile. Left unanswered, it is saved as no. */
 export type ProblemAnswer = "yes" | "no" | "unsure";
@@ -15,19 +35,11 @@ export interface ILayerDraft {
 /** The keys that toggle the layer's error types, in LAYER_MODES order. */
 export const MODE_KEYS = ["a", "s", "d", "f", "g", "h"] as const;
 
-/** The reviewer's starting point on a tile's layer: the check's call (the deciding model's
- * verdict) with the error types a model saw ticked yes (none on an ok call). Without a call:
- * major where a model said major, minor where one saw a problem, else ok. */
-export function suggestedLayer(judgements: ITileJudgement[], tileId: number, layer: PredictionLayer, call: AuditVerdict | null): ILayerDraft {
-	if (call === "ambiguous") return withVerdict({ verdict: call, problems: {}, note: "" }, call, layer);
-	if (call === "ok") return { verdict: call, problems: {}, note: "" };
-	const findings = cropFindings(judgements, tileId, layer, null);
-	const seen = new Set(findings.flatMap((f) => f.issues.map((i) => i.key)));
-	const problems: ILayerDraft["problems"] = {};
-	for (const mode of LAYER_MODES[layer]) if (seen.has(mode)) problems[mode] = "yes";
-	if (call === "minor" || call === "major") return { verdict: call, problems, note: "" };
-	const verdict: AuditVerdict = findings.some((f) => f.verdict === "major") ? "major" : Object.keys(problems).length ? "minor" : "ok";
-	return { verdict, problems, note: "" };
+/** The reviewer's starting point on a tile's layer: the classifier's verdict, else ok. The
+ * classifier names no failure mode, so a minor or major start still needs one. */
+export function suggestedLayer(call: AuditVerdict | null, layer: PredictionLayer): ILayerDraft {
+	const start: ILayerDraft = { verdict: "ok", problems: {}, note: "" };
+	return call ? withVerdict(start, call, layer) : start;
 }
 
 /** A saved review back as a draft: its tags yes or unsure (all unsure on an ambiguous tile). */

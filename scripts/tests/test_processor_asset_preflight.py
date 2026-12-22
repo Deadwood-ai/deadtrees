@@ -169,6 +169,6 @@ class ProcessorAssetPreflightTest(unittest.TestCase):
 		with tempfile.TemporaryDirectory() as tmp_dir:
 			assets_dir = Path(tmp_dir)
 
-			missing = missing_assets(assets_dir, {'aoi_v1'})
+			missing = missing_assets(assets_dir, {'aoi_v2'})
 
-			self.assertNotIn(assets_dir / 'models/b1_50epoch_best_macro_f1.safetensors', missing)
+			self.assertNotIn(assets_dir / 'models/b1_exp10_epoch15_outside_recall_balanced.safetensors', missing)

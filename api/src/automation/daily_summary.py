@@ -439,8 +439,7 @@ def fetch_failures(client: Client, period_start: datetime, period_end: datetime)
 def fetch_audit_metrics(client: Client, period_start: datetime) -> tuple[int, list]:
 	"""Audit Review decisions in the period and the reviewers who made them.
 
-	An audit is a reviewer's dataset evaluation answer (audit.dataset_human_reviews); the old
-	manual audits (audit.legacy_decisions) are history and do not count.
+	An audit is a reviewer's dataset evaluation answer (audit.dataset_human_reviews).
 	"""
 	response = (
 		client.schema('audit')
