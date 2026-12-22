@@ -122,8 +122,15 @@ issue = 'DT-1572'
 review_by = '2026-12-31'
 
 [[accepted]]
-package = 'cross-spawn'
-ids = ['GHSA-ghv9-86vm-4v8m']
-reason = 'Command injection only on Windows with attacker-controlled arguments. cross-spawn 7.0.6 comes in only through ESLint (frontend dev and CI on Linux), with arguments ESLint sets itself. The fixed 7.1.x releases are from 28-29 Nov; bump once they are two weeks old.'
-issue = 'DT-1646'
-review_by = '2026-12-15'
+package = 'pillow'
+ids = ['CVE-2026-137940', 'GHSA-rr9w-vmjp-9cg9']
+reason = 'Crash needs an ImageMath integer divide or modulo of INT32_MIN by -1. No code in the repo uses ImageMath. No fixed release yet (13.0.0 is the latest).'
+issue = 'DT-1697'
+review_by = '2027-01-31'
+
+[[accepted]]
+package = 'transformers'
+ids = ['CVE-2026-145808', 'GHSA-p9cj-vqc4-6qf6']
+reason = 'Model-pin bypass is in the `transformers serve` HTTP command only. The labeling service imports the Sam3 model classes and never runs `transformers serve`. Bump to 5.25 with the next labeling-service update.'
+issue = 'DT-1697'
+review_by = '2027-01-31'
