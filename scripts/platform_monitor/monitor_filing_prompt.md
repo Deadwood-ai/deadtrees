@@ -6,8 +6,12 @@ call them. Never write a tool call as text.
 
 ## Comments
 
-For each entry, call `save_comment` once with `issueId` set to its `issue` and
-`body` set to its `body`, unchanged. Never create an issue for these.
+`PostComment` takes an issue's UUID, not its DT number. When there are entries
+here, first call `RetrieveEntities` for their `issue` values, at most 10 per
+call, each as `{"type": "Issue", "id": "DT-<n>"}`, with `selectByType`
+`{"Issue": {"identifier": true}}`. Then call `PostComment` once per entry with
+`target` `{"type": "Issue", "id": "<that issue's UUID>"}` and `body` set to its
+`body`, unchanged. Never create an issue for these.
 
 ```json
 {comments}
@@ -15,8 +19,8 @@ For each entry, call `save_comment` once with `issueId` set to its `issue` and
 
 ## New issues
 
-For each entry, call `save_issue` once with team `deadtrees`, state `Triage`,
-no assignee, and its `title`, `priority` and `description`, unchanged.
+For each entry, call `CreateIssue` once with exactly its `arguments`, unchanged
+and with no other field.
 
 ```json
 {creates}
@@ -25,7 +29,7 @@ no assignee, and its `title`, `priority` and `description`, unchanged.
 Never edit, close, assign or relabel an existing issue, and never write to any
 issue that is not listed above or that you did not just create.
 
-Output one line per entry, `[filed] <fingerprint>=<issue id>` (the issue you
-commented on, or the identifier `save_issue` returned), then exactly one final
+Output one line per entry, `[filed] <fingerprint>=<DT-n>` (the issue you
+commented on, or the identifier `CreateIssue` returned), then exactly one final
 line: `[filed] ok` when every entry was handled, or
 `[filed] fail <fingerprint>: <reason>` for the first one that was not.

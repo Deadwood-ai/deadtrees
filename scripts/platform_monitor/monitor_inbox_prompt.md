@@ -10,7 +10,16 @@ call them. Never write a tool call as text.
 
 ## 1. Linear: what needs Janusch
 
-Call `list_issues` with team `deadtrees`, updatedAt `{since}`, limit 50.
+Call `ListIssues` with exactly these arguments:
+
+```json
+{linear_arguments}
+```
+
+It returns issues that changed since a little before {since}; leave out any
+whose `updatedAt` is before {since}. To read an issue's comments, call
+`RetrieveEntities` with `entities` `[{"type": "Issue", "id": "DT-<n>"}]` and
+`selectByType` `{"Issue": {"identifier": true, "comments": true}}`.
 Report only: a new Urgent or High issue that is not an automated
 `[Processing Failure]` or 🤖 monitor issue; an issue where someone other than
 the "Janusch Jehle" account commented or changed something; an issue newly

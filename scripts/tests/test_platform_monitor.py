@@ -24,6 +24,7 @@ def load(name):
 findings = load('findings')
 host_facts = load('host_facts')
 monitor_tick = load('monitor_tick')
+linear_calls = monitor_tick.linear_calls
 
 NOON = datetime(2026, 10, 13, 12, 0, tzinfo=timezone.utc)
 NIGHT = datetime(2026, 10, 13, 1, 0, tzinfo=timezone.utc)
@@ -356,7 +357,7 @@ def test_drain_age_from_the_runtime_status():
 
 SINCE = datetime(2026, 10, 13, 11, 45, tzinfo=timezone.utc)
 READS = {
-	'list_issues': {'name': 'list_issues', 'input': {'team': 'deadtrees', 'updatedAt': '2026-10-13T11:45:00Z'}, 'ok': True, 'output': '[]'},
+	'ListIssues': {'name': 'ListIssues', 'input': linear_calls.list_arguments(SINCE, NOON), 'ok': True, 'output': '{"issues":[]}'},
 	'search_threads': {'name': 'search_threads', 'input': {'query': f'in:inbox after:{int(SINCE.timestamp())}'}, 'ok': True, 'output': '[]'},
 	'switch': {'name': 'exec', 'input': {'command': 'call switch-project {"projectId": 13440}'}, 'ok': True, 'output': 'deadtrees.earth'},
 	'posthog': {
@@ -373,32 +374,32 @@ def result(text, reads=tuple(READS), turns=5, **changed):
 
 def test_inbox_receipt_needs_proven_reads():
 	text = '[linear] [DT-1](https://linear.app/x/DT-1): asks you\n[checked] linear=3 gmail=0 posthog=0 project=13440'
-	items, checked, ok, posthog_ok = monitor_tick.inbox_lines(result(text), SINCE)
+	items, checked, ok, posthog_ok = monitor_tick.inbox_lines(result(text), SINCE, NOON)
 	assert (items, checked, ok, posthog_ok) == (
 		['- [linear] [DT-1](https://linear.app/x/DT-1): asks you'], 'linear=3 gmail=0 posthog=0 project=13440', True, True
 	)
 	# A receipt without the session's own reads keeps no items.
-	items, checked, ok, _ = monitor_tick.inbox_lines(result(text, reads=('list_issues', 'switch', 'posthog')), SINCE)
+	items, checked, ok, _ = monitor_tick.inbox_lines(result(text, reads=('ListIssues', 'switch', 'posthog')), SINCE, NOON)
 	assert (checked, ok) == ('inbox unchecked', False) and items[0].startswith('- [gap]')
 	# A read of the wrong team or window proves nothing either.
-	wrong = {'list_issues': {'input': {'team': 'deadtrees', 'updatedAt': '2026-10-12T00:00:00Z'}}}
-	assert monitor_tick.inbox_lines(result(text, **wrong), SINCE)[1] == 'inbox unchecked'
+	wrong = {'ListIssues': {'input': linear_calls.list_arguments(SINCE + timedelta(minutes=30), NOON)}}
+	assert monitor_tick.inbox_lines(result(text, **wrong), SINCE, NOON)[1] == 'inbox unchecked'
 	# PostHog counts only after the switch and with a 13440 result.
-	items, _, ok, posthog_ok = monitor_tick.inbox_lines(result(text, reads=('list_issues', 'search_threads', 'posthog')), SINCE)
+	items, _, ok, posthog_ok = monitor_tick.inbox_lines(result(text, reads=('ListIssues', 'search_threads', 'posthog')), SINCE, NOON)
 	assert ok and not posthog_ok
-	items, checked, ok, _ = monitor_tick.inbox_lines(result('[gmail] none', turns=1), SINCE)
+	items, checked, ok, _ = monitor_tick.inbox_lines(result('[gmail] none', turns=1), SINCE, NOON)
 	assert (checked, ok) == ('inbox unchecked', False)
 
 
 def test_posthog_in_another_project_is_a_gap_and_its_items_are_dropped():
 	text = '[posthog] id=0a1b2c3d occurrences=3 users=1 first_seen=2026-10-13T11:00:00Z name=TypeError\n[checked] linear=1 gmail=1 posthog=1 project=298921'
-	items, _, ok, posthog_ok = monitor_tick.inbox_lines(result(text), SINCE)
+	items, _, ok, posthog_ok = monitor_tick.inbox_lines(result(text), SINCE, NOON)
 	assert ok and not posthog_ok
 	assert items == ['- [gap] posthog: not read in project 13440 (reported 1, project 298921)']
 
 
 def test_placeholder_items_are_not_items():
-	items, _, ok, _ = monitor_tick.inbox_lines(result('[gmail] none\n[zulip] nothing new\n[checked] linear=0 gmail=0 posthog=0 project=13440'), SINCE)
+	items, _, ok, _ = monitor_tick.inbox_lines(result('[gmail] none\n[zulip] nothing new\n[checked] linear=0 gmail=0 posthog=0 project=13440'), SINCE, NOON)
 	assert ok and items == []
 
 
@@ -451,7 +452,7 @@ def fake_claude(tmp_path, events, stderr='[claude-code:unrecognized_model] {"mod
 def test_ask_model_reads_stdout_events_and_the_tools_really_called(tmp_path):
 	events = [
 		{'type': 'assistant', 'message': {'content': [
-			{'type': 'tool_use', 'id': 't1', 'name': 'mcp__claude_ai_Linear__list_issues', 'input': {'team': 'deadtrees'}},
+			{'type': 'tool_use', 'id': 't1', 'name': 'mcp__claude_ai_Linear__ListIssues', 'input': {'limit': 50}},
 			{'type': 'tool_use', 'id': 't2', 'name': 'mcp__claude_ai_Gmail__search_threads', 'input': {}},
 		]}},
 		{'type': 'user', 'message': {'content': [
@@ -463,8 +464,20 @@ def test_ask_model_reads_stdout_events_and_the_tools_really_called(tmp_path):
 	]
 	answer = monitor_tick.ask_model('prompt', ('a',), fake_claude(tmp_path, events), tmp_path)
 	# A call whose result was an error does not count as made.
-	assert answer['result'] == '[checked] x' and answer['tools_called'] == ['list_issues']
+	assert answer['result'] == '[checked] x' and answer['tools_called'] == ['ListIssues']
 	assert answer['tool_calls'][0]['output'] == '{"issues": []}'
+
+
+def test_a_denied_tool_with_a_plain_text_message_does_not_crash_the_tick(tmp_path):
+	# What Claude Code printed when the connector's tool had been renamed.
+	events = [
+		{'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'id': 't1', 'name': 'mcp__claude_ai_Linear__Renamed', 'input': {}}]}},
+		{'type': 'system', 'subtype': 'permission_denied', 'message': 'Permission to use the tool has been denied.'},
+		{'type': 'user', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 't1', 'is_error': True, 'content': 'denied'}]}},
+		{'type': 'result', 'subtype': 'success', 'result': '[checked] linear=fail gmail=0 posthog=0', 'num_turns': 3},
+	]
+	answer = monitor_tick.ask_model('prompt', ('a',), fake_claude(tmp_path, events), tmp_path)
+	assert answer['tools_called'] == [] and answer['tool_calls'][0]['ok'] is False
 
 
 def test_ask_model_without_a_result_event_fails(tmp_path):
@@ -478,16 +491,23 @@ def planned(key, issue=None, cleared=False):
 	return (comments or creates)[0]
 
 
+UUIDS = {'DT-2': 'uuid-2', 'DT-3': 'uuid-3', 'DT-1310': 'uuid-1310'}
+LOOKUP = {
+	'name': 'RetrieveEntities', 'input': {}, 'ok': True,
+	'output': json.dumps({'entities': [{'id': uuid, 'type': 'Issue', 'identifier': issue} for issue, uuid in UUIDS.items()]}),
+}
+
+
 def create(key, issue, ok=True, **override):
-	plan = planned(key)
-	args = {'team': 'deadtrees', 'state': 'Triage', 'title': plan['title'], 'priority': plan['priority'], 'description': plan['description']}
-	return {'name': 'save_issue', 'input': {**args, **override}, 'ok': ok, 'output': f'{{"id":"{issue}","title":"x"}}'}
+	output = json.dumps({'issue': {'id': 'uuid-new', 'title': 'x', 'identifier': issue}})
+	return {'name': 'CreateIssue', 'input': {**planned(key)['arguments'], **override}, 'ok': ok, 'output': output}
 
 
 def comment(key, issue, ok=True, cleared=False, **override):
 	# The model may reflow whitespace; the words must stay the same.
 	body = planned(key, issue, cleared)['body'].replace('\n\n', '\n')
-	return {'name': 'save_comment', 'input': {'issueId': issue, 'body': body, **override}, 'ok': ok, 'output': '{}'}
+	target = {'type': 'Issue', 'id': UUIDS[issue]}
+	return {'name': 'PostComment', 'input': {'target': target, 'body': body, **override}, 'ok': ok, 'output': '{}'}
 
 
 def filing(monkeypatch, text, calls):
@@ -513,12 +533,16 @@ def test_filing_is_proven_by_the_sessions_own_successful_writes(tmp_path, monkey
 	delta = {'new': [red('a'), red('b')], 'cleared': [red('c')]}
 	known = {'dt-status/api/b': 'DT-2', 'dt-status/api/c': 'DT-3'}
 	text = '[filed] dt-status/api/a=DT-9\n[filed] dt-status/api/b=DT-2\n[filed] dt-status/api/c=DT-3\n[filed] ok'
-	filing(monkeypatch, text, [create('a', 'DT-9'), comment('b', 'DT-2'), comment('c', 'DT-3', cleared=True)])
+	filing(monkeypatch, text, [LOOKUP, create('a', 'DT-9'), comment('b', 'DT-2'), comment('c', 'DT-3', cleared=True)])
 	assert file(tmp_path, delta, known)[:4] == (True, '[filed] ok', {'dt-status/api/a': 'DT-9'}, {'dt-status/api/a', 'dt-status/api/b', 'dt-status/api/c'})
 	# A comment whose result was an error proves nothing.
-	filing(monkeypatch, text, [create('a', 'DT-9'), comment('b', 'DT-2', ok=False), comment('c', 'DT-3', cleared=True)])
+	filing(monkeypatch, text, [LOOKUP, create('a', 'DT-9'), comment('b', 'DT-2', ok=False), comment('c', 'DT-3', cleared=True)])
 	ok, detail, _, _, _ = file(tmp_path, delta, known)
 	assert not ok and detail == 'no successful comment on DT-2 for dt-status/api/b'
+	# Without the session's own lookup nothing says which issue a UUID is.
+	filing(monkeypatch, text, [create('a', 'DT-9'), comment('b', 'DT-2'), comment('c', 'DT-3', cleared=True)])
+	ok, detail, _, _, _ = file(tmp_path, delta, known)
+	assert not ok and detail == 'unplanned PostComment on ?'
 
 
 def test_an_extra_created_issue_fails_the_filing(tmp_path, monkeypatch):
@@ -528,17 +552,17 @@ def test_an_extra_created_issue_fails_the_filing(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize('call, problem', [
-	(comment('b', 'DT-1310'), 'unplanned save_comment on DT-1310'),
-	(comment('b', 'DT-2', body='[monitor] all fine'), 'unplanned save_comment on DT-2'),
-	(comment('b', 'DT-2', id='comment-1'), 'unplanned save_comment on DT-2'),
-	(create('b', 'DT-9', id='DT-1'), 'unplanned save_issue'),
-	(create('b', 'DT-9', team='3Dtrees'), 'unplanned save_issue'),
-	(create('b', 'DT-9', priority=1), 'unplanned save_issue'),
-	(create('b', 'DT-9', assignee='me'), 'unplanned save_issue'),
-	(create('b', 'DT-9', description='something else'), 'unplanned save_issue'),
+	(comment('b', 'DT-1310'), 'unplanned PostComment on DT-1310'),
+	(comment('b', 'DT-2', body='[monitor] all fine'), 'unplanned PostComment on DT-2'),
+	(comment('b', 'DT-2', target={'type': 'Comment', 'id': 'uuid-2'}), 'unplanned PostComment on DT-2'),
+	(create('b', 'DT-9', team={'key': '3DT'}), 'unplanned CreateIssue'),
+	(create('b', 'DT-9', priority=1), 'unplanned CreateIssue'),
+	(create('b', 'DT-9', assignee={'id': 'me'}), 'unplanned CreateIssue'),
+	(create('b', 'DT-9', description='something else'), 'unplanned CreateIssue'),
+	({'name': 'UpdateIssue', 'input': {'issue': {'id': 'uuid-2'}, 'title': 'x'}, 'ok': True, 'output': '{}'}, 'unplanned UpdateIssue'),
 ])
 def test_writes_outside_the_plan_fail_the_filing(tmp_path, monkeypatch, call, problem):
-	filing(monkeypatch, '[filed] dt-status/api/b=DT-2\n[filed] ok', [comment('b', 'DT-2'), call])
+	filing(monkeypatch, '[filed] dt-status/api/b=DT-2\n[filed] ok', [LOOKUP, comment('b', 'DT-2'), call])
 	ok, detail, _, _, _ = file(tmp_path, {'new': [red('b')]}, {'dt-status/api/b': 'DT-2'})
 	assert not ok and detail.startswith(problem)
 
@@ -559,7 +583,7 @@ def run_tick(tmp_path, monkeypatch, filing_ok=True, posthog_line='', now=NOON, c
 	inbox = {
 		'result': f'{posthog_line}\n[checked] linear=0 gmail=0 posthog=1 project=13440', 'num_turns': 5, 'modelUsage': {},
 		'tool_calls': [
-			{**READS['list_issues'], 'input': {'team': 'deadtrees', 'updatedAt': '2026-10-13T11:25:00Z'}},
+			{**READS['ListIssues'], 'input': linear_calls.list_arguments(NOON - monitor_tick.FIRST_WINDOW, NOON)},
 			{**READS['search_threads'], 'input': {'query': f"after:{int(datetime(2026, 10, 13, 11, 25, tzinfo=timezone.utc).timestamp())}"}},
 			READS['switch'], READS['posthog'],
 		],
@@ -619,7 +643,7 @@ def test_the_filing_plan_fixes_every_write():
 	assert comments[1]['body'].startswith('[monitor] 2026-10-13T12:00:00Z: yellow (red → yellow): c degraded')
 	assert comments[2]['body'].startswith('[monitor] 2026-10-13T12:00:00Z: Cleared at 2026-10-13T12:00:00Z.')
 	# A cleared finding without an issue needs no write.
-	assert [(c['fingerprint'], c['priority'], c['title']) for c in creates] == [('dt-status/api/a', 2, '🤖 a failed')]
+	assert [(c['fingerprint'], c['arguments']['priority'], c['arguments']['title']) for c in creates] == [('dt-status/api/a', 2, '🤖 a failed')]
 
 
 def test_a_held_back_finding_is_reported_again_on_the_next_run():
@@ -640,10 +664,10 @@ def test_a_held_back_finding_is_reported_again_on_the_next_run():
 
 
 def test_a_bad_write_does_not_hide_later_good_ones(tmp_path, monkeypatch):
-	calls = [comment('b', 'DT-1310'), create('a', 'DT-9')]
+	calls = [LOOKUP, comment('b', 'DT-1310'), create('a', 'DT-9')]
 	filing(monkeypatch, '[filed] dt-status/api/a=DT-9\n[filed] ok', calls)
 	ok, detail, filed, done, _ = file(tmp_path, {'new': [red('a')]})
-	assert not ok and detail == 'unplanned save_comment on DT-1310'
+	assert not ok and detail == 'unplanned PostComment on DT-1310'
 	# The issue it did create is remembered, so no retry creates it again.
 	assert filed == {'dt-status/api/a': 'DT-9'} and done == {'dt-status/api/a'}
 
@@ -826,3 +850,60 @@ def test_messaging_lines_keep_mail_and_zulip_only():
 	]
 	assert monitor_tick.messaging_lines(items) == items[1:3]
 
+
+
+# --- The board's copy in Linear ---------------------------------------------------
+
+
+def publish(tmp_path, monkeypatch, now, sent=False, right=True):
+	calls = []
+
+	def ask_model(prompt, tools, args, workdir, effort):
+		calls.append(tools)
+		arguments = json.loads(prompt.split('```json\n')[1].split('\n```')[0])
+		if not right:
+			arguments['issue'] = {'id': 'another-issue'}
+		return {'tool_calls': [{'name': 'UpdateIssue', 'input': arguments, 'ok': True, 'output': '{}'}], 'modelUsage': {}}
+
+	monkeypatch.setattr(monitor_tick, 'ask_model', ask_model)
+	monitor_tick.publish_board(tmp_path, '**Platform** · x', sent, argparse.Namespace(), now, tmp_path)
+	return calls
+
+
+def test_the_board_copy_is_renewed_when_sent_or_old(tmp_path, monkeypatch):
+	assert publish(tmp_path, monkeypatch, NOON) == [linear_calls.BOARD_TOOLS]
+	assert publish(tmp_path, monkeypatch, NOON + timedelta(minutes=15)) == []
+	assert len(publish(tmp_path, monkeypatch, NOON + timedelta(minutes=15), sent=True)) == 1
+	# Every two-hour night tick renews it.
+	assert len(publish(tmp_path, monkeypatch, NOON + timedelta(minutes=135))) == 1
+
+
+def test_a_board_copy_that_is_not_proven_is_tried_again_next_tick(tmp_path, monkeypatch):
+	assert len(publish(tmp_path, monkeypatch, NOON, right=False)) == len(monitor_tick.ATTEMPT_EFFORTS)
+	assert not (tmp_path / monitor_tick.PUBLISH_STATE).exists()
+	assert len(publish(tmp_path, monkeypatch, NOON + timedelta(minutes=15))) == 1
+
+
+def test_the_board_copy_names_the_last_good_tick_and_waiting_notes(tmp_path):
+	text = monitor_tick.published_board(tmp_path, 'board', NOON)
+	assert text.startswith('Last good tick: 2026-10-13T12:00:00Z\nNotes waiting for the relay: 0\n\nboard')
+	monitor_tick.post_outbox(tmp_path, NOON - timedelta(hours=3), 'old')
+	monitor_tick.post_outbox(tmp_path, NOON, 'new')
+	assert 'relay: 2, oldest from 20261013T090000Z' in monitor_tick.published_board(tmp_path, 'board', NOON)
+
+
+def test_a_failed_board_copy_does_not_fail_the_tick(tmp_path, monkeypatch):
+	def boom(*args):
+		raise RuntimeError('OAuth session expired')
+	monkeypatch.setattr(monitor_tick, 'publish_board', boom)
+	_, state = run_tick(tmp_path, monkeypatch)
+	assert state['last_tick_at'] == '2026-10-13T12:00:00Z'
+
+
+def test_the_prompts_name_the_tools_the_checks_expect():
+	filing = (MONITOR / 'monitor_filing_prompt.md').read_text()
+	inbox = (MONITOR / 'monitor_inbox_prompt.md').read_text()
+	board = (MONITOR / 'monitor_board_prompt.md').read_text()
+	assert all(f'`{name}`' in filing for name in (linear_calls.RETRIEVE, linear_calls.CREATE, linear_calls.COMMENT))
+	assert all(f'`{name}`' in inbox for name in (linear_calls.LIST, linear_calls.RETRIEVE))
+	assert f'`{linear_calls.UPDATE}`' in board
