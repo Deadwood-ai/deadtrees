@@ -13,6 +13,7 @@ from shared.models import Ortho
 from shared.logging import LogContext, LogCategory
 from processor.src.exceptions import ConversionError
 from processor.src.geotiff.byte_scaling import compute_byte_scaling
+from processor.src.geotiff.damaged_blocks import blank_damaged_blocks
 from processor.src.geotiff.edge_fill import PartialCollarMaskError, mask_edge_fill
 import rasterio
 import rasterio.enums
@@ -330,6 +331,41 @@ def _mask_edge_fill(output_path: str, token: str, dataset_id: int = None, user_i
 
 
 def standardise_geotiff(
+	input_path: str, output_path: str, token: str = None, dataset_id: int = None, user_id: str = None
+) -> bool:
+	"""
+	Standardise a GeoTIFF, see ``_standardise_geotiff`` for the steps.
+
+	When the conversion fails because a few blocks of the input cannot be decoded, those blocks are
+	blanked in ``input_path`` (the processor's own copy; the archived upload is not touched) and the
+	conversion runs once more.
+
+	Returns:
+		bool: True if successful, False otherwise
+	"""
+	failure = None
+	try:
+		if _standardise_geotiff(input_path, output_path, token, dataset_id, user_id):
+			return True
+	except ConversionError as e:
+		failure = e
+
+	blanked = blank_damaged_blocks(input_path, dataset_id)
+	if not blanked:
+		if failure:
+			raise failure
+		return False
+	logger.warning(
+		f'Blanked {len(blanked)} unreadable block(s) of the source file, converting again. '
+		f'First at row {blanked[0].row_off}, column {blanked[0].col_off}',
+		LogContext(category=LogCategory.ORTHO, dataset_id=dataset_id, user_id=user_id, token=token),
+	)
+	# gdalwarp would otherwise write into the partial output of the failed run.
+	Path(output_path).unlink(missing_ok=True)
+	return _standardise_geotiff(input_path, output_path, token, dataset_id, user_id)
+
+
+def _standardise_geotiff(
 	input_path: str, output_path: str, token: str = None, dataset_id: int = None, user_id: str = None
 ) -> bool:
 	"""
