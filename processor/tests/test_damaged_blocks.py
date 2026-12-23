@@ -98,6 +98,14 @@ def test_badly_damaged_file_is_refused_with_the_reason(tmp_path):
 		standardise_geotiff(str(source), str(output))
 
 
+def test_unopenable_file_keeps_its_original_error(tmp_path):
+	source = tmp_path / 'source.tif'
+	source.write_bytes(b'not a tiff')
+
+	with pytest.raises(ConversionError, match='Error reading file'):
+		standardise_geotiff(str(source), str(tmp_path / 'standardised.tif'))
+
+
 def test_readable_file_is_left_alone(tmp_path):
 	source = tmp_path / 'source.tif'
 	_write_ortho(source)

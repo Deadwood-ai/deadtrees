@@ -17,6 +17,7 @@ from processor.src.geotiff.damaged_blocks import blank_damaged_blocks
 from processor.src.geotiff.edge_fill import PartialCollarMaskError, mask_edge_fill
 import rasterio
 import rasterio.enums
+import rasterio.errors
 import numpy as np
 
 
@@ -350,7 +351,11 @@ def standardise_geotiff(
 	except ConversionError as e:
 		failure = e
 
-	blanked = blank_damaged_blocks(input_path, dataset_id)
+	try:
+		blanked = blank_damaged_blocks(input_path, dataset_id)
+	except rasterio.errors.RasterioError:
+		# The file cannot even be opened or rewritten: report the original failure.
+		blanked = []
 	if not blanked:
 		if failure:
 			raise failure
