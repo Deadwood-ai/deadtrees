@@ -45,6 +45,7 @@ type LocalSession = {
 
 const uniqueRunId = `${Date.now()}-${randomUUID()}`;
 const contributorEmail = `local-write-${uniqueRunId}@example.com`;
+const changedEmail = `changed-${uniqueRunId}@example.com`;
 const initialPassword = `Initial-${uniqueRunId}!`;
 const resetPassword = `Reset-${uniqueRunId}!`;
 const contributorName = "Local Write Contributor";
@@ -64,6 +65,9 @@ test.describe("contributor local write flows", () => {
   test.describe.configure({ mode: "serial" });
 
   test.beforeAll(async () => {
+    if (!["localhost", "127.0.0.1", "[::1]"].includes(new URL(localSupabaseUrl).hostname)) {
+      throw new Error("Contributor write tests require local Supabase.");
+    }
     adminClient = createLocalSupabaseClient(
       requireEnv("SUPABASE_SERVICE_ROLE_KEY"),
     );
@@ -86,6 +90,7 @@ test.describe("contributor local write flows", () => {
 
   test.afterAll(async () => {
     await cleanupDatasets(adminClient, uploadedDatasetIds);
+    await deleteAuthUsersByEmail(adminClient, changedEmail);
     await deleteAuthUsersByEmail(adminClient, contributorEmail);
     await purgeMailpit();
   });
@@ -232,7 +237,7 @@ test.describe("contributor local write flows", () => {
     );
 
     // Cached bundles carry a content-version suffix, so a changed dataset gets a new file.
-    // The upload is private, so the bundle is delivered through a signed export ticket.
+    // The bundle is delivered through a signed export ticket.
     expect(status.download_path).toMatch(
       new RegExp(`^/api/v1/exports/[^/]+/${datasetId}/${datasetId}_[0-9a-f]+\\.zip$`),
     );
@@ -253,6 +258,67 @@ test.describe("contributor local write flows", () => {
 
     expect(error).toBeNull();
     expect(logs?.some((log) => log.extra?.event === "allowed")).toBe(true);
+  });
+
+  test("the new inbox confirms the login and the old inbox gets a notice", async ({ page, browser }) => {
+    const settings = await fetch(`${localSupabaseUrl}/auth/v1/settings`);
+    expect(settings.ok).toBe(true);
+    test.skip(
+      (await settings.json()).mailer_autoconfirm,
+      "Start the isolated stack with DEADTREES_QA_EMAIL_CONFIRMATIONS=1 to test the email change.",
+    );
+    await purgeMailpit();
+    const original = await waitForAuthUser(contributorEmail);
+    const datasetId = uploadedDatasetIds[0];
+    const { error } = await adminClient.from("v2_datasets").update({ data_access: "private" }).eq("id", datasetId);
+    expect(error).toBeNull();
+    await acceptCookieConsent(page);
+    await signInContributor(page);
+    await page.getByRole("button", { name: "Change email" }).click();
+    const address = page.getByLabel("New email address");
+    const submit = page.getByRole("button", { name: "Send confirmation link" });
+    await address.fill(contributorEmail.toUpperCase());
+    await submit.click();
+    await expect(page.getByText("Enter a different email address.")).toBeVisible();
+
+    await address.fill(changedEmail);
+    await page.screenshot({ path: test.info().outputPath("change-email.png"), animations: "disabled" });
+    await submit.click();
+    await expect(page.getByText(/Open the confirmation link sent to/)).toContainText(changedEmail);
+    await page.reload();
+    await expect(page.getByText(/Open the confirmation link sent to/)).toBeVisible();
+
+    const newLink = await waitForAuthEmailLink(changedEmail, /confirm your new DeadTrees email address/i);
+    expect(await recipients()).toEqual([changedEmail]);
+    const pending = await anonClient.auth.signInWithPassword({ email: contributorEmail, password: resetPassword });
+    expect(pending.data.user?.id).toBe(original.id);
+    expect(pending.data.user?.new_email).toBe(changedEmail);
+    await anonClient.auth.signOut({ scope: "local" });
+
+    // Confirm without access to the original browser session or inbox.
+    const otherDevice = await browser.newPage();
+    await otherDevice.goto(newLink);
+    await expect(otherDevice).toHaveURL(/\/profile#?$/);
+    await expect(otherDevice.getByText(changedEmail, { exact: true })).toBeVisible();
+    await otherDevice.close();
+
+    const notice = await waitForAuthEmail(contributorEmail, /your DeadTrees sign-in email has changed/i);
+    expect(notice).toContain("Didn't authorize this change?");
+    expect(notice).toContain("mailto:info@deadtrees.earth");
+    expect(notice).not.toContain("/auth/v1/verify");
+    expect(notice).not.toContain(changedEmail);
+    expect(await recipients()).toEqual([changedEmail, contributorEmail].sort());
+
+    const previous = await anonClient.auth.signInWithPassword({ email: contributorEmail, password: resetPassword });
+    expect(previous.error?.message).toMatch(/invalid login credentials/i);
+    const current = await anonClient.auth.signInWithPassword({ email: changedEmail, password: resetPassword });
+    expect(current.data.user?.id).toBe(original.id);
+    const dataset = await anonClient.from("v2_full_dataset_view_owner").select("user_id,data_access").eq("id", datasetId).single();
+    expect(dataset.data).toEqual({ user_id: original.id, data_access: "private" });
+    await anonClient.auth.signOut({ scope: "local" });
+
+    await page.goto(newLink);
+    await expect(page.getByRole("heading", { name: "This link is no longer valid" })).toBeVisible();
   });
 });
 
@@ -368,13 +434,21 @@ async function deleteAuthUsersByEmail(client: SupabaseClient, email: string) {
   }
 }
 
-async function waitForAuthEmailLink(email: string, subject: RegExp) {
+async function mailpitMessages(): Promise<MailpitMessageSummary[]> {
+  const response = await fetch(`${localMailpitUrl}/api/v1/messages`);
+  return (await response.json()).messages;
+}
+
+async function recipients() {
+  const messages = await mailpitMessages();
+  return messages.flatMap((message) => message.To?.map((recipient) => recipient.Address) ?? []).sort();
+}
+
+async function waitForAuthEmail(email: string, subject: RegExp) {
   const deadline = Date.now() + 15_000;
 
   while (Date.now() < deadline) {
-    const summariesResponse = await fetch(`${localMailpitUrl}/api/v1/messages`);
-    const summaries = await summariesResponse.json();
-    const message = (summaries.messages as MailpitMessageSummary[]).find(
+    const message = (await mailpitMessages()).find(
       (candidate) =>
         candidate.To?.some((recipient) => recipient.Address === email) &&
         subject.test(candidate.Subject ?? ""),
@@ -385,23 +459,27 @@ async function waitForAuthEmailLink(email: string, subject: RegExp) {
         `${localMailpitUrl}/api/v1/message/${message.ID}`,
       );
       const detail = await detailResponse.json();
-      const body = [detail.HTML, detail.Text, detail.Snippet]
+      return [detail.HTML, detail.Text, detail.Snippet]
         .filter(Boolean)
         .join("\n")
         .replaceAll("&amp;", "&");
-      const match = body.match(
-        /https?:\/\/[^"'<>\s]+\/auth\/v1\/verify\?[^"'<>\s]+/,
-      );
-
-      if (match?.[0]) {
-        return match[0];
-      }
     }
 
     await delay(500);
   }
 
-  throw new Error(`Timed out waiting for password recovery email to ${email}`);
+  throw new Error(`Timed out waiting for auth email to ${email}`);
+}
+
+async function waitForAuthEmailLink(email: string, subject: RegExp) {
+  const body = await waitForAuthEmail(email, subject);
+  const match = body.match(
+    /https?:\/\/[^"'<>\s]+\/auth\/v1\/verify\?[^"'<>\s]+/,
+  );
+  if (!match || new URL(match[0]).origin !== new URL(localSupabaseUrl).origin) {
+    throw new Error("Missing local confirmation link in auth email");
+  }
+  return match[0];
 }
 
 async function expectDatasetSideEffects(datasetId: number) {
@@ -479,6 +557,7 @@ async function expectDatasetSideEffects(datasetId: number) {
         "doy_estimation_v1",
         "georef_check_v2",
         "evaluation_gate_v1",
+        "patch_quality_v1",
       ],
       priority: 4,
       is_processing: false,

@@ -31,6 +31,7 @@ describe("getPageMeta", () => {
     "/sign-up",
     "/forgot-password",
     "/reset-password",
+    "/email-change",
     "/profile",
     "/factory/datasets/12",
     "/dataset-audit/12/reference-patches",

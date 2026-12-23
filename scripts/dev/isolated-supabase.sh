@@ -17,6 +17,7 @@ Optional environment overrides:
   DEADTREES_PORT_BASE           base port; offsets are added to this value
   DEADTREES_ISOLATED_STATE_ROOT state directory, default .local/supabase
   DEADTREES_SUPABASE_EXCLUDE    comma-separated services to exclude on start
+  DEADTREES_QA_EMAIL_CONFIRMATIONS=1  require confirmation for Auth email changes
 USAGE
 }
 
@@ -146,6 +147,30 @@ render() {
 		s#site_url = \"[^\"]+\"#site_url = \"http://127.0.0.1:$PORT_FRONTEND\"#;
 		s#additional_redirect_urls = \[[^\]]*\]#additional_redirect_urls = [\"http://127.0.0.1:$PORT_FRONTEND\", \"https://127.0.0.1:$PORT_FRONTEND\"]#;
 	" "$SUPABASE_DIR/config.toml"
+
+	# Direct API test signups need auto-confirm. Exercise the real email flow
+	# separately with the same templates served by the frontend.
+	if [[ "${DEADTREES_QA_EMAIL_CONFIRMATIONS:-}" == "1" ]]; then
+		perl -pi -e 's/^enable_confirmations = false/enable_confirmations = true/ if /^\[auth\.email\]/ .. /^\[auth\.sms\]/;
+			s/^double_confirm_changes = true/double_confirm_changes = false/' "$SUPABASE_DIR/config.toml"
+		# CLI 2.109 resolves template paths from the workdir and notification
+		# paths from its supabase/ directory.
+		ln -sfn "$REPO_ROOT/frontend/public/auth-email-templates" "$SUPABASE_DIR/auth-email-templates"
+		cat >> "$SUPABASE_DIR/config.toml" <<EOF
+
+[auth.rate_limit]
+email_sent = 100
+
+[auth.email.template.email_change]
+subject = "Confirm your new DeadTrees email address"
+content_path = "./supabase/auth-email-templates/email-change.html"
+
+[auth.email.notification.email_changed]
+enabled = true
+subject = "Your DeadTrees sign-in email has changed"
+content_path = "./auth-email-templates/email-changed.html"
+EOF
+	fi
 
 	cat >> "$SUPABASE_DIR/config.toml" <<EOF
 

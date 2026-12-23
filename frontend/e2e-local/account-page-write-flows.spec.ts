@@ -110,6 +110,22 @@ test.describe("account page (local write)", () => {
     await page.screenshot({ path: test.info().outputPath("desktop-contributor-overview.png"), fullPage: true });
   });
 
+  test("mobile users can correct an unavailable address without losing their current login", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await signIn(page);
+    await page.goto("/profile");
+    await page.getByRole("button", { name: "Change email" }).click();
+    const dialog = page.getByRole("dialog", { name: "Change email" });
+    await expect(dialog).toContainText(account.email);
+    await dialog.getByLabel("New email address").fill(seededContributor.email);
+    await page.screenshot({ path: test.info().outputPath("mobile-change-email.png"), animations: "disabled" });
+    await dialog.getByRole("button", { name: "Send confirmation link" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("That address is unavailable");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText(account.email, { exact: true })).toBeVisible();
+  });
+
   test("the mobile dataset list shows the empty state without an upload button", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await signIn(page);
