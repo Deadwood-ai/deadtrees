@@ -1,21 +1,17 @@
-from datetime import datetime
 import subprocess
 import shutil
 from pathlib import Path
-from shared.utils import get_transformed_bounds
 from shared.upload_validation import missing_crs_message
 from rio_cogeo.cogeo import cog_info
-from shared.settings import settings
-from shared.db import use_client
-from shared.hash import get_file_identifier
 from shared.logger import logger
-from shared.models import Ortho
 from shared.logging import LogContext, LogCategory
 from processor.src.exceptions import ConversionError
 from processor.src.geotiff.byte_scaling import compute_byte_scaling
+from processor.src.geotiff.damaged_blocks import blank_damaged_blocks
 from processor.src.geotiff.edge_fill import PartialCollarMaskError, mask_edge_fill
 import rasterio
 import rasterio.enums
+import rasterio.errors
 import numpy as np
 
 
@@ -330,6 +326,45 @@ def _mask_edge_fill(output_path: str, token: str, dataset_id: int = None, user_i
 
 
 def standardise_geotiff(
+	input_path: str, output_path: str, token: str = None, dataset_id: int = None, user_id: str = None
+) -> bool:
+	"""
+	Standardise a GeoTIFF, see ``_standardise_geotiff`` for the steps.
+
+	When the conversion fails because a few blocks of the input cannot be decoded, those blocks are
+	blanked in ``input_path`` (the processor's own copy; the archived upload is not touched) and the
+	conversion runs once more.
+
+	Returns:
+		bool: True if successful, False otherwise
+	"""
+	failure = None
+	try:
+		if _standardise_geotiff(input_path, output_path, token, dataset_id, user_id):
+			return True
+	except ConversionError as e:
+		failure = e
+
+	try:
+		blanked = blank_damaged_blocks(input_path, dataset_id)
+	except rasterio.errors.RasterioError:
+		# The file cannot even be opened or rewritten: report the original failure.
+		blanked = []
+	if not blanked:
+		if failure:
+			raise failure
+		return False
+	logger.warning(
+		f'Blanked {len(blanked)} unreadable block(s) of the source file, converting again. '
+		f'First at row {blanked[0].row_off}, column {blanked[0].col_off}',
+		LogContext(category=LogCategory.ORTHO, dataset_id=dataset_id, user_id=user_id, token=token),
+	)
+	# gdalwarp would otherwise write into the partial output of the failed run.
+	Path(output_path).unlink(missing_ok=True)
+	return _standardise_geotiff(input_path, output_path, token, dataset_id, user_id)
+
+
+def _standardise_geotiff(
 	input_path: str, output_path: str, token: str = None, dataset_id: int = None, user_id: str = None
 ) -> bool:
 	"""
@@ -938,52 +973,3 @@ def verify_geotiff(file_path: str, token: str = None, dataset_id: int = None, us
 			),
 		)
 		return False
-
-
-def update_ortho_table(
-	file_path: Path, dataset_id: int, ortho_processing_runtime: float, token: str, user_id: str = None
-):
-	"""Update the ortho table with the new ortho file information"""
-	try:
-		info = cog_info(str(file_path))
-		sha256 = get_file_identifier(file_path)
-		bbox = get_transformed_bounds(file_path)
-		ortho = Ortho(
-			dataset_id=dataset_id,
-			ortho_file_name=file_path.name,
-			version=1,
-			created_at=datetime.now(),
-			file_size=file_path.stat().st_size,
-			sha256=sha256,
-			ortho_info=info.model_dump(),
-			ortho_processed=True,
-			ortho_processing_runtime=ortho_processing_runtime,
-		)
-
-		with use_client(token) as client:
-			client.table(settings.orthos_table).upsert(ortho.model_dump()).execute()
-
-			logger.info(
-				f'Updated ortho table for dataset {dataset_id}',
-				LogContext(
-					category=LogCategory.ORTHO,
-					dataset_id=dataset_id,
-					user_id=user_id,
-					token=token,
-					extra={
-						'file_name': file_path.name,
-						'file_size': file_path.stat().st_size,
-						'processing_runtime': ortho_processing_runtime,
-					},
-				),
-			)
-
-			return ortho
-	except Exception as e:
-		logger.error(
-			f'Error updating ortho table: {e}',
-			LogContext(
-				category=LogCategory.ORTHO, dataset_id=dataset_id, user_id=user_id, token=token, extra={'error': str(e)}
-			),
-		)
-		return None
