@@ -1,15 +1,9 @@
-from datetime import datetime
 import subprocess
 import shutil
 from pathlib import Path
-from shared.utils import get_transformed_bounds
 from shared.upload_validation import missing_crs_message
 from rio_cogeo.cogeo import cog_info
-from shared.settings import settings
-from shared.db import use_client
-from shared.hash import get_file_identifier
 from shared.logger import logger
-from shared.models import Ortho
 from shared.logging import LogContext, LogCategory
 from processor.src.exceptions import ConversionError
 from processor.src.geotiff.byte_scaling import compute_byte_scaling
@@ -979,52 +973,3 @@ def verify_geotiff(file_path: str, token: str = None, dataset_id: int = None, us
 			),
 		)
 		return False
-
-
-def update_ortho_table(
-	file_path: Path, dataset_id: int, ortho_processing_runtime: float, token: str, user_id: str = None
-):
-	"""Update the ortho table with the new ortho file information"""
-	try:
-		info = cog_info(str(file_path))
-		sha256 = get_file_identifier(file_path)
-		bbox = get_transformed_bounds(file_path)
-		ortho = Ortho(
-			dataset_id=dataset_id,
-			ortho_file_name=file_path.name,
-			version=1,
-			created_at=datetime.now(),
-			file_size=file_path.stat().st_size,
-			sha256=sha256,
-			ortho_info=info.model_dump(),
-			ortho_processed=True,
-			ortho_processing_runtime=ortho_processing_runtime,
-		)
-
-		with use_client(token) as client:
-			client.table(settings.orthos_table).upsert(ortho.model_dump()).execute()
-
-			logger.info(
-				f'Updated ortho table for dataset {dataset_id}',
-				LogContext(
-					category=LogCategory.ORTHO,
-					dataset_id=dataset_id,
-					user_id=user_id,
-					token=token,
-					extra={
-						'file_name': file_path.name,
-						'file_size': file_path.stat().st_size,
-						'processing_runtime': ortho_processing_runtime,
-					},
-				),
-			)
-
-			return ortho
-	except Exception as e:
-		logger.error(
-			f'Error updating ortho table: {e}',
-			LogContext(
-				category=LogCategory.ORTHO, dataset_id=dataset_id, user_id=user_id, token=token, extra={'error': str(e)}
-			),
-		)
-		return None
