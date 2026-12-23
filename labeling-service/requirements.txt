@@ -2,7 +2,7 @@
 --extra-index-url https://download.pytorch.org/whl/cu126
 torch==2.7.1
 torchvision==0.22.1
-transformers==5.18.0
+transformers==5.25.0
 fastapi==0.168.0
 uvicorn[standard]==0.56.0
 python-multipart==0.0.34
