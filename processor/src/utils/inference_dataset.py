@@ -28,7 +28,12 @@ READER_THREADS = 8
 # strips spanning the whole raster width. On large orthos that overflows GDAL's block
 # cache, and the flushing starves the reader threads and the GPU (dataset 12662:
 # ~9 -> ~30 tiles/s with 512 px blocks).
-MASK_TIFF_LAYOUT = dict(tiled=True, blockxsize=512, blockysize=512, BIGTIFF='IF_SAFER')
+# Compressed and sparse, because an uncompressed mask takes a byte per pixel of the whole
+# extent, and GDAL refuses to open it when the disk has less free: 728 GB for the mostly
+# empty mosaic 20414. Blocks that no tile writes take no space and read as 0.
+MASK_TIFF_LAYOUT = dict(
+	tiled=True, blockxsize=512, blockysize=512, BIGTIFF='IF_SAFER', compress='deflate', zlevel=1, SPARSE_OK=True
+)
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
 
