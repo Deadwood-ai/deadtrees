@@ -400,6 +400,8 @@ def _standardise_geotiff(
 					extra={'details': check_result['details']},
 				),
 			)
+			with rasterio.open(input_path) as src:
+				_require_usable_crs(src, token, dataset_id, user_id)
 			# Just copy the file to preserve original compression
 			shutil.copy2(input_path, output_path)
 			_mask_edge_fill(output_path, token, dataset_id, user_id)
@@ -492,6 +494,17 @@ def _standardise_geotiff(
 		raise ConversionError('Standardization failed', error_msg, dataset_id=dataset_id)
 
 
+def _require_usable_crs(src, token: str, dataset_id: int = None, user_id: str = None) -> None:
+	"""Refuse a file that cannot be placed on the map; every later stage needs its position."""
+	error_msg = missing_crs_message(src)
+	if error_msg:
+		logger.warning(
+			error_msg,
+			LogContext(category=LogCategory.ORTHO, dataset_id=dataset_id, user_id=user_id, token=token),
+		)
+		raise ConversionError('Standardization failed', error_msg, dataset_id=dataset_id)
+
+
 def _get_source_properties(input_path: str, token: str, dataset_id: int = None, user_id: str = None) -> dict:
 	"""Extract and validate source image properties."""
 	try:
@@ -502,13 +515,7 @@ def _get_source_properties(input_path: str, token: str, dataset_id: int = None, 
 				'nodata': find_nodata_value(src, src.count, token=token, dataset_id=dataset_id, user_id=user_id),
 			}
 
-			error_msg = missing_crs_message(src)
-			if error_msg:
-				logger.warning(
-					error_msg,
-					LogContext(category=LogCategory.ORTHO, dataset_id=dataset_id, user_id=user_id, token=token),
-				)
-				raise ConversionError('Standardization failed', error_msg, dataset_id=dataset_id)
+			_require_usable_crs(src, token, dataset_id, user_id)
 
 			logger.info(
 				f'Source properties - dtype: {properties["dtype"]}, bands: {properties["num_bands"]}, '

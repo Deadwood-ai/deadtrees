@@ -1,11 +1,13 @@
 import io
 import json
+import re
 import zipfile
 from pathlib import Path
 
 import numpy as np
 import pytest
 import rasterio
+import rasterio.crs
 from PIL import Image
 from rasterio.transform import from_origin
 
@@ -161,6 +163,21 @@ def test_rejects_geotiff_with_coordinates_but_no_crs(tmp_path: Path):
 	path = tmp_path / 'ortho.tif'
 	_write_tif(path, transform=from_origin(412000, 5320000, 0.05, 0.05))
 	with pytest.raises(UnprocessableUploadError, match=r'origin: 412000\.0, 5320000\.0\) but no CRS definition'):
+		ensure_georeferenced_geotiff(path)
+
+
+@pytest.mark.parametrize(
+	('name', 'west', 'north'),
+	[
+		('Arbitrary (m)', 354392.449, 5704476.143),  # dataset 13202
+		('S-JTSK_Krovak_East_North', -815161.449, -999696.091),  # dataset 22186
+	],
+)
+def test_rejects_geotiff_whose_crs_is_only_a_name_and_a_unit(tmp_path: Path, name, west, north):
+	path = tmp_path / 'ortho.tif'
+	local = f'LOCAL_CS["{name}",UNIT["metre",1],AXIS["Easting",EAST],AXIS["Northing",NORTH]]'
+	_write_tif(path, crs=rasterio.crs.CRS.from_wkt(local), transform=from_origin(west, north, 0.06, 0.06))
+	with pytest.raises(UnprocessableUploadError, match=re.escape(f'("{name}") that cannot be placed on the map')):
 		ensure_georeferenced_geotiff(path)
 
 
