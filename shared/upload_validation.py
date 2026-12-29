@@ -23,6 +23,7 @@ from typing import Iterable
 import rasterio
 from rasterio.errors import CRSError, RasterioError
 from rasterio.transform import Affine
+from rasterio.warp import transform_bounds
 
 from shared.photo_gps import has_gps_position
 
@@ -291,8 +292,22 @@ def ensure_processable_upload(path: Path) -> None:
 
 
 def missing_crs_message(src) -> str | None:
-	"""Explain why an open rasterio dataset has no usable CRS, or return None."""
+	"""Explain why an open rasterio dataset has no usable CRS, or return None.
+
+	A CRS can be present and still say nothing about where the file lies: a local CRS
+	(``LOCAL_CS``) is only a name and a unit. The pipeline needs the bounds in WGS84, so
+	that conversion is the test.
+	"""
 	if src.crs:
+		try:
+			transform_bounds(src.crs, 'EPSG:4326', *src.bounds)
+		except Exception:  # GDAL raises its own private error classes here
+			name = re.search(r'"([^"]*)"', src.crs.to_wkt())
+			return (
+				f'File has a CRS ("{name.group(1) if name else "unnamed"}") that cannot be placed on the map, '
+				'because it does not say which projection it uses. '
+				'Please re-export the GeoTIFF with a standard CRS embedded (for example EPSG:25832).'
+			)
 		return None
 
 	transform = src.transform
@@ -309,7 +324,7 @@ def missing_crs_message(src) -> str | None:
 
 
 def ensure_georeferenced_geotiff(path: Path) -> None:
-	"""Reject a GeoTIFF the processor would refuse for a missing CRS."""
+	"""Reject a GeoTIFF the processor would refuse for a missing or unusable CRS."""
 	try:
 		# Only the GeoTIFF driver: formats such as VRT can make GDAL fetch other
 		# files or URLs named inside the upload while it is being opened.
