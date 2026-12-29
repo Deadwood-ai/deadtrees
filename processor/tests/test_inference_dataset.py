@@ -5,7 +5,13 @@ import torch
 from rasterio.transform import from_origin
 from rasterio.windows import Window
 
-from processor.src.utils.inference_dataset import InferenceDataset, clip_to_raster, get_windows, predict_tiles
+from processor.src.utils.inference_dataset import (
+	MASK_TIFF_LAYOUT,
+	InferenceDataset,
+	clip_to_raster,
+	get_windows,
+	predict_tiles,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -160,3 +166,20 @@ def test_readers_share_one_raster_wide_fill_scan(tmp_path, monkeypatch):
 	assert len(builds) == 1
 	np.testing.assert_array_equal(parallel, predict_red(1))
 	assert (parallel[:20] == 0).all()  # white padding is nodata
+
+
+def test_mask_of_a_huge_mostly_empty_raster_fits_on_the_disk(tmp_path):
+	"""Uncompressed, this mask needs 100 TB, and GDAL refuses to create it."""
+	path = tmp_path / 'mask.tif'
+	size = 10_000_000
+	mask = np.ones((512, 512), dtype=np.uint8)
+	written = Window(512, 1024, 512, 512)
+
+	layout = MASK_TIFF_LAYOUT | {'blockxsize': 8192, 'blockysize': 8192}  # keeps the block index small
+	with rasterio.open(path, 'w', driver='GTiff', height=size, width=size, count=1, dtype=np.uint8, **layout) as dst:
+		dst.write(mask, 1, window=written)
+
+	assert path.stat().st_size < 100_000_000
+	with rasterio.open(path) as src:
+		assert (src.read(1, window=written) == mask).all()
+		assert not src.read(1, window=Window(size - 512, size - 512, 512, 512)).any()

@@ -28,6 +28,7 @@ TASKS_REQUIRING_STANDARDIZED_ORTHO = frozenset(
 		TaskTypeEnum.deadwood_treecover_combined_v2,
 		TaskTypeEnum.aoi_v2,
 		TaskTypeEnum.embeddings_v1,
+		TaskTypeEnum.patch_quality_v1,
 	}
 )
 
