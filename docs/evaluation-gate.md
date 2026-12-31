@@ -83,14 +83,17 @@ one row per dataset, replaced on rerun:
 
 ## Keep or review
 
-`audit.evaluation_gate_output_v1(row, ortho_sha256)` gives the call with the rules at its
-top (evaluation-gate-rules-v1: target 90 %; the threshold is the model's for that target,
-0.415 for the current model):
+`audit.evaluation_gate_call_v1` gives the call (evaluation-gate-rules-v1: target 90 %; the
+threshold is the model's for that target, 0.415 for the current model):
 
 - `keep` when the row scored the dataset's present ortho and its score is under the
   threshold (`below_threshold`);
 - `review` otherwise: `at_or_above_threshold`, `empty`, `unscored`, `other_ortho` (an
   earlier ortho was scored and the stage has not run on the new one) or `no_threshold`.
+
+`audit.evaluation_gate_output_v1(row, ortho_sha256)` is the call with the score, model version
+and time as JSON. Passing the row loads its `views`, so where only the call matters read
+`evaluation_gate_call_v1`.
 
 The evaluation decision (`audit.evaluation_decisions`) is a person's review of the present
 ortho, else the gate's keep. A gate review
