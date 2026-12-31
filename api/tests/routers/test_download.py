@@ -1357,15 +1357,17 @@ def test_download_labels_not_found(auth_token, test_dataset_for_download):
 	assert not list(download_dir.glob('.*.tmp')), 'Failed jobs must remove their work directory'
 
 
+def _failing_labels_build(dataset_id, scope, target, progress=None):
+	# At module level, because the build runs in its own process.
+	Path(target).write_bytes(b'partial geopackage')
+	raise RuntimeError('synthetic labels generation error')
+
+
 def _fail_labels_export(monkeypatch):
 	"""Inject a failure after the job has started writing its temp file."""
 	from api.src.routers import download as download_router
 
-	def fail(dataset_id, scope, target, progress=None):
-		Path(target).write_bytes(b'partial geopackage')
-		raise RuntimeError('synthetic labels generation error')
-
-	monkeypatch.setattr(download_router, 'create_consolidated_geopackage', fail)
+	monkeypatch.setattr(download_router, 'create_consolidated_geopackage', _failing_labels_build)
 
 
 def test_labels_generation_failure_is_reported_and_cleaned_up(auth_token, test_dataset_for_download, monkeypatch):
@@ -1584,9 +1586,6 @@ def test_download_dataset_already_exists(auth_token, test_dataset_for_download):
 	)
 
 	# Wait until processing completes
-	# This endpoint is rate-limited (one request at a time per IP). In the test
-	# suite we can briefly hit 429s while the initial request is still finalizing
-	# its background task work. Treat those as "still processing" and keep polling.
 	max_attempts = 20
 	last_body = None
 	for _ in range(max_attempts):
