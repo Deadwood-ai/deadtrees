@@ -35,6 +35,41 @@ export function reloadForNewBuild(
   return true;
 }
 
+let importsWithOwnRetry = 0;
+
+// Import a chunk whose caller offers its own retry, so a failure does not reload
+// the page. Chromium remembers a failed module until the page is reloaded, so
+// asking the network again takes a new URL.
+export async function importWithOwnRetry<T>(
+  load: () => Promise<T>,
+  loadUrl: (url: string) => Promise<T> = (url) =>
+    import(/* @vite-ignore */ url),
+): Promise<T> {
+  importsWithOwnRetry += 1;
+  try {
+    return await load();
+  } catch (error) {
+    const failedUrl = /https?:\/\/\S+/.exec(String(error))?.[0];
+    if (!failedUrl) throw error;
+    const url = new URL(failedUrl);
+    url.searchParams.set("retry", String(Date.now()));
+    return await loadUrl(url.href);
+  } finally {
+    importsWithOwnRetry -= 1;
+  }
+}
+
+// Vite fires vite:preloadError when a lazy chunk cannot be loaded, usually
+// because a deploy removed it. Reload into the new build once; if that already
+// happened, the route error page takes over.
+export function handlePreloadError(
+  event: Event,
+  reloadPage: () => boolean = reloadForNewBuild,
+): void {
+  if (importsWithOwnRetry > 0) return;
+  if (reloadPage()) event.preventDefault();
+}
+
 function safeSessionStorage(): Storage | undefined {
   try {
     return window.sessionStorage;

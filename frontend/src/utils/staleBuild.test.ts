@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { isStaleBuildError, reloadForNewBuild } from "./staleBuild";
+import {
+  handlePreloadError,
+  importWithOwnRetry,
+  isStaleBuildError,
+  reloadForNewBuild,
+} from "./staleBuild";
 
 function memoryStorage() {
   const values = new Map<string, string>();
@@ -49,5 +54,58 @@ describe("reloadForNewBuild", () => {
     const reload = vi.fn();
     expect(reloadForNewBuild(undefined, reload)).toBe(false);
     expect(reload).not.toHaveBeenCalled();
+  });
+});
+
+describe("handlePreloadError", () => {
+  const preloadError = () =>
+    new Event("vite:preloadError", { cancelable: true });
+
+  it("reloads the page when a route chunk is gone", () => {
+    const event = preloadError();
+    handlePreloadError(event, () => true);
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it("leaves the page alone while a chunk with its own retry fails", async () => {
+    const event = preloadError();
+    const reload = vi.fn(() => true);
+    await expect(
+      importWithOwnRetry(async () => {
+        handlePreloadError(event, reload);
+        throw new Error("no address in this message");
+      }),
+    ).rejects.toThrow("no address");
+    expect(reload).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+
+    handlePreloadError(event, reload);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("importWithOwnRetry", () => {
+  const failed = (url: string) =>
+    new TypeError(`Failed to fetch dynamically imported module: ${url}`);
+
+  it("asks for the failed chunk under a new URL, which Chromium has not cached", async () => {
+    const chunk = "https://deadtrees.earth/assets/PolygonStatsChart-abc.js";
+    const loadUrl = vi.fn(async () => "chart");
+    await expect(
+      importWithOwnRetry(() => Promise.reject(failed(chunk)), loadUrl),
+    ).resolves.toBe("chart");
+    expect(loadUrl).toHaveBeenCalledWith(
+      expect.stringMatching(/PolygonStatsChart-abc\.js\?retry=\d+$/),
+    );
+  });
+
+  it("fails when the second request fails too", async () => {
+    const chunk = "https://deadtrees.earth/assets/PolygonStatsChart-abc.js";
+    await expect(
+      importWithOwnRetry(
+        () => Promise.reject(failed(chunk)),
+        (url) => Promise.reject(failed(url)),
+      ),
+    ).rejects.toThrow("retry=");
   });
 });

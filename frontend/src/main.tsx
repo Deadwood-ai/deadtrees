@@ -13,16 +13,12 @@ import { CookieBanner } from "./components/cookieBanner/CookieBanner";
 import { applyThemeCssVariables } from "./theme/cssVariables";
 import { BrowserRouter } from "react-router-dom";
 import { registerPriwaServiceWorker } from "./pwa/priwaServiceWorker";
-import { reloadForNewBuild } from "./utils/staleBuild";
+import { handlePreloadError } from "./utils/staleBuild";
 
 applyThemeCssVariables();
 registerPriwaServiceWorker();
 
-// Vite fires this when a lazy chunk of the previous deploy is gone. Reload into
-// the new build once; if that already happened, the route error page takes over.
-window.addEventListener("vite:preloadError", (event) => {
-  if (reloadForNewBuild()) event.preventDefault();
-});
+window.addEventListener("vite:preloadError", (event) => handlePreloadError(event));
 
 const queryClient = new QueryClient();
 
