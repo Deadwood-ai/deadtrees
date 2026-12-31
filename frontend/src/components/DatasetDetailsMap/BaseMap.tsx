@@ -115,7 +115,7 @@ export default function BaseMap({
 	const isMobile = useIsMobile();
 
 	// Fetch label data
-	const { deadwood, forestCover, isLoading: isLoadingLabels } = useDatasetLabelTypes({
+	const { deadwood, forestCover } = useDatasetLabelTypes({
 		datasetId: data?.id,
 		enabled: !!data?.id,
 	});
@@ -123,7 +123,7 @@ export default function BaseMap({
 	const fileUrls = useDatasetFileUrls(data);
 
 	// Fetch AOI data
-	const { data: aoiData, isLoading: isAOILoading } = useDatasetAOI(data?.id);
+	const { data: aoiData } = useDatasetAOI(data?.id);
 	const aoiGeometry = useMemo(() => aoiData?.geometry, [aoiData?.geometry]);
 
 	// Core map initialization
@@ -149,7 +149,6 @@ export default function BaseMap({
 		},
 		onOrthoLayerReady,
 		onFirstInteraction: onFirstMapInteraction,
-		isReady: !isLoadingLabels && !isAOILoading && !!data?.file_name,
 		disableRotation: isMobile,
 	});
 

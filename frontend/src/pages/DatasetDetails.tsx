@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { Button } from "antd";
 import { Link, useParams } from "react-router-dom";
 
@@ -9,7 +9,8 @@ import { MapPageSkeleton } from "../components/PageSkeletons";
 import { datasetPageMeta } from "../seo/datasetMeta";
 import { usePageMetaOverride } from "../seo/usePageMeta";
 
-const DatasetDetailsView = lazy(() => import("./DatasetDetailsView"));
+const loadView = () => import("./DatasetDetailsView");
+const DatasetDetailsView = lazy(loadView);
 
 const archiveButton = (
   <Link to="/dataset">
@@ -24,6 +25,11 @@ export default function DatasetDetails() {
   const { status } = useAuth();
   const datasetId = id && /^\d+$/.test(id) ? Number(id) : undefined;
   const { data, isLoading, isError, refetch } = usePublicDatasetById(datasetId);
+  // Download the map screen beside the dataset, not after it. If that fails, rendering
+  // the screen asks again and reports the error.
+  useEffect(() => {
+    loadView().catch(() => {});
+  }, []);
   usePageMetaOverride(data ? datasetPageMeta(data) : null);
   const loading = <MapPageSkeleton label="Loading dataset" />;
 

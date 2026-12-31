@@ -42,8 +42,6 @@ export interface UseMapCoreOptions {
 	minZoom?: number;
 	/** Maximum zoom level */
 	maxZoom?: number;
-	/** Whether to wait for external dependencies before initializing */
-	isReady?: boolean;
 	/** Disable rotation interactions such as pinch rotate */
 	disableRotation?: boolean;
 }
@@ -127,7 +125,6 @@ export function useMapCore({
 	onFirstInteraction,
 	minZoom = 2,
 	maxZoom = 23,
-	isReady = true,
 	disableRotation = false,
 }: UseMapCoreOptions): UseMapCoreReturn {
 	const mapRef = useRef<Map | null>(null);
@@ -185,20 +182,13 @@ export function useMapCore({
 		mapRef.current.getView().fit(targetExtent as [number, number, number, number]);
 	}, [extent]);
 
-	// Latch readiness: once the map is allowed to build, keep it allowed. isReady
-	// is derived from react-query loading flags; if one of those flips back to
-	// loading after the map exists (e.g. a label/AOI refetch), having isReady in
-	// the init effect's deps would run its cleanup — disposing and rebuilding the
-	// whole map, and leaking the ortho's WebGL context each time until the context
-	// is lost and rendering (including tile-search highlights) silently dies.
-	const readyLatchRef = useRef(false);
-	if (isReady) readyLatchRef.current = true;
-	const mapEnabled = readyLatchRef.current;
-
-	// Main map initialization
+	// Main map initialization. The imagery address is all it waits for: label and AOI
+	// layers join the finished map when their data arrives. Never make it depend on
+	// their loading flags; one flipping back would dispose and rebuild the whole map
+	// and leak the ortho's WebGL context until rendering silently dies.
 	useEffect(() => {
-		// Skip if already initialized, not ready, or missing required data
-		if (mapRef.current || !mapEnabled || !cogUrl || !containerRef.current) {
+		// Skip if already initialized or missing required data
+		if (mapRef.current || !cogUrl || !containerRef.current) {
 			return;
 		}
 
@@ -348,11 +338,10 @@ export function useMapCore({
 				}
 			};
 	// Note: callbacks/disableRotation are accessed via refs to avoid triggering
-	// re-runs. mapEnabled is latched (only ever false->true). The map therefore
-	// rebuilds only when the dataset (cogUrl) or container changes — not on the
-	// transient isReady / isMobile flips that previously leaked WebGL contexts.
+	// re-runs. The map therefore rebuilds only when the dataset (cogUrl) or
+	// container changes — not on transient isMobile flips.
 	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [mapEnabled, cogUrl, containerRef]);
+	}, [cogUrl, containerRef]);
 
 	return {
 		mapRef,
