@@ -13,13 +13,13 @@ import MultiPolygon from "ol/geom/MultiPolygon";
 import { Style, Fill, Stroke } from "ol/style";
 import MapBrowserEvent from "ol/MapBrowserEvent";
 import type { FeatureLike } from "ol/Feature";
-import GeoJSON from "ol/format/GeoJSON";
 import { union as geomUnion, difference as geomDifference, intersects as geomIntersects } from "../utils/geometry";
 import { message } from "antd";
 import { palette } from "../theme/palette";
 import { EditorPolygonDraw } from "../components/PolygonEditor/polygonFinishGuard";
 import { editorPolygonStyle, type EditedLayer } from "../components/PolygonEditor/editorStyle";
 import { featuresInBox } from "../utils/boxSelect";
+import { EditorHistory } from "../utils/editorHistory";
 import { enterEditingMapMode } from "../utils/editingMapMode";
 
 export interface UsePolygonEditorParams {
@@ -66,9 +66,7 @@ export default function usePolygonEditor({ mapRef, layerType }: UsePolygonEditor
   // A drawing that was started saved an undo step; if it is stopped unfinished, the step is dropped.
   const drawUndoPendingRef = useRef(false);
 
-  // History stack for undo (max 20 actions)
-  const historyRef = useRef<string[]>([]); // Store GeoJSON strings of feature collections
-  const MAX_HISTORY = 20;
+  const historyRef = useRef(new EditorHistory());
 
   const overlayLayerRef = useRef<VectorLayer<VectorSource<Feature<Geometry>>> | null>(null);
   const selectRef = useRef<Select | null>(null);
@@ -123,83 +121,18 @@ export default function usePolygonEditor({ mapRef, layerType }: UsePolygonEditor
     const source = overlay.getSource();
     if (!source) return;
 
-    const features = source.getFeatures();
-    const geoJsonFormatter = new GeoJSON();
-
-    // Serialize all features to GeoJSON (excluding temporary features like AI bbox)
-    // IMPORTANT: preserve all metadata needed for save diffing (geometry_id, updated_at, etc.)
-    const featuresGeoJSON = features
-      .filter((f) => {
-        // Exclude temporary features (like AI segmentation bbox)
-        const role = f.get("dt_role");
-        return role !== "bbox";
-      })
-      .map((f) => {
-        const geomGeoJSON = geoJsonFormatter.writeGeometryObject(f.getGeometry()!, {
-          dataProjection: "EPSG:3857",
-          featureProjection: "EPSG:3857",
-        });
-        return {
-          geometry: geomGeoJSON,
-          properties: {
-            label_data: f.get("label_data"),
-            patch_id: f.get("patch_id"),
-            geometry_id: f.get("geometry_id") ?? null,
-            updated_at: f.get("updated_at") ?? null,
-            is_new: f.get("is_new") ?? false,
-            is_modified: f.get("is_modified") ?? false,
-            replaces_geometry_id: f.get("replaces_geometry_id") ?? null,
-          },
-        };
-      });
-
-    const snapshot = JSON.stringify(featuresGeoJSON);
-
-    // Add to history (limit to MAX_HISTORY)
-    historyRef.current.push(snapshot);
-    if (historyRef.current.length > MAX_HISTORY) {
-      historyRef.current.shift(); // Remove oldest
-    }
-
+    historyRef.current.push(source);
     setCanUndo(true);
-  }, [MAX_HISTORY]);
+  }, []);
 
   // Undo last operation
   const undo = useCallback(() => {
-    if (historyRef.current.length === 0) return;
-
     const overlay = overlayLayerRef.current;
     if (!overlay) return;
     const source = overlay.getSource();
     if (!source) return;
 
-    // Pop last snapshot from history
-    const snapshot = historyRef.current.pop();
-    if (!snapshot) return;
-
-    // Restore features from snapshot
-    const featuresData = JSON.parse(snapshot);
-    const geoJsonFormatter = new GeoJSON();
-
-    // Clear current features
-    source.clear();
-
-    // Restore features with all preserved metadata
-    featuresData.forEach((featureData: { geometry: unknown; properties: Record<string, unknown> }) => {
-      const geometry = geoJsonFormatter.readGeometry(featureData.geometry, {
-        dataProjection: "EPSG:3857",
-        featureProjection: "EPSG:3857",
-      })!;
-      const feature = new Feature(geometry);
-      feature.set("label_data", featureData.properties.label_data);
-      feature.set("patch_id", featureData.properties.patch_id);
-      if (featureData.properties.geometry_id) feature.set("geometry_id", featureData.properties.geometry_id);
-      if (featureData.properties.updated_at) feature.set("updated_at", featureData.properties.updated_at);
-      if (featureData.properties.is_new) feature.set("is_new", featureData.properties.is_new);
-      if (featureData.properties.is_modified) feature.set("is_modified", featureData.properties.is_modified);
-      if (featureData.properties.replaces_geometry_id) feature.set("replaces_geometry_id", featureData.properties.replaces_geometry_id);
-      source.addFeature(feature);
-    });
+    if (!historyRef.current.undo(source)) return;
 
     // Clear selection
     if (selectRef.current) {
@@ -208,7 +141,7 @@ export default function usePolygonEditor({ mapRef, layerType }: UsePolygonEditor
     setSelection([]);
 
     // Update canUndo state
-    setCanUndo(historyRef.current.length > 0);
+    setCanUndo(historyRef.current.canUndo);
 
     message.success("Undo successful");
   }, []);
@@ -216,8 +149,8 @@ export default function usePolygonEditor({ mapRef, layerType }: UsePolygonEditor
   const dropUnfinishedDrawStep = useCallback(() => {
     if (!drawUndoPendingRef.current) return;
     drawUndoPendingRef.current = false;
-    historyRef.current.pop();
-    setCanUndo(historyRef.current.length > 0);
+    historyRef.current.drop();
+    setCanUndo(historyRef.current.canUndo);
   }, []);
 
   /**
@@ -507,7 +440,7 @@ export default function usePolygonEditor({ mapRef, layerType }: UsePolygonEditor
     updateSelectionRef.current = null;
 
     // Clear history (fresh start for next editing session)
-    historyRef.current = [];
+    historyRef.current.clear();
     setCanUndo(false);
 
     // Keep overlay for now; page unmount clears it. Clear selection/draw flags
@@ -899,7 +832,7 @@ export default function usePolygonEditor({ mapRef, layerType }: UsePolygonEditor
     if (selectRef.current) selectRef.current.getFeatures().clear();
     setSelection([]);
     // A cleared editor starts over: undo must not bring back what was removed here.
-    historyRef.current = [];
+    historyRef.current.clear();
     setCanUndo(false);
   }, []);
 
