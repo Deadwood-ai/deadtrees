@@ -1,9 +1,10 @@
 """Inputs of the stages and audit checks that run from stored outputs (date estimate,
 georeferencing check, dataset evaluation, prediction quality)."""
 
+import logging
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator, TypeVar
 
 import httpx
 import rasterio
@@ -18,6 +19,7 @@ from shared.settings import settings
 
 from .ssh import pull_file_from_storage_server
 
+T = TypeVar('T')
 NO_ORTHO_HASH = 'dataset has no ortho with a sha256; run the ortho stage first'
 
 
@@ -42,7 +44,12 @@ def local_cog(cog: Cog, temp_dir: Path, token: str, dataset_id: int, ctx: LogCon
 	return local
 
 
-STREAM_ENV = dict(GDAL_DISABLE_READDIR_ON_OPEN='EMPTY_DIR', GDAL_HTTP_TIMEOUT='60', GDAL_HTTP_MAX_RETRY='2')
+STREAM_ENV = dict(
+	GDAL_DISABLE_READDIR_ON_OPEN='EMPTY_DIR',
+	GDAL_HTTP_TIMEOUT='60',
+	GDAL_HTTP_MAX_RETRY='2',
+	GDAL_HTTP_RETRY_DELAY='2',  # GDAL's 30 s is longer than most copies take
+)
 STREAMED = '<streamed COG>'  # stands in for the link in errors: a private COG's link carries a ticket
 
 
@@ -69,27 +76,55 @@ def cog_url(cog: Cog, token: str, dataset_id: int) -> str | None:
 
 
 @contextmanager
-def readable_cog(cog: Cog, temp_dir: Path, token: str, dataset_id: int, ctx: LogContext) -> Iterator[str]:
-	"""Where a check reads the COG from: its link, streamed with range requests, else (no link,
-	or the link does not open) a copy of the whole file. Errors raised while the streamed COG is
-	read name it without its link."""
-	url = cog_url(cog, token, dataset_id)
-	if url:
-		try:
-			with rasterio.Env(**STREAM_ENV), rasterio.open(url):
-				pass
-		except RasterioIOError:
-			logger.warning('The COG link did not open; copying the file instead', ctx)
-			url = None
-	if not url:
-		yield str(local_cog(cog, temp_dir, token, dataset_id, ctx))
-		return
+def _gdal_errors() -> Iterator[list[str]]:
+	"""The errors GDAL reports meanwhile. When a request for a COG's directory or tile index fails,
+	GDAL can read the tiles as no data; rasterio does not raise that, it only logs it (at INFO)."""
+	errors: list[str] = []
+	handler = logging.Handler()
+	handler.addFilter(lambda record: record.levelno == logging.INFO)  # its warnings announce a retry
+	handler.emit = lambda record: errors.append(record.getMessage())
+	loggers = [logging.getLogger(name) for name in ('rasterio._env', 'rasterio._err')]
+	before = [(log.level, log.propagate) for log in loggers]
+	for log in loggers:
+		log.addHandler(handler)
+		log.setLevel(logging.INFO)
+		log.propagate = False  # the messages carry the link
 	try:
-		yield url
-	except Exception as e:
-		if url not in str(e):
-			raise
-		raise RuntimeError(str(e).replace(url, STREAMED)) from None
+		yield errors
+	finally:
+		for log, (level, propagate) in zip(loggers, before):
+			log.removeHandler(handler)
+			log.setLevel(level)
+			log.propagate = propagate
+
+
+def read_stored_cog(
+	read: Callable[[str], T], cog: Cog, temp_dir: Path, token: str, dataset_id: int, ctx: LogContext
+) -> T:
+	"""read(source) of the COG: of the file this run's cog stage wrote, else of its link, streamed
+	with range requests, else (no link, no overviews to read instead of every tile, or a request
+	failed for good) of a copy of the whole file. A failed stream makes read run twice. Errors
+	raised while streaming name the COG without its link."""
+	url = None if (temp_dir / cog.cog_file_name).exists() else cog_url(cog, token, dataset_id)
+	if url:
+		with rasterio.Env(**STREAM_ENV), _gdal_errors() as failed:
+			try:
+				with rasterio.open(url) as src:
+					if not src.overviews(1):
+						raise RasterioIOError('it has no overviews')
+				result = read(url)
+				if not failed:
+					return result
+			except RasterioIOError as e:
+				failed.append(str(e))
+			except Exception as e:
+				if not failed:
+					if url not in str(e):
+						raise
+					raise RuntimeError(str(e).replace(url, STREAMED)) from None
+		reason = failed[0].replace(url, STREAMED)
+		logger.warning(f'The COG cannot be streamed; copying the file instead: {reason}', ctx)
+	return read(str(local_cog(cog, temp_dir, token, dataset_id, ctx)))
 
 
 def stored_cog(client, dataset_id: int) -> Cog:

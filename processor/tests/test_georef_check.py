@@ -603,7 +603,7 @@ def stage_without_db(monkeypatch):
 	monkeypatch.setattr(stage, 'login_verified', lambda *a: ('token', SimpleNamespace(id='processor')))
 	monkeypatch.setattr(stage, 'login', lambda *a: 'token')
 	monkeypatch.setattr(stage, '_fetch_inputs', lambda token, dataset_id: (None, None))
-	monkeypatch.setattr(stage, '_local_cog', lambda *a: 'cog.tif')
+	monkeypatch.setattr(stage, 'read_stored_cog', lambda read, *a: read('cog.tif'))
 	monkeypatch.setattr(stage, 'update_status', lambda token, **kw: calls.append(('status', kw)))
 	monkeypatch.setattr(stage, '_store', lambda token, task, row: calls.append(('store', row)))
 	monkeypatch.setattr(

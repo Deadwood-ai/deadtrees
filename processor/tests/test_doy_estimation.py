@@ -296,7 +296,7 @@ def test_unsampleable_ortho_is_skipped_and_marked_done(monkeypatch, tmp_path):
 	dataset = SimpleNamespace(aquisition_year=2024, aquisition_month=6, aquisition_day=None)
 	ortho = SimpleNamespace(bbox=SimpleNamespace(left=7.8, right=7.81, bottom=48.0, top=48.01))
 	monkeypatch.setattr(stage, '_fetch_inputs', lambda token, dataset_id: (dataset, ortho, None, None, None))
-	monkeypatch.setattr(stage, '_local_cog', lambda *args: tmp_path / 'cog.tif')
+	monkeypatch.setattr(stage, 'read_stored_cog', lambda read, *args: read(str(tmp_path / 'cog.tif')))
 	stored, cleared, statuses = [], [], []
 	monkeypatch.setattr(stage, '_store', lambda *args: stored.append(args))
 	monkeypatch.setattr(stage, '_clear', lambda token, dataset_id: cleared.append(dataset_id))

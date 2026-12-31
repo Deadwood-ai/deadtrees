@@ -9,14 +9,13 @@ from shared.settings import settings
 from shared.status import update_status
 
 from .exceptions import AuthenticationError, DatasetError, ProcessingError
-from .utils.stored_inputs import local_cog as _local_cog
-from .utils.stored_inputs import stored_aoi
+from .utils.stored_inputs import read_stored_cog, stored_aoi
 
 
 def process_doy_estimation(task: QueueTask, token: str, temp_dir: Path):
 	"""Estimate the acquisition day of year.
 
-	Reads the dataset's COG (local from this run, else from storage), crops the
+	Reads the dataset's COG (local from this run, else streamed from storage), crops the
 	Sentinel-2 block cube of the flight year where the Sentinel pipeline has it,
 	runs the S2 or no-S2 model and stores the distribution in
 	v2_acquisition_date_estimates, replacing the previous estimate. The audit's
@@ -49,11 +48,11 @@ def process_doy_estimation(task: QueueTask, token: str, temp_dir: Path):
 			logger.warning('Dataset has no acquisition year; skipping date estimation', ctx())
 			_clear(token, task.dataset_id)
 		else:
-			cog_path = _local_cog(cog, Path(temp_dir), token, task.dataset_id, ctx())
 			b = ortho.bbox
-			try:
-				estimate = estimate_acquisition_date(
-					cog_path=str(cog_path),
+
+			def estimate_from(source: str):
+				return estimate_acquisition_date(
+					cog_path=source,
 					dataset_id=task.dataset_id,
 					lat=(b.bottom + b.top) / 2,
 					lon=(b.left + b.right) / 2,
@@ -64,6 +63,9 @@ def process_doy_estimation(task: QueueTask, token: str, temp_dir: Path):
 					bbox_4326=(b.left, b.bottom, b.right, b.top),
 					biome_name=biome_name,
 				)
+
+			try:
+				estimate = read_stored_cog(estimate_from, cog, Path(temp_dir), token, task.dataset_id, ctx())
 			except OrthoNotSampleable as e:
 				# like a missing year, an ortho the model cannot sample has no estimate;
 				# the optional date estimate must not fail an otherwise processed dataset

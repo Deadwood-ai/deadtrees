@@ -15,7 +15,7 @@ and nothing reads them.
 ## What it looks at
 
 The orthophoto alone, read from the stored COG (streamed with range requests, so private
-datasets work, `utils/stored_inputs.readable_cog`):
+datasets work, `utils/stored_inputs.read_stored_cog`):
 
 | Image | What |
 |---|---|

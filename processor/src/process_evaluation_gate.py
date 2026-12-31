@@ -1,5 +1,6 @@
 import tempfile
 import uuid
+from functools import partial
 from pathlib import Path, PurePosixPath
 
 from shared.db import login, login_verified, use_client
@@ -12,7 +13,7 @@ from shared.status import update_status
 
 from .exceptions import AuthenticationError, DatasetError, ProcessingError
 from .utils.ssh import StorageConnection
-from .utils.stored_inputs import ortho_sha256, readable_cog, stored_cog
+from .utils.stored_inputs import ortho_sha256, read_stored_cog, stored_cog
 
 
 def process_evaluation_gate(task: QueueTask, token: str, temp_dir: Path):
@@ -48,11 +49,10 @@ def process_evaluation_gate(task: QueueTask, token: str, temp_dir: Path):
 	try:
 		model = GateModel()
 		try:
-			with (
-				tempfile.TemporaryDirectory(prefix='evaluation-gate-', dir=temp_dir) as folder,
-				readable_cog(cog, Path(folder), token, task.dataset_id, ctx()) as source,
-			):
-				result = run_gate(source, model)
+			with tempfile.TemporaryDirectory(prefix='evaluation-gate-', dir=temp_dir) as folder:
+				result = read_stored_cog(
+					partial(run_gate, model=model), cog, Path(folder), token, task.dataset_id, ctx()
+				)
 			version, thresholds = model.version, model.thresholds
 		finally:
 			del model  # the stage's reference to CLIP; a failure's traceback may still hold one
