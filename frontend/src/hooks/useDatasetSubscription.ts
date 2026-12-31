@@ -89,7 +89,7 @@ export function useDatasetSubscription() {
               showProcessingErrorNotification(datasetInfo.file_name || "Dataset", statusData.dataset_id);
             }
 
-            // Only update global datasets and authors when processing is complete
+            // Only update global datasets and home stats (author names) when processing is complete
             if (isNowProcessingComplete) {
               await queryClient.invalidateQueries({
                 queryKey: ["datasets"],
@@ -98,7 +98,7 @@ export function useDatasetSubscription() {
                 queryKey: ["public-datasets"],
               });
               await queryClient.invalidateQueries({
-                queryKey: ["authors"],
+                queryKey: ["home-stats"],
               });
             }
           } catch (error) {

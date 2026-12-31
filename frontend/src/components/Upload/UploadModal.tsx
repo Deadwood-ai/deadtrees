@@ -8,7 +8,6 @@ import {
   Modal,
   Alert,
   Input,
-  Select,
   Tooltip,
   Checkbox,
   Typography,
@@ -22,7 +21,6 @@ import { useResumableUpload } from "../../hooks/useResumableUpload";
 import PickerWithType from "./PickerWithType";
 import type { UploadMetadata } from "../../api/uploadOrtho";
 import { processingStepsFor } from "../../utils/uploadProcessingSteps";
-import { useData } from "../../hooks/useDataProvider";
 import { findDuplicateUpload } from "../../api/duplicateUpload";
 import VisibilityChoice from "../DatasetAccess/VisibilityChoice";
 import { useAuth } from "../../hooks/useAuthProvider";
@@ -35,6 +33,7 @@ import {
   validateZipUpload,
 } from "../../utils/fileValidation";
 import AdditionalInformationFormItem from "../AdditionalInformationFormItem";
+import AuthorSelect from "../AuthorSelect";
 
 import { RcFile } from "antd/es/upload";
 import type { Dayjs } from "dayjs";
@@ -117,9 +116,6 @@ const UploadModal: React.FC<UploadModalProps> = ({ isVisible, onClose, uploadKey
   const { fileList, onFileChange, beforeUpload } = useFileUpload();
 
   const [pickerType, setPickerType] = useState(pickerTypeOptions[0]);
-
-  const { authors } = useData();
-  // console.log("authors in upload modal", authors);
 
   const [uploadValidationError, setUploadValidationError] = useState<React.ReactNode>(null);
   const [uploadValidationWarnings, setUploadValidationWarnings] = useState<string[]>([]);
@@ -318,22 +314,7 @@ const UploadModal: React.FC<UploadModalProps> = ({ isVisible, onClose, uploadKey
               }
               name="author"
             >
-              {authors?.at(0)?.label ? (
-                <Select
-                  data-testid="contributor-upload-author-select"
-                  mode="tags"
-                  style={{ width: "100%" }}
-                  options={authors}
-                  placeholder="Enter author names separately (e.g. 'John Smith')"
-                />
-              ) : (
-                <Select
-                  data-testid="contributor-upload-author-select"
-                  mode="tags"
-                  style={{ width: "100%" }}
-                  placeholder="Enter authors (one author per entry)"
-                />
-              )}
+              <AuthorSelect data-testid="contributor-upload-author-select" />
             </Form.Item>
 
             <Form.Item

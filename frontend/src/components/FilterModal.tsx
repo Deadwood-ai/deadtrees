@@ -2,7 +2,7 @@ import { useMemo, type ReactNode } from "react";
 import { Modal, Checkbox, Select, Slider, Button, DatePicker } from "antd";
 import dayjs from "dayjs";
 import { IBiome, IDataAccess, type IDatasetArchiveItem } from "../types/dataset";
-import { useData } from "../hooks/useDataProvider";
+import { useAuthors } from "../hooks/useDatasets";
 import { getBiomeEmoji } from "../utils/biomeDisplay";
 import { matchesSearchText } from "../utils/archiveTextSearch";
 import {
@@ -50,7 +50,7 @@ function Section({ label, children }: { label: string; children: ReactNode }) {
 }
 
 const FilterModal: React.FC<FilterModalProps> = ({ isVisible, onClose, filters, onChange, data }) => {
-  const { authors } = useData();
+  const { data: authors } = useAuthors();
   const currentYear = new Date().getFullYear();
   const set = (patch: Partial<ArchiveFilters>) => onChange({ ...filters, ...patch });
 

@@ -44,9 +44,9 @@ export function useUpdateDatasetMetadata() {
         queryKey: ["userDatasets", user?.id],
       });
 
-      // Also invalidate authors list in case new authors were added
+      // Also refresh the author suggestions, which come with the home stats, in case new authors were added
       queryClient.invalidateQueries({
-        queryKey: ["authors"],
+        queryKey: ["home-stats"],
       });
     },
     onError: (error) => {
