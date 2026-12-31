@@ -83,7 +83,6 @@ class DeadwoodInference:
 			lambda: image_reprojector(input_tif, min_res=DEADWOOD_MINIMUM_INFERENCE_RESOLUTION),
 			tile_size=1024,
 			padding=256,
-			skip_nodata_tiles=True,
 		)
 		vrt_src = dataset.image_src
 
