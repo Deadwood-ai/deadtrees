@@ -29,7 +29,7 @@ import torch.nn.functional as F
 from rasterio.enums import Resampling
 from rasterio.features import shapes
 from safetensors import safe_open
-from shapely.geometry import MultiPolygon, Polygon, shape
+from shapely.geometry import LineString, MultiPolygon, Polygon, shape
 from shapely.ops import unary_union
 from transformers import SegformerConfig, SegformerForSemanticSegmentation
 
@@ -60,6 +60,8 @@ INFERENCE_RESOLUTION_M = 0.10
 # mirror config/evaluation/full_ortho_b1_50epoch_production.yml so the AOI shape
 # matches the output evaluated against expert annotations.
 POLYGON_OPENING_RADIUS_M = 5.0
+# Outline edges per piece in _erode; 3 to 8 are equally fast.
+ERODE_PIECE_EDGES = 4
 NEGATIVE_BUFFER_M = -1.5
 SIMPLIFY_TOLERANCE_M = 5.0
 CHAIKIN_ITERATIONS = 1
@@ -171,6 +173,24 @@ def _solid(geometry):
 	return Polygon(max(parts, key=lambda part: part.area).exterior) if parts else Polygon()
 
 
+def _erode(geometry, radius: float):
+	"""``geometry.buffer(-radius)``, computed as the geometry minus its buffered outline.
+
+	A mask outline has a corner every few pixels, and each draws an arc of ``radius`` that
+	crosses the arcs of all its neighbours. GEOS resolves those crossings for a whole ring at
+	once, which took minutes to hours; buffering short pieces of the ring and joining them
+	gives the same outline in time that grows with its length (DT-1706)."""
+	pieces = []
+	for ring in shapely.get_rings(shapely.get_parts(geometry)):
+		coords = shapely.get_coordinates(ring)
+		pieces += [
+			LineString(coords[start : start + ERODE_PIECE_EDGES + 1])
+			for start in range(0, len(coords) - 1, ERODE_PIECE_EDGES)
+		]
+	# 16 segments per quarter circle is what geometry.buffer uses.
+	return geometry.difference(shapely.union_all(shapely.buffer(pieces, radius, quad_segs=16)))
+
+
 def cleanup_aoi_polygon(polygons: list[Polygon], version: AoiModelVersion) -> list[Polygon]:
 	"""Merge per-tile polygons into the cleaned production AOI parts.
 
@@ -191,7 +211,7 @@ def cleanup_aoi_polygon(polygons: list[Polygon], version: AoiModelVersion) -> li
 			[Polygon(part.exterior) for part in shapely.get_parts(geometry) if isinstance(part, Polygon)]
 		)
 	if POLYGON_OPENING_RADIUS_M > 0:
-		opened = geometry.buffer(-POLYGON_OPENING_RADIUS_M).buffer(POLYGON_OPENING_RADIUS_M)
+		opened = _erode(geometry, POLYGON_OPENING_RADIUS_M).buffer(POLYGON_OPENING_RADIUS_M)
 		if not opened.is_empty:
 			geometry = opened
 	if NEGATIVE_BUFFER_M != 0:
