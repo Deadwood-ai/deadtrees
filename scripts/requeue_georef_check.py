@@ -4,7 +4,7 @@ Queue the georeferencing check (georef_check_v2) for datasets that need it.
 
 The stage reads the stored COG and AOI, so it runs on its own (no geotiff) and
 is queued at the lowest priority behind real uploads. A rerun replaces the check;
-the Audit Review computes its output (audit.georef_output_v1) from the stored row,
+a trigger works its Audit Review output out from the new row (audit.georef_output_v1),
 and a georeferencing status that needs review shows up in its Pending audit reviews.
 A reviewer's answer is kept: it is stored apart from the check and does not go stale.
 

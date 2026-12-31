@@ -162,9 +162,13 @@ row per dataset, replaced on rerun. It is the record; the stage writes no audit 
 ## How it reaches auditors
 
 `audit.georef_output_v1(v2_georef_checks)` turns the stored check into the Audit Review's
-output (`audit.dataset_outcomes`, `docs/audit-checks.md`), computed when it is read, so a
-rerun of the stage or a new rule shows at once. It reads only each reference's raw numbers,
-not the processor's call, flags or votes (those hold the coverage, holdout and 15 m tests).
+output (`audit.dataset_outcomes`, `docs/audit-checks.md`). It reads only each reference's raw
+numbers, not the processor's call, flags or votes (those hold the coverage, holdout and 15 m
+tests). A trigger stores the output in the row's `audit_output` whenever a check is stored, so
+a rerun of the stage shows at once and the Audit Review list need not read the evidence of
+every dataset (DT-1709). The column never needs writing, except after a change of the
+function: the migration that changes the rules also sets it again for every row, as
+`20261231163001_backfill_georef_output.sql` did, without its `audit_output is null` conditions.
 A reference counts when it has at least 100 inliers, at least 50% of its matches agree with
 the fit, its inliers lie in at least 4 of 16 grid cells, and it measured a p90. The
 thresholds sit in one `rules` row at the top of the function (DT-1616).
