@@ -57,8 +57,8 @@ def test_processing_status_shows_the_share_prepared(tmp_path):
 
 
 def test_the_export_reports_every_page_against_the_total_of_all_labels(tmp_path, monkeypatch):
-	deadwood = [{'id': i, 'label_id': 10, 'created_at': AT, 'geometry': SQUARE, 'properties': {}} for i in range(1, 2501)]
-	forest = [{'id': i, 'label_id': 11, 'created_at': AT, 'geometry': SQUARE, 'properties': {}} for i in range(1, 501)]
+	deadwood = [{'id': i, 'label_id': 10, 'updated_at': AT, 'geometry': SQUARE, 'properties': {}} for i in range(1, 2501)]
+	forest = [{'id': i, 'label_id': 11, 'updated_at': AT, 'geometry': SQUARE, 'properties': {}} for i in range(1, 501)]
 	tables = {settings.deadwood_geometries_table: deadwood, settings.forest_cover_geometries_table: forest}
 
 	@contextmanager

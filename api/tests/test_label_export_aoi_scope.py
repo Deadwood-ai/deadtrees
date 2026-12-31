@@ -8,6 +8,8 @@ import re
 
 import fiona
 import geopandas as gpd
+from shapely import set_srid, to_wkb
+from shapely.geometry import shape
 
 from api.src.download import downloads
 from api.src.download.jobs import ExportKind, JobState, Manifest, PreparedFileJob
@@ -18,44 +20,54 @@ SQUARE = {'type': 'Polygon', 'coordinates': [[[8, 48], [8.1, 48], [8.1, 48.1], [
 
 
 class FakeQuery:
-	"""Applies `eq` filters, the paging of shared.pagination, `order` and `range` to in-memory rows
-	and counts them; other calls pass through."""
+	"""Applies the filters, order and limit of a PostgREST query to in-memory rows, geometry as WKB
+	hex where the select casts it to text, and counts the rows; other calls pass through."""
 
 	def __init__(self, rows):
 		self.rows = rows
+		self.columns = ''
 		self.filters = []
-		self.after = None
 		self.ordering = []
-		self.offset = 0
 		self.row_limit = None
 
-	def select(self, *_, **__):
+	def select(self, columns='*', **__):
+		self.columns = columns
+		return self
+
+	def _where(self, matches):
+		self.filters.append(matches)
 		return self
 
 	def eq(self, column, value):
-		self.filters.append((column, value))
-		return self
+		assert value is not None, 'PostgREST has no eq.null, only is.null'
+		return self._where(lambda row: row.get(column) == value)
+
+	def gt(self, column, value):
+		return self._where(lambda row: row[column] is not None and row[column] > value)
+
+	def gte(self, column, value):
+		return self._where(lambda row: row[column] is not None and row[column] >= value)
+
+	def lte(self, column, value):
+		return self._where(lambda row: row[column] is not None and row[column] <= value)
+
+	def is_(self, column, value):
+		assert value == 'null'
+		return self._where(lambda row: row[column] is None)
 
 	@property
 	def not_(self):
-		return self
-
-	def is_(self, *_):
-		return self
+		# the one negated filter of the export: the soft-deleted rows
+		return SimpleNamespace(is_=lambda column, _: self._where(lambda row: row.get(column) is not True))
 
 	def or_(self, expression):
-		# the one shape shared.pagination.iter_pages_by_creation sends
-		at, same, row_id = re.fullmatch(r'created_at\.gt\."(.+)",and\(created_at\.eq\."(.+)",id\.gt\.(\d+)\)', expression).groups()
+		# the one shape shared.pagination.iter_pages_by_update sends
+		at, same, row_id = re.fullmatch(r'updated_at\.gt\."(.+)",and\(updated_at\.eq\."(.+)",id\.gt\.(\d+)\)', expression).groups()
 		assert at == same
-		self.after = (at, int(row_id))
-		return self
+		return self._where(lambda row: row['updated_at'] is not None and (row['updated_at'], row['id']) > (at, int(row_id)))
 
 	def order(self, column):
 		self.ordering.append(column)
-		return self
-
-	def range(self, start, end):
-		self.offset, self.row_limit = start, end - start + 1
 		return self
 
 	def limit(self, count):
@@ -63,14 +75,11 @@ class FakeQuery:
 		return self
 
 	def execute(self):
-		matching = [row for row in self.rows if all(row.get(col) == val for col, val in self.filters)]
-		rows = sorted(matching, key=lambda row: [row[column] for column in self.ordering])
-		if self.after:
-			rows = [row for row in rows if (row['created_at'], row['id']) > self.after]
-		rows = rows[self.offset :]
-		if self.row_limit is not None:
-			rows = rows[: self.row_limit]
-		return SimpleNamespace(data=rows, count=len(matching))
+		matching = [row for row in self.rows if all(matches(row) for matches in self.filters)]
+		rows = sorted(matching, key=lambda row: [(row[column] is None, row[column] or 0) for column in self.ordering])
+		if 'geometry::text' in self.columns:
+			rows = [{**row, 'geometry': to_wkb(set_srid(shape(row['geometry']), 4326), hex=True, include_srid=True)} for row in rows[: self.row_limit]]
+		return SimpleNamespace(data=rows[: self.row_limit], count=len(matching))
 
 
 class FakeClient:
@@ -84,7 +93,7 @@ class FakeClient:
 def _export(tmp_path, monkeypatch, label_aoi_id):
 	tables = {
 		settings.deadwood_geometries_table: [
-			{'id': 1, 'label_id': 10, 'created_at': '2026-12-15T12:00:00+00:00', 'geometry': SQUARE, 'properties': {}},
+			{'id': 1, 'label_id': 10, 'updated_at': '2026-12-15T12:00:00+00:00', 'geometry': SQUARE, 'properties': {}},
 		],
 		settings.aois_table: [
 			{'id': 100, 'dataset_id': 1, 'geometry': SQUARE, 'notes': 'own aoi', 'image_quality': 1},
