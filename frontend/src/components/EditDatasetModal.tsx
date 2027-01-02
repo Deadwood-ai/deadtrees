@@ -1,9 +1,9 @@
 import { useState, useEffect } from "react";
-import { Modal, Form, Input, Select, Radio, Button, Space, message, Tooltip } from "antd";
+import { Modal, Form, Input, Radio, Button, Space, message, Tooltip } from "antd";
 import { InfoCircleOutlined } from "@ant-design/icons";
 
 import { useUpdateDatasetMetadata, UpdateDatasetMetadataPayload } from "../hooks/useUpdateDatasetMetadata";
-import { useData } from "../hooks/useDataProvider";
+import AuthorSelect from "./AuthorSelect";
 import PickerWithType from "./Upload/PickerWithType";
 import dayjs, { Dayjs } from "dayjs";
 import AdditionalInformationFormItem from "./AdditionalInformationFormItem";
@@ -40,7 +40,6 @@ const EditDatasetModal: React.FC<EditDatasetModalProps> = ({ visible, onClose, d
   const pickerTypeOptions = ["Year/Month/Day", "Year/Month", "Year"];
 
   const { mutateAsync: updateMetadata, isPending } = useUpdateDatasetMetadata();
-  const { authors: authorOptions } = useData();
 
   // Initialize form with dataset data when modal opens
   useEffect(() => {
@@ -163,16 +162,7 @@ const EditDatasetModal: React.FC<EditDatasetModalProps> = ({ visible, onClose, d
             },
           ]}
         >
-          {authorOptions?.at(0)?.label ? (
-            <Select
-              mode="tags"
-              style={{ width: "100%" }}
-              options={authorOptions}
-              placeholder="Enter author names separately (e.g. 'John Smith')"
-            />
-          ) : (
-            <Select mode="tags" style={{ width: "100%" }} placeholder="Enter authors (one author per entry)" />
-          )}
+          <AuthorSelect />
         </Form.Item>
 
         <Form.Item

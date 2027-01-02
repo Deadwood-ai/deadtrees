@@ -91,6 +91,41 @@ test.describe("contributor local e2e", () => {
     await expect(modal.getByText("Add Labels / Annotations (Optional)")).toHaveCount(0);
   });
 
+  test("author names load with the upload form, never the dataset archive", async ({ page }) => {
+    await installAuthenticatedContributor(page);
+    const requested: string[] = [];
+    let sendNames = () => {};
+    const namesReleased = new Promise<void>((resolve) => (sendNames = resolve));
+    page.on("request", (request) => {
+      if (request.url().startsWith(`${localSupabaseUrl}/rest/v1/`)) {
+        requested.push(new URL(request.url()).pathname.split("/").pop() ?? "");
+      }
+    });
+    await page.route(`${localSupabaseUrl}/rest/v1/public_home_stats*`, async (route) => {
+      await namesReleased;
+      await route.fulfill({ json: [{ contributor_names: ["Ada Lovelace", "Grace Hopper"] }] });
+    });
+
+    await page.goto("/profile");
+    await expect(page.getByTestId("journey-getting-started")).toBeVisible();
+    expect(requested).not.toContain("public_home_stats");
+
+    await page.getByRole("button", { name: "Upload Data" }).click();
+    const authors = page.getByTestId("contributor-upload-author-select");
+    const input = authors.locator("input");
+    await input.click();
+    await expect(page.getByRole("status", { name: "Loading author suggestions" })).toBeVisible();
+    // Typing works before the names arrive, and survives their arrival.
+    await addUploadAuthor(page, "New Person");
+    await input.pressSequentially("Ada");
+    sendNames();
+    await page.locator(".ant-select-item-option", { hasText: "Ada Lovelace" }).click();
+    await expect(authors.locator(".ant-select-selection-item")).toHaveText(["New Person", "Ada Lovelace"]);
+
+    expect(requested.filter((table) => table === "public_home_stats")).toHaveLength(1);
+    expect(requested).not.toContain("public_dataset_archive_items");
+  });
+
   test("ZIP validation explains a broken index before upload and clears after a valid selection", async ({ page }) => {
     await installAuthenticatedContributor(page);
     let uploadRequests = 0;

@@ -1,5 +1,5 @@
 import { Button, Collapse, Tabs, Tag, Skeleton } from "antd";
-import { TableSkeleton } from "../components/SectionStates";
+import { InlineLoadError, TableSkeleton } from "../components/SectionStates";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowLeftOutlined,
@@ -14,7 +14,7 @@ import { usePublications } from "../hooks/usePublications";
 import { ReactNode, useMemo } from "react";
 import LogoBannerBand from "../components/Home/LogoBanner";
 import RelatedServices from "../components/About/RelatedServices";
-import { useData } from "../hooks/useDataProvider";
+import { useHomeStats } from "../hooks/useHomeReadModels";
 import ReactPlayer from "../components/ReactPlayerCompat";
 import CitationText from "../components/Citation/CitationText";
 import { AERIALSTAMP_CITATION, AERIALSTAMP_REPO } from "../data/citations";
@@ -111,14 +111,8 @@ export default function About() {
     isLoading: isLoadingPresentations,
     isError: presentationsFailed,
   } = usePresentations();
-  const { authors } = useData();
-  const contributorNames = useMemo(
-    () =>
-      (authors || [])
-        .map((author) => author.label)
-        .sort((a, b) => a.localeCompare(b)),
-    [authors],
-  );
+  const { data: stats, isError: contributorsFailed, refetch: refetchContributors } = useHomeStats();
+  const contributorNames = stats?.contributor_names ?? [];
 
   const bibtexPreprint = String.raw`@article{mosig2026deadtrees,
 title = {deadtrees.earth - An open-access and interactive database for centimeter-scale aerial imagery to uncover global tree mortality dynamics},
@@ -330,6 +324,11 @@ abstract = {Excessive tree mortality is a global concern and remains poorly unde
                     <div className="text-left text-sm leading-relaxed text-gray-600">
                       {contributorNames.length > 0 ? (
                         contributorNames.join(", ")
+                      ) : contributorsFailed ? (
+                        <InlineLoadError
+                          message="Contributors couldn’t load."
+                          onRetry={() => refetchContributors()}
+                        />
                       ) : (
                         <Skeleton active title={false} paragraph={{ rows: 2 }} />
                       )}
