@@ -12,8 +12,7 @@ from shared.status import update_status
 from .exceptions import AuthenticationError, DatasetError, ProcessingError
 from .georef_check.references import ReferencesUnavailable
 from .georef_check.versions import CheckVersion
-from .utils.stored_inputs import local_cog as _local_cog
-from .utils.stored_inputs import stored_aoi
+from .utils.stored_inputs import read_stored_cog, stored_aoi
 
 # When a reference provider is unavailable the check is not stored but queued again,
 # after these waits; after the last one it is stored as unavailable.
@@ -56,9 +55,10 @@ def process_georef_check(version: CheckVersion, task: QueueTask, token: str, tem
 
 	update_status(token, dataset_id=task.dataset_id, current_status=StatusEnum.georef_check, is_georef_check_done=False)
 	try:
-		cog_path = _local_cog(cog, Path(temp_dir), token, task.dataset_id, ctx())
 		try:
-			check = run_georef_check(version, str(cog_path), aoi)
+			check = read_stored_cog(
+				lambda source: run_georef_check(version, source, aoi), cog, Path(temp_dir), token, task.dataset_id, ctx()
+			)
 		except ReferencesUnavailable as e:
 			token = login(settings.PROCESSOR_USERNAME, settings.PROCESSOR_PASSWORD)
 			if task.attempt < len(RETRY_DELAYS):
