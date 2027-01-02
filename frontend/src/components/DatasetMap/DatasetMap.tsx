@@ -2,13 +2,14 @@ import { useEffect, useRef, useCallback, useState, memo } from "react";
 // Aliased so that `Map` keeps referring to the built-in Map in this module.
 import { Map as OLMap, View } from "ol";
 import type MapBrowserEvent from "ol/MapBrowserEvent";
+import type BaseEvent from "ol/events/Event";
 import { defaults as defaultInteractions } from "ol/interaction";
 import VectorLayer from "ol/layer/Vector";
 import VectorSource from "ol/source/Vector";
 import Feature from "ol/Feature";
 import type { FeatureLike } from "ol/Feature";
-import type { SelectEvent } from "ol/interaction/Select";
 import "ol/ol.css";
+import type Point from "ol/geom/Point";
 import { fromExtent } from "ol/geom/Polygon.js";
 import { createEmpty, extend, isEmpty, type Extent } from "ol/extent";
 import { transformExtent } from "ol/proj";
@@ -25,12 +26,12 @@ import Fill from "ol/style/Fill";
 import Stroke from "ol/style/Stroke";
 import Circle from "ol/style/Circle";
 import Overlay from "ol/Overlay";
-import Select from "ol/interaction/Select.js";
 import { useDatasetMap } from "../../hooks/useDatasetMapProvider";
 import "./tooltip.css";
 import { useDatasetDetailsMap } from "../../hooks/useDatasetDetailsMapProvider";
 import { palette } from "../../theme/palette";
 import { transitionDatasetFeatureHover } from "./datasetFeatureHover";
+import { createDatasetMarkerLayer, replaceFeatures, stackOrder, type DatasetMarker } from "./datasetMarkerLayer";
 import { renderDatasetTooltipContent } from "./datasetTooltipContent";
 
 export type DatasetMapColorMode = "quality" | "labels" | "year" | "timeline";
@@ -67,12 +68,15 @@ const createExtentStyle = (spec: DatasetVisualSpec): Style =>
     stroke: new Stroke({ color: spec.stroke, width: 1.5 }),
   });
 
-const createMarkerStyle = (spec: DatasetVisualSpec, hovered = false): Style =>
+const MARKER = { radius: 5, strokeWidth: 1.5, opacity: 0.7 };
+const HOVERED_MARKER = { radius: 8, strokeWidth: 2.5, opacity: 0.9 };
+
+const createMarkerStyle = (spec: DatasetVisualSpec, { radius, strokeWidth, opacity } = MARKER): Style =>
   new Style({
     image: new Circle({
-      radius: hovered ? 8 : 5,
-      fill: new Fill({ color: withAlpha(spec.marker, hovered ? 0.9 : 0.7) }),
-      stroke: new Stroke({ color: "#ffffff", width: hovered ? 2.5 : 1.5 }),
+      radius,
+      fill: new Fill({ color: withAlpha(spec.marker, opacity) }),
+      stroke: new Stroke({ color: "#ffffff", width: strokeWidth }),
     }),
   });
 
@@ -103,7 +107,7 @@ const getStyleBundle = (spec: DatasetVisualSpec): DatasetStyleBundle => {
       extent: createExtentStyle(spec),
       extentHover: createHoverExtentStyle(spec),
       marker: createMarkerStyle(spec),
-      markerHover: createMarkerStyle(spec, true),
+      markerHover: createMarkerStyle(spec, HOVERED_MARKER),
     };
     styleBundleCache.set(key, bundle);
   }
@@ -270,11 +274,43 @@ const buildTooltipTitle = (dataset: DatasetMapItem): string => {
   return `Dataset #${dataset.id}${suffix}`;
 };
 
+interface DatasetFeatures {
+  extent: Feature;
+  marker: DatasetMarker;
+}
+
+const createDatasetFeatures = (dataset: DatasetMapItem, colorMode: DatasetMapColorMode): DatasetFeatures | null => {
+  const bbox = dataset.bbox ? parseBBox(dataset.bbox) : null;
+  if (!bbox) return null;
+
+  const styles = getStyleBundle(getDatasetVisualSpec(dataset, colorMode));
+  const properties = {
+    id: dataset.id,
+    title: buildTooltipTitle(dataset),
+    date: formatAcquisitionDate(dataset),
+  };
+  const polygon = fromExtent(bbox);
+  polygon.transform("EPSG:4326", "EPSG:3857");
+  const extent = new Feature({
+    geometry: polygon,
+    ...properties,
+    baseStyle: styles.extent,
+    hoverStyle: styles.extentHover,
+  });
+  extent.setStyle(styles.extent);
+  const marker = new Feature<Point>({
+    geometry: polygon.getInteriorPoint(),
+    ...properties,
+    hoverStyle: styles.markerHover,
+  });
+  marker.setStyle(styles.marker);
+  return { extent, marker };
+};
+
 interface MapRef extends OLMap {
   moveEndListener?: () => void;
   pointerMoveListener?: (evt: MapBrowserEvent) => void;
-  selectOnClick?: Select;
-  selectListener?: (e: SelectEvent) => void;
+  pointerUpListener?: (evt: Event | BaseEvent) => void;
   tooltip?: Overlay;
 }
 
@@ -303,12 +339,23 @@ const DatasetMapOL = ({
   const navigate = useNavigate();
   const mapRef = useRef<MapRef | null>(null);
   const vectorLayerExtendRef = useRef<VectorLayer<VectorSource> | null>(null);
-  const vectorLayerMarkerRef = useRef<VectorLayer<VectorSource> | null>(null);
+  const markerLayerRef = useRef<ReturnType<typeof createDatasetMarkerLayer> | null>(null);
   const mapContainer = useRef<HTMLDivElement>(null);
   // Lets hover highlighting touch just the affected features instead of scanning
   // every feature on the map on each hover.
   const featuresByIdRef = useRef<Map<number, Feature[]>>(new Map());
+  // Sorting and filtering pass the same dataset objects again; their features are reused.
+  const featureCacheRef = useRef({ colorMode, features: new WeakMap<DatasetMapItem, DatasetFeatures | null>() });
   const hoveredFeatureIdRef = useRef<number | null>(null);
+  const showHover = useCallback((id: number | null) => {
+    if (id === hoveredFeatureIdRef.current) return;
+    hoveredFeatureIdRef.current = transitionDatasetFeatureHover(
+      featuresByIdRef.current,
+      hoveredFeatureIdRef.current,
+      id,
+    );
+    markerLayerRef.current?.highlight(id);
+  }, []);
   const { DatasetViewport, setDatasetViewport } = useDatasetMap();
   // Track previous trigger value to only zoom on explicit filter actions
   const prevZoomTriggerRef = useRef(filterZoomTrigger);
@@ -387,21 +434,19 @@ const DatasetMapOL = ({
       const vectorLayerExtend = new VectorLayer({
         source: vectorSourceExtend,
         minZoom: 9,
+        renderOrder: stackOrder,
         updateWhileAnimating: false,
         updateWhileInteracting: false,
       });
       vectorLayerExtendRef.current = vectorLayerExtend;
       map.addLayer(vectorLayerExtend);
 
-      const vectorSourceMarker = new VectorSource();
-      const vectorLayerMarker = new VectorLayer({
-        source: vectorSourceMarker,
-        maxZoom: 11,
-        updateWhileAnimating: false,
-        updateWhileInteracting: false,
+      const markerLayer = createDatasetMarkerLayer({
+        radius: MARKER.radius + MARKER.strokeWidth / 2,
+        highlightedRadius: HOVERED_MARKER.radius + HOVERED_MARKER.strokeWidth / 2,
       });
-      vectorLayerMarkerRef.current = vectorLayerMarker;
-      map.addLayer(vectorLayerMarker);
+      markerLayerRef.current = markerLayer;
+      for (const layer of markerLayer.layers) map.addLayer(layer);
       setMapLayersReady(true);
 
       const element = document.createElement("div");
@@ -435,27 +480,20 @@ const DatasetMapOL = ({
       mapRef.current!.moveEndListener = moveEndListener;
       mapRef.current!.tooltip = tooltip;
 
+      const findDatasetFeature = (evt: MapBrowserEvent): FeatureLike | null =>
+        markerLayer.markerAt(map, evt.pixel) ??
+        map.forEachFeatureAtPixel<FeatureLike>(evt.pixel, (feature) => feature, {
+          layerFilter: (layer) => layer === vectorLayerExtend,
+        }) ??
+        null;
+
       const pointerMoveListener = (evt: MapBrowserEvent) => {
         if (evt.dragging) return;
-        const pixel = map.getEventPixel(evt.originalEvent);
-
-        const hoveredFeature =
-          map.forEachFeatureAtPixel<FeatureLike>(
-            pixel,
-            (feature) => feature,
-            {
-              layerFilter: (layer) =>
-                layer === vectorLayerExtendRef.current || layer === vectorLayerMarkerRef.current,
-            },
-          ) ?? null;
+        const hoveredFeature = findDatasetFeature(evt);
 
         const nextHoveredId = hoveredFeature ? (hoveredFeature.get("id") as number) : null;
         const previousHoveredId = hoveredFeatureIdRef.current;
-        hoveredFeatureIdRef.current = transitionDatasetFeatureHover(
-          featuresByIdRef.current,
-          previousHoveredId,
-          nextHoveredId,
-        );
+        showHover(nextHoveredId);
         if (previousHoveredId !== nextHoveredId) {
           setHoveredItemRef.current(nextHoveredId);
         }
@@ -487,24 +525,14 @@ const DatasetMapOL = ({
       map.on("pointermove", pointerMoveListener);
       mapRef.current!.pointerMoveListener = pointerMoveListener;
 
-      const selectOnClick = new Select({
-        condition: (event) => event.type === "pointerup",
-        layers: [vectorLayerExtend, vectorLayerMarker],
-      });
-
-      map.addInteraction(selectOnClick);
-      const selectListener = (e: SelectEvent) => {
-        const selectedFeatures = e.selected;
-        if (selectedFeatures.length > 0) {
-          const feature = selectedFeatures[0];
-          const id = feature.get("id");
-          setNavigationSourceRef.current("dataset");
-          navigateRef.current(`/dataset/${id}`);
-        }
+      const pointerUpListener = (evt: Event | BaseEvent) => {
+        const id = findDatasetFeature(evt as MapBrowserEvent)?.get("id");
+        if (id === undefined) return;
+        setNavigationSourceRef.current("dataset");
+        navigateRef.current(`/dataset/${id}`);
       };
-      selectOnClick.on("select", selectListener);
-      mapRef.current!.selectOnClick = selectOnClick;
-      mapRef.current!.selectListener = selectListener;
+      map.addEventListener("pointerup", pointerUpListener);
+      mapRef.current!.pointerUpListener = pointerUpListener;
 
       requestAnimationFrame(() => {
         map.updateSize();
@@ -512,17 +540,14 @@ const DatasetMapOL = ({
 
       return () => {
         const mapWithRefs = map as MapRef;
-        if (mapWithRefs.selectOnClick && mapWithRefs.selectListener) {
-          mapWithRefs.selectOnClick.un("select", mapWithRefs.selectListener);
-          map.removeInteraction(mapWithRefs.selectOnClick);
-          mapWithRefs.selectOnClick.dispose();
-        }
-
         if (mapWithRefs.moveEndListener) {
           map.un("moveend", mapWithRefs.moveEndListener);
         }
         if (mapWithRefs.pointerMoveListener) {
           map.un("pointermove", mapWithRefs.pointerMoveListener);
+        }
+        if (mapWithRefs.pointerUpListener) {
+          map.removeEventListener("pointerup", mapWithRefs.pointerUpListener);
         }
 
         if (mapWithRefs.tooltip) {
@@ -534,7 +559,7 @@ const DatasetMapOL = ({
         map.removeLayer(basemapGroup);
         releaseLibertyBasemapGroup(basemapGroup);
 
-        for (const layer of [vectorLayerExtend, vectorLayerMarker]) {
+        for (const layer of [vectorLayerExtend, ...markerLayer.layers]) {
           map.removeLayer(layer);
           const source = layer.getSource();
           source?.clear();
@@ -553,7 +578,7 @@ const DatasetMapOL = ({
 
         mapRef.current = null;
         vectorLayerExtendRef.current = null;
-        vectorLayerMarkerRef.current = null;
+        markerLayerRef.current = null;
         setMapLayersReady(false);
       };
     }
@@ -563,60 +588,33 @@ const DatasetMapOL = ({
 
   useEffect(() => {
     // console.log("updating data", data.length);
-    if (mapLayersReady && vectorLayerExtendRef.current && vectorLayerMarkerRef.current && mapRef.current) {
+    if (mapLayersReady && vectorLayerExtendRef.current && markerLayerRef.current && mapRef.current) {
       const vectorSourceExtend = vectorLayerExtendRef.current.getSource();
-      const vectorSourceMarker = vectorLayerMarkerRef.current.getSource();
 
-      if (!vectorSourceExtend || !vectorSourceMarker) return;
+      if (!vectorSourceExtend) return;
 
-      vectorSourceExtend.clear();
-      vectorSourceMarker.clear();
-      // Features are rebuilt from scratch, so any previous hover highlight is gone
-      // with them.
-      featuresByIdRef.current = new Map();
-      hoveredFeatureIdRef.current = null;
-
-      data.forEach((dataset) => {
-        if (dataset.bbox) {
-          const parsedBBox = parseBBox(dataset.bbox);
-          if (parsedBBox) {
-            const visualSpec = getDatasetVisualSpec(dataset, colorMode);
-            const {
-              extent: extentStyle,
-              extentHover: extentHoverStyle,
-              marker: markerStyle,
-              markerHover: markerHoverStyle,
-            } = getStyleBundle(visualSpec);
-            const extentFeature = new Feature(fromExtent(parsedBBox).transform("EPSG:4326", "EPSG:3857"));
-            extentFeature.setProperties({
-              id: dataset.id,
-              title: buildTooltipTitle(dataset),
-              thumbnail_path: dataset.thumbnail_path,
-              date: formatAcquisitionDate(dataset),
-              baseStyle: extentStyle,
-              hoverStyle: extentHoverStyle,
-            });
-            extentFeature.setStyle(extentStyle);
-            vectorSourceExtend.addFeature(extentFeature);
-
-            const extentGeometry = extentFeature.getGeometry();
-            if (!extentGeometry) return;
-            const point = extentGeometry.getInteriorPoint();
-            const pointFeature = new Feature(point);
-            pointFeature.setProperties({
-              id: dataset.id,
-              title: buildTooltipTitle(dataset),
-              date: formatAcquisitionDate(dataset),
-              baseStyle: markerStyle,
-              hoverStyle: markerHoverStyle,
-            });
-            pointFeature.setStyle(markerStyle);
-            vectorSourceMarker.addFeature(pointFeature);
-
-            featuresByIdRef.current.set(dataset.id, [extentFeature, pointFeature]);
-          }
+      if (featureCacheRef.current.colorMode !== colorMode) {
+        featureCacheRef.current = { colorMode, features: new WeakMap() };
+      }
+      const cache = featureCacheRef.current.features;
+      const extents: Feature[] = [];
+      const markers: DatasetMarker[] = [];
+      for (const dataset of data) {
+        let features = cache.get(dataset);
+        if (features === undefined) {
+          features = createDatasetFeatures(dataset, colorMode);
+          cache.set(dataset, features);
         }
-      });
+        if (!features) continue;
+        extents.push(features.extent);
+        markers.push(features.marker);
+      }
+      // Reused features would keep the highlight; the hover effect below restores it.
+      showHover(null);
+      if (replaceFeatures(vectorSourceExtend, extents)) {
+        featuresByIdRef.current = new Map(extents.map((extent) => [extent.get("id"), [extent]]));
+        markerLayerRef.current.setMarkers(markers);
+      }
       // Only zoom when triggered by an explicit filter action (counter changed)
       if (filterZoomTrigger !== prevZoomTriggerRef.current) {
         prevZoomTriggerRef.current = filterZoomTrigger;
@@ -627,18 +625,14 @@ const DatasetMapOL = ({
         }
       }
     }
-  }, [data, filterZoomTrigger, colorMode, mapLayersReady, fitToExtent]);
+  }, [data, filterZoomTrigger, colorMode, mapLayersReady, fitToExtent, showHover]);
 
   // Handle feature highlighting separately. Only the features whose highlight
   // actually changed are restyled — restyling all of them made every hover redraw
   // the whole layer.
   useEffect(() => {
-    hoveredFeatureIdRef.current = transitionDatasetFeatureHover(
-      featuresByIdRef.current,
-      hoveredFeatureIdRef.current,
-      hoveredItem,
-    );
-  }, [hoveredItem, data, mapLayersReady]);
+    showHover(hoveredItem);
+  }, [hoveredItem, data, mapLayersReady, showHover]);
 
   // Update visible features after data changes and map is rendered
   useEffect(() => {
