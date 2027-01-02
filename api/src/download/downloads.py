@@ -3,18 +3,19 @@ import io
 import tempfile
 import json
 from pathlib import Path
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Set, Tuple, Union
 
 import geopandas as gpd
 import yaml
 import pandas as pd
+import shapely
 
 from shared.logging import UnifiedLogger
 from shared.settings import settings
 from shared.db import use_service_client
-from shared.pagination import fetch_all_rows, iter_pages_by_creation
+from shared.pagination import PAGE_SIZE, fetch_all_rows, iter_pages_by_update
 from shared.models import Label, Dataset, LicenseEnum, LabelDataEnum, LabelSourceEnum
 from shared.labels import get_model_preferences
 
@@ -354,8 +355,37 @@ def count_label_geometries(label: Label) -> int:
 	return response.count or 0
 
 
+# Geometry text (WKB as hex, 32 characters per vertex) held in memory: the size a page is kept to
+# and the size written to the file at once. Every write opens the file and commits, so one per
+# page was slow.
+GEOMETRY_BATCH_CHARS = 8 * 1024 * 1024
+
+
+def _geometry_chars(rows: List[Dict]) -> int:
+	return sum(len(row['geometry']) for row in rows)
+
+
+def _next_page_size(page: List[Dict]) -> int:
+	"""Fewer rows after a page of huge polygons: 1,000 polygons cut in blocks are 75 MB of text."""
+	return min(PAGE_SIZE, max(1, len(page) * GEOMETRY_BATCH_CHARS // _geometry_chars(page)))
+
+
+def _write_batches(pages: Iterable[List[Dict]], on_page: Callable[[int], None]) -> Iterator[List[Dict]]:
+	"""Group pages of geometry rows into batches of about GEOMETRY_BATCH_CHARS."""
+	batch, chars = [], 0
+	for page in pages:
+		batch += page
+		chars += _geometry_chars(page)
+		on_page(len(page))
+		if chars >= GEOMETRY_BATCH_CHARS:
+			yield batch
+			batch, chars = [], 0
+	if batch:
+		yield batch
+
+
 def label_to_geopackage(label_file, label: Label, on_page: Callable[[int], None] = lambda rows: None) -> io.BytesIO:
-	"""Convert a single label to GeoPackage format, calling ``on_page`` with the rows of each written page"""
+	"""Convert a single label to GeoPackage format, calling ``on_page`` with the rows of each page read"""
 	# Geometries of a label from the user's ExportScope (service client, see note above)
 	with use_service_client() as client:
 		geom_table = _geometries_table(label)
@@ -382,38 +412,35 @@ def label_to_geopackage(label_file, label: Label, on_page: Callable[[int], None]
 		layer_exists = layer_name in existing_layers
 		total_geometries = 0
 
-		# Stream each page to disk to keep memory bounded. Each page continues after the last
-		# row: with an offset in id order, Postgres walked the whole table's id index for the
-		# first pages of a large label and ran past the statement timeout (DT-1685).
-		pages = iter_pages_by_creation(
+		# Stream the pages to disk in batches to keep memory bounded. Each page continues after
+		# the last row: with an offset in id order, Postgres walked the whole table's id index for
+		# the first pages of a large label and ran past the statement timeout (DT-1685).
+		pages = iter_pages_by_update(
 			lambda: client.table(geom_table)
-			.select('*')
+			# As text a geometry is its WKB in hex. As JSON it is GeoJSON, slower to write and to parse.
+			.select('id,updated_at,properties,geometry::text')
 			.eq('label_id', label.id)
 			# Treat NULL as "not deleted" (IS NOT TRUE); the column has no NOT NULL constraint.
-			.not_.is_('is_deleted', 'true')
+			.not_.is_('is_deleted', 'true'),
+			_next_page_size,
 		)
-		for page in pages:
-			total_geometries += len(page)
+		for batch in _write_batches(pages, on_page):
+			total_geometries += len(batch)
 
-			features = []
-			for geom in page:
-				geom_properties = geom.get('properties', {}) or {}
-				features.append(
+			label_gdf = gpd.GeoDataFrame(
+				[
 					{
-						'type': 'Feature',
-						'geometry': geom['geometry'],
-						'properties': {
-							'source': label.label_source,
-							'type': label.label_type,
-							'quality': label.label_quality,
-							'label_id': label.id,
-							**geom_properties,
-						},
+						'geometry': geometry,
+						'source': label.label_source,
+						'type': label.label_type,
+						'quality': label.label_quality,
+						'label_id': label.id,
+						**(row['properties'] or {}),
 					}
-				)
-
-			label_gdf = gpd.GeoDataFrame.from_features(features)
-			label_gdf.set_crs('EPSG:4326', inplace=True)
+					for row, geometry in zip(batch, shapely.from_wkb([bytes.fromhex(row['geometry']) for row in batch]))
+				],
+				crs='EPSG:4326',
+			)
 
 			if layer_exists:
 				try:
@@ -430,10 +457,8 @@ def label_to_geopackage(label_file, label: Label, on_page: Callable[[int], None]
 			else:
 				label_gdf.to_file(label_file, driver='GPKG', layer=layer_name)
 				layer_exists = True
-			on_page(len(page))
 
-			if total_geometries % 10000 == 0:
-				logger.info(f'Fetched and wrote {total_geometries} geometries for label {label.id}')
+			logger.info(f'Fetched and wrote {total_geometries} geometries for label {label.id}')
 
 		if total_geometries == 0:
 			raise ValueError(f'No geometries found for label {label.id}')
