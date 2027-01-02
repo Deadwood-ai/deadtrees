@@ -1,3 +1,4 @@
+import asyncio
 import re
 from functools import partial
 from typing import Callable, Optional, List, Annotated
@@ -5,6 +6,7 @@ from enum import Enum
 from pathlib import Path
 import uuid
 from datetime import datetime, timedelta, timezone
+from weakref import WeakValueDictionary
 
 from fastapi import FastAPI, HTTPException, BackgroundTasks, Request, Response, Query, Depends
 from fastapi.responses import RedirectResponse
@@ -25,6 +27,7 @@ from api.src.download.downloads import (
 	read_export_scope,
 )
 from api.src.access.dataset_files import inside
+from api.src.download.build_process import run_in_build_process
 from api.src.download.delivery import export_url
 from api.src.download.jobs import ExportKind, JobState, JobStatus, Manifest, PreparedFileJob
 from api.src.download.keys import (
@@ -38,8 +41,8 @@ from api.src.download.keys import (
 from shared.db import use_client, use_service_client, verify_token
 from shared.logging import UnifiedLogger, SupabaseHandler, LogCategory, LogContext
 
-# first approach to implement a rate limit
-CONNECTED_IPS = {}
+# One lock per IP, kept only while a request of that IP holds or awaits it
+_ip_turns: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 DOWNLOAD_REQUESTS_PER_DAY = 100
 BUNDLE_JOB_ID = re.compile(r'[0-9a-f]{28}')  # 16-hex variant + 12-hex content version
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl='token')
@@ -69,21 +72,11 @@ async def rate_limiting(request: Request, call_next: Callable[[Request], Respons
 	# get the ip (behind host nginx, the peer is the proxy; see get_client_ip)
 	ip = get_client_ip(request) or 'unknown'
 
-	# check if the IP is currently downloading
-	if ip in CONNECTED_IPS:
-		raise HTTPException(status_code=429, detail='Rate limit exceeded. You can only download one file at a time.')
-
-	# set the ip
-	CONNECTED_IPS[ip] = True
-
-	# do the response
-	try:
-		response = await call_next(request)
-		return response
-	finally:
-		# in any case delete the ip again
-		if ip in CONNECTED_IPS:
-			del CONNECTED_IPS[ip]
+	# One request at a time per IP, so one client cannot take every request thread. Further
+	# requests of the IP (more tabs, a shared university address) wait for their turn.
+	turn = _ip_turns.setdefault(ip, asyncio.Lock())
+	async with turn:
+		return await call_next(request)
 
 
 # add the gzip middleware
@@ -134,7 +127,7 @@ def require_dataset_download(client, dataset: Dataset, kind: ExportKind) -> None
 		raise HTTPException(status_code=403, detail=DOWNLOAD_DENIED[kind])
 
 
-async def get_accessible_dataset(
+def get_accessible_dataset(
 	dataset_id: int,
 	token: str,
 	kind: ExportKind,
@@ -288,7 +281,7 @@ def _start_job(
 ) -> DownloadStatus:
 	"""Return a finished file, join a live build, or claim and schedule a new build."""
 	if job.status().state != JobState.COMPLETED and job.claim():
-		background_tasks.add_task(job.run, build, manifest)
+		background_tasks.add_task(run_in_build_process, job, build, manifest)
 		return _status_response(job, job_id, noun, user_id, JobStatus(JobState.PROCESSING))
 	return _status_response(job, job_id, noun, user_id)
 
@@ -307,7 +300,7 @@ def _redirect_to_file(job: PreparedFileJob, user_id: str, not_found_detail: str)
 # =============================================================================
 
 
-async def _dataset_bundle_job(
+def _dataset_bundle_job(
 	dataset_id: int,
 	token: str,
 	include_labels: bool,
@@ -315,7 +308,7 @@ async def _dataset_bundle_job(
 	use_original_filename: bool,
 ) -> tuple[PreparedFileJob, Dataset, Optional[dict], Optional[dict], Optional[ExportScope]]:
 	"""Check access and name the bundle after its variant and the content the user may read."""
-	dataset, ortho = await get_accessible_dataset(dataset_id=dataset_id, token=token, kind=ExportKind.DATASET)
+	dataset, ortho = get_accessible_dataset(dataset_id=dataset_id, token=token, kind=ExportKind.DATASET)
 	with use_client(token) as client:
 		metadata_response = client.table(settings.metadata_table).select('*').eq('dataset_id', dataset_id).execute()
 		labels = read_export_scope(client, dataset_id) if include_labels else None
@@ -328,7 +321,7 @@ async def _dataset_bundle_job(
 
 
 @download_app.get('/datasets/{dataset_id}/dataset.zip', response_model=DownloadStatus)
-async def download_dataset(
+def download_dataset(
 	dataset_id: str,
 	background_tasks: BackgroundTasks,
 	include_labels: bool = Query(True),
@@ -345,7 +338,7 @@ async def download_dataset(
 		endpoint='datasets/{dataset_id}/dataset.zip',
 		dataset_id=dataset_id_int,
 	)
-	job, dataset, ortho, metadata, labels = await _dataset_bundle_job(
+	job, dataset, ortho, metadata, labels = _dataset_bundle_job(
 		dataset_id_int, token, include_labels, include_parquet, use_original_filename
 	)
 	if not ortho:
@@ -353,24 +346,22 @@ async def download_dataset(
 	archive_file = archive_file_for(ortho)
 	record_download_request(user.id, [dataset_id_int], 'dataset')
 
-	def build(target: Path):
-		bundle_dataset(
-			str(target),
-			archive_file,
-			dataset=dataset,
-			ortho=ortho,
-			metadata=metadata,
-			include_parquet=include_parquet,
-			labels=labels,
-			use_original_filename=use_original_filename,
-		)
-
+	build = partial(
+		bundle_dataset,
+		archive_file_path=archive_file,
+		dataset=dataset,
+		ortho=ortho,
+		metadata=metadata,
+		include_parquet=include_parquet,
+		labels=labels,
+		use_original_filename=use_original_filename,
+	)
 	manifest = Manifest(ExportKind.DATASET, (dataset_id_int,))
 	return _start_job(job, background_tasks, build, manifest, str(dataset_id_int), 'Dataset bundle', user.id)
 
 
 @download_app.get('/datasets/{dataset_id}/status', response_model=DownloadStatus)
-async def check_download_status(
+def check_download_status(
 	dataset_id: str,
 	include_labels: bool = Query(True),
 	include_parquet: bool = Query(True),
@@ -385,12 +376,12 @@ async def check_download_status(
 		dataset_id=dataset_id_int,
 		count_towards_limit=False,
 	)
-	job, *_ = await _dataset_bundle_job(dataset_id_int, token, include_labels, include_parquet, use_original_filename)
+	job, *_ = _dataset_bundle_job(dataset_id_int, token, include_labels, include_parquet, use_original_filename)
 	return _status_response(job, str(dataset_id_int), 'Dataset bundle', user.id)
 
 
 @download_app.get('/datasets/{dataset_id}/download', response_class=RedirectResponse)
-async def download_dataset_file(
+def download_dataset_file(
 	dataset_id: str,
 	include_labels: bool = Query(True),
 	include_parquet: bool = Query(True),
@@ -404,7 +395,7 @@ async def download_dataset_file(
 		endpoint='datasets/{dataset_id}/download',
 		dataset_id=dataset_id_int,
 	)
-	job, *_ = await _dataset_bundle_job(dataset_id_int, token, include_labels, include_parquet, use_original_filename)
+	job, *_ = _dataset_bundle_job(dataset_id_int, token, include_labels, include_parquet, use_original_filename)
 	return _redirect_to_file(job, user.id, f'Download file for dataset <ID={dataset_id_int}> not found')
 
 
@@ -413,8 +404,8 @@ async def download_dataset_file(
 # =============================================================================
 
 
-async def _labels_job(dataset_id: int, token: str) -> tuple[PreparedFileJob, ExportScope]:
-	await get_accessible_dataset(dataset_id=dataset_id, token=token, kind=ExportKind.LABELS)
+def _labels_job(dataset_id: int, token: str) -> tuple[PreparedFileJob, ExportScope]:
+	get_accessible_dataset(dataset_id=dataset_id, token=token, kind=ExportKind.LABELS)
 	with use_client(token) as client:
 		scope = read_export_scope(client, dataset_id)
 	filename = get_labels_filename(dataset_id, labels_content_version(scope))
@@ -422,7 +413,7 @@ async def _labels_job(dataset_id: int, token: str) -> tuple[PreparedFileJob, Exp
 
 
 @download_app.get('/datasets/{dataset_id}/labels.gpkg', response_model=DownloadStatus)
-async def get_labels(
+def get_labels(
 	dataset_id: str,
 	background_tasks: BackgroundTasks,
 	token: Annotated[str, Depends(oauth2_scheme)] = '',
@@ -436,7 +427,7 @@ async def get_labels(
 		endpoint='datasets/{dataset_id}/labels.gpkg',
 		dataset_id=dataset_id_int,
 	)
-	job, scope = await _labels_job(dataset_id_int, token)
+	job, scope = _labels_job(dataset_id_int, token)
 	record_download_request(user.id, [dataset_id_int], 'labels')
 	build = partial(create_consolidated_geopackage, dataset_id_int, scope, progress=job.report_progress)
 	manifest = Manifest(ExportKind.LABELS, (dataset_id_int,))
@@ -444,7 +435,7 @@ async def get_labels(
 
 
 @download_app.get('/datasets/{dataset_id}/labels/status', response_model=DownloadStatus)
-async def check_labels_status(
+def check_labels_status(
 	dataset_id: str,
 	token: Annotated[str, Depends(oauth2_scheme)] = '',
 ):
@@ -456,12 +447,12 @@ async def check_labels_status(
 		dataset_id=dataset_id_int,
 		count_towards_limit=False,
 	)
-	job, _ = await _labels_job(dataset_id_int, token)
+	job, _ = _labels_job(dataset_id_int, token)
 	return _status_response(job, f'labels_{dataset_id_int}', 'Labels GeoPackage', user.id)
 
 
 @download_app.get('/datasets/{dataset_id}/labels/download', response_class=RedirectResponse)
-async def download_labels_file(
+def download_labels_file(
 	dataset_id: str,
 	token: Annotated[str, Depends(oauth2_scheme)] = '',
 ):
@@ -472,7 +463,7 @@ async def download_labels_file(
 		endpoint='datasets/{dataset_id}/labels/download',
 		dataset_id=dataset_id_int,
 	)
-	job, _ = await _labels_job(dataset_id_int, token)
+	job, _ = _labels_job(dataset_id_int, token)
 	return _redirect_to_file(job, user.id, f'Labels file for dataset <ID={dataset_id_int}> not found')
 
 
@@ -481,7 +472,7 @@ async def download_labels_file(
 # =============================================================================
 
 
-async def get_datasets_for_bundle(
+def get_datasets_for_bundle(
 	dataset_ids: List[int],
 	token: str,
 ) -> List[tuple]:
@@ -524,7 +515,7 @@ def _bundle_job(job_id: str) -> PreparedFileJob:
 
 
 @download_app.get('/bundle.zip', response_model=DownloadStatus)
-async def prepare_multi_bundle(
+def prepare_multi_bundle(
 	background_tasks: BackgroundTasks,
 	dataset_ids: str = Query(..., description="Comma-separated dataset IDs (e.g., '123,456,789')"),
 	include_labels: bool = Query(False, description="Include label GeoPackages"),
@@ -559,7 +550,7 @@ async def prepare_multi_bundle(
 
 	# Enforce per-dataset access and output checks for every request, including a
 	# cached bundle another user prepared, before recording or returning it.
-	datasets_info = await get_datasets_for_bundle(dataset_ids=id_list, token=token)
+	datasets_info = get_datasets_for_bundle(dataset_ids=id_list, token=token)
 	label_scopes = None
 	if include_labels:
 		with use_client(token) as client:
@@ -584,7 +575,7 @@ async def prepare_multi_bundle(
 
 
 @download_app.get('/bundle/status', response_model=DownloadStatus)
-async def check_bundle_status(
+def check_bundle_status(
 	job_id: str = Query(..., description="The job ID returned from /bundle.zip"),
 	token: Annotated[str, Depends(oauth2_scheme)] = '',
 ):
@@ -599,7 +590,7 @@ async def check_bundle_status(
 
 
 @download_app.get('/bundle/download', response_class=RedirectResponse)
-async def download_bundle_file(
+def download_bundle_file(
 	job_id: str = Query(..., description="The job ID returned from /bundle.zip"),
 	token: Annotated[str, Depends(oauth2_scheme)] = '',
 ):
