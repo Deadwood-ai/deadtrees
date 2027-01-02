@@ -20,6 +20,8 @@ import { Style, Fill, Stroke, Circle as CircleStyle } from "ol/style";
 import { toLonLat } from "ol/proj";
 import * as turf from "@turf/turf";
 import { message } from "antd";
+import { useQueryClient } from "@tanstack/react-query";
+import { polygonStatsChartQuery } from "../components/DeadwoodMap/polygonStatsChartQuery";
 import { palette } from "../theme/palette";
 import { usePolygonStats } from "./usePolygonStats";
 
@@ -83,6 +85,7 @@ export function usePolygonAnalysis(mapRef: React.MutableRefObject<Map | null>, m
   const areaKm2Ref = useRef<number>(0);
 
   const stats = usePolygonStats();
+  const queryClient = useQueryClient();
 
   // ---- overlay management ----
 
@@ -302,6 +305,7 @@ export function usePolygonAnalysis(mapRef: React.MutableRefObject<Map | null>, m
     map.addInteraction(draw);
     drawRef.current = draw;
     setIsDrawing(true);
+    void queryClient.prefetchQuery(polygonStatsChartQuery);
     message.info(
       "Tap or click on the map to draw a polygon. Double-click or use Done to finish.",
     );
@@ -314,6 +318,7 @@ export function usePolygonAnalysis(mapRef: React.MutableRefObject<Map | null>, m
     resetDrawingState,
     removeDrawInteraction,
     modelVersion,
+    queryClient,
   ]);
 
   const cancelDrawing = useCallback(() => {
