@@ -62,7 +62,8 @@ dataset needs none at all: once the evaluation excludes it, its other checks do 
 `audit.evaluation_gate_output_v1(v2_evaluation_gates, ortho_sha256)`,
 `audit.georef_output_v1(v2_georef_checks)` and
 `audit.acquisition_date_output_v1(v2_acquisition_date_estimates)` turn the processing
-stages' rows into outputs; every check keeps its v2 tables. Nothing in the audit changes
+stages' rows into outputs; every check keeps its v2 tables. The georeferencing output is
+stored with its check (`v2_georef_checks.audit_output`, set by a trigger). Nothing in the audit changes
 `v2_datasets`.
 
 ### Exclusion

@@ -104,6 +104,52 @@ def test_no_reference_imagery_is_said_and_needs_no_review(db):
 	assert georef_output(db, dataset) == ('no_reference', None, [])
 
 
+def test_the_stored_output_follows_the_check_whoever_writes_it(db):
+	"""v2_georef_checks.audit_output is always audit.georef_output_v1 of the row; no writer sets it."""
+	dataset = create_dataset(db, create_user(db))
+	stored = 'SELECT audit_output, audit_output = audit.georef_output_v1(c) FROM public.v2_georef_checks c WHERE dataset_id=%s'
+	made_up = {'audit_output': {'status': 'estimated', 'offset_m': 99}}
+	act_as(db, processor_user(db), PROCESSOR_EMAIL)
+	# a first check and a rerun, each bringing its own output: the row's is worked out all the same
+	for decision, level, p90, output in (
+		('uncertain', 'conflict', None, {'status': 'needs_review', 'offset_m': None}),
+		('good', 'strong', 2.7, {'status': 'estimated', 'offset_m': 2.7}),
+	):
+		check = check_json(dataset, decision, level, p90) | made_up
+		db.execute('SELECT public.store_georef_check(%s::jsonb)', (json.dumps(check),))
+		assert db.execute(stored, (dataset,)).fetchone() == (output, True)
+	# nor can the processor change the output alone, which would pass a check no one reviewed
+	db.execute(
+		'UPDATE public.v2_georef_checks SET audit_output=%s::jsonb WHERE dataset_id=%s',
+		(json.dumps({'status': 'passed', 'offset_m': 0}), dataset),
+	)
+	assert db.execute(stored, (dataset,)).fetchone() == ({'status': 'estimated', 'offset_m': 2.7}, True)
+	as_admin(db)
+	db.execute("UPDATE public.v2_georef_checks SET reference_evidence='[]' WHERE dataset_id=%s", (dataset,))
+	assert db.execute(stored, (dataset,)).fetchone() == ({'status': 'no_reference', 'offset_m': None}, True)
+	db.execute(
+		"UPDATE public.v2_georef_checks SET decision='unavailable', evidence_level='unavailable' WHERE dataset_id=%s",
+		(dataset,),
+	)
+	assert db.execute(stored, (dataset,)).fetchone() == ({'status': 'unavailable', 'offset_m': None}, True)
+
+
+def test_the_review_list_filters_and_sorts_without_reading_evidence(db):
+	"""The list's filters read every dataset, so they call neither function that loads a whole row:
+	the references' evidence and the gate's views are tens of kB per dataset."""
+	act_as(db, create_user(db, can_audit=True))
+	for query in (
+		"SELECT count(*) FROM audit.review_list WHERE review_required <> '{}'",
+		"SELECT count(*) FROM audit.review_list WHERE georef_status = 'estimated'",
+		'SELECT dataset_id FROM audit.review_list ORDER BY georef_offset_m DESC NULLS LAST LIMIT 50',
+		'SELECT dataset_id FROM audit.review_list ORDER BY evaluation_score DESC NULLS LAST LIMIT 50',
+	):
+		plan = json.dumps(db.execute(f'EXPLAIN (VERBOSE, FORMAT JSON) {query}').fetchone()[0])
+		assert 'v2_georef_checks' in plan or 'v2_evaluation_gates' in plan
+		for loads_the_row in ('georef_output_v1', 'evaluation_gate_output_v1'):
+			assert loads_the_row not in plan, (query, loads_the_row)
+
+
 def test_older_processors_sending_a_suggestion_fail_loudly(db):
 	dataset = create_dataset(db, create_user(db))
 	act_as(db, processor_user(db), PROCESSOR_EMAIL)
