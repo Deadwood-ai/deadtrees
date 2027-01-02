@@ -195,7 +195,6 @@ class CombinedInference:
             lambda: image_reprojector(input_tif, min_res=MINIMUM_INFERENCE_RESOLUTION),
             tile_size=TILE_SIZE,
             padding=PADDING,
-            skip_nodata_tiles=True,
         )
         vrt_src = dataset.image_src
 

@@ -28,6 +28,7 @@ vi.mock("./usePolygonEditor", () => ({
     startEditing: vi.fn(),
     stopEditing: vi.fn(),
     saveHistorySnapshot: vi.fn(),
+    resetHistory: vi.fn(),
     clearAll: () => (state.overlay as { getSource: () => VectorSource } | null)?.getSource().clear(),
     selection: [],
     getOverlayLayer: () => state.overlay,

@@ -6,7 +6,7 @@ import {
   ArrowDownOutlined,
   MinusOutlined,
 } from "@ant-design/icons";
-import { Line } from "@ant-design/charts";
+import { useQuery } from "@tanstack/react-query";
 import type {
   PolygonStatsResponse,
   YearStats,
@@ -15,6 +15,7 @@ import { palette } from "../../theme/palette";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { SectionLoadError, SectionSkeleton } from "../SectionStates";
 import PredictionDateSummary from "./PredictionDateSummary";
+import { polygonStatsChartQuery } from "./polygonStatsChartQuery";
 
 type ViewMode = "threshold" | "continuous";
 
@@ -100,6 +101,9 @@ const PolygonStatsModal = ({
 }: PolygonStatsModalProps) => {
   const [viewMode, setViewMode] = useState<ViewMode>("threshold");
   const isMobile = useIsMobile();
+  const chart = useQuery({ ...polygonStatsChartQuery, enabled: open });
+  const PolygonStatsChart = chart.data;
+  const chartHeight = isMobile ? 220 : 300;
   const treeThreshold = data?.tree_cover_threshold_pct ?? 10;
   const deadwoodThreshold = data?.deadwood_threshold_pct ?? 50;
 
@@ -312,30 +316,19 @@ const PolygonStatsModal = ({
           {/* Coverage area over time chart */}
           {chartData.length > 0 && (
             <>
-              <Line
-                data={chartData}
-                xField="year"
-                yField="value"
-                colorField="category"
-                height={isMobile ? 220 : 300}
-                autoFit
-                shapeField="smooth"
-                style={{ lineWidth: 2.5 }}
-                point={{ shapeField: "circle", sizeField: 4 }}
-                scale={{
-                  color: {
-                    range: [palette.forest[600], palette.deadwood[500]],
-                  },
-                }}
-                axis={{
-                  y: { title: "Area (ha)", titleFontSize: 12 },
-                  x: { title: false },
-                }}
-                legend={{ color: { position: "top" } }}
-                area={{
-                  style: { fillOpacity: 0.15 },
-                }}
-              />
+              <div style={{ minHeight: chartHeight }}>
+                {PolygonStatsChart ? (
+                  <PolygonStatsChart data={chartData} height={chartHeight} />
+                ) : chart.isError ? (
+                  <SectionLoadError
+                    title="The chart couldn’t load"
+                    description="Check your connection and try again. If that doesn’t help, reload the page."
+                    onRetry={() => void chart.refetch()}
+                  />
+                ) : (
+                  <SectionSkeleton rows={6} label="Loading the chart" />
+                )}
+              </div>
               {viewMode === "continuous" && (
                 <div
                   className="text-xs"

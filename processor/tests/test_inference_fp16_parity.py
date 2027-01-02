@@ -25,7 +25,7 @@ pytestmark = [
 def _tiles() -> torch.Tensor:
 	if not ORTHO.exists():
 		pytest.skip(f'missing test ortho {ORTHO}')
-	dataset = InferenceDataset(lambda: image_reprojector(str(ORTHO), min_res=0.05), 1024, 256, skip_nodata_tiles=True)
+	dataset = InferenceDataset(lambda: image_reprojector(str(ORTHO), min_res=0.05), 1024, 256)
 	return torch.from_numpy(np.stack([tile.image for tile in islice(dataset.tiles(), N_TILES)])).cuda()
 
 

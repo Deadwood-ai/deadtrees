@@ -6,6 +6,7 @@ import rasterio
 import rasterio.enums
 import rasterio.warp
 import shapely
+from rasterio.crs import CRS
 from rasterio.vrt import WarpedVRT
 from shapely.affinity import affine_transform
 from shapely.geometry import Polygon
@@ -292,12 +293,39 @@ def image_band_indexes(vrt) -> list[int]:
 	return [i for i, ci in enumerate(vrt.colorinterp, start=1) if ci != rasterio.enums.ColorInterp.alpha][:3]
 
 
+# rasterio passes coordinates as lists of Python floats, many times the size of the array.
+# Batches keep that overhead constant; one tree cover layer can have over 50M vertices.
+TRANSFORM_BATCH_POINTS = 1_000_000
+
+
+def _transform_points(points, src_crs, dst_crs):
+	"""``points`` (n x 2) reprojected; a point that cannot be reprojected becomes infinite."""
+	reprojected = np.empty_like(points)
+	for start in range(0, len(points), TRANSFORM_BATCH_POINTS):
+		batch = slice(start, start + TRANSFORM_BATCH_POINTS)
+		reprojected[batch] = np.column_stack(rasterio.warp.transform(src_crs, dst_crs, *points[batch].T.tolist()))
+	return reprojected
+
+
 def reproject_polygons(polygons, src_crs, dst_crs):
-	"""Reproject polygons from src_crs to dst_crs."""
-	reprojected = rasterio.warp.transform_geom(src_crs, dst_crs, polygons)
-	if isinstance(reprojected, list):
-		return shapely.from_geojson([json.dumps(item) for item in reprojected])
-	return shapely.from_geojson(json.dumps(reprojected))
+	"""Reproject a list of polygons from src_crs to dst_crs.
+
+	All vertices go through one GDAL transform. ``transform_geom`` also looks for poles and
+	the antimeridian, and builds the reverse transform again for every polygon to do so. For
+	a CRS without a usable EPSG code that took 2 to 100 ms per polygon, 40 h for the 1.3M
+	polygons of 22274 (DT-1705). So only polygons that need that handling go through it:
+	those that wrap around in longitude, and those with a vertex that failed to transform.
+	"""
+	polygons = np.asarray(polygons, dtype=object)
+	reprojected = shapely.transform(polygons, lambda points: _transform_points(points, src_crs, dst_crs))
+	bounds = shapely.bounds(reprojected)
+	special = ~np.isfinite(bounds).all(axis=1)
+	if CRS.from_user_input(dst_crs).is_geographic:
+		special |= bounds[:, 2] - bounds[:, 0] > 180
+	if special.any():
+		geometries = rasterio.warp.transform_geom(src_crs, dst_crs, polygons[special])
+		reprojected[special] = shapely.from_geojson([json.dumps(geometry) for geometry in geometries])
+	return reprojected
 
 
 def filter_polygons_by_area(polygons, min_area):

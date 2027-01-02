@@ -5,6 +5,7 @@ import torch
 from rasterio.transform import from_origin
 from rasterio.windows import Window
 
+from processor.src.utils import inference_dataset
 from processor.src.utils.inference_dataset import (
 	MASK_TIFF_LAYOUT,
 	InferenceDataset,
@@ -57,23 +58,36 @@ def _tile_origins(dataset):
 def test_fully_valid_raster_keeps_every_tile_in_window_order(tmp_path):
 	path = _write_raster(tmp_path, np.full((100, 70), 255, dtype=np.uint8))
 
-	assert _tile_origins(_dataset(path, skip_nodata_tiles=True, reader_threads=3)) == _every_window(70, 100)
+	assert _tile_origins(_dataset(path, reader_threads=3)) == _every_window(70, 100)
 
 
-def test_tiles_with_only_nodata_in_the_padded_input_are_dropped(tmp_path):
+def test_tiles_whose_output_is_all_nodata_are_never_read_or_predicted(tmp_path, monkeypatch):
 	alpha = np.zeros((128, 128), dtype=np.uint8)
 	alpha[:, :40] = 255  # valid strip on the left, transparent elsewhere
 	path = _write_raster(tmp_path, alpha)
+	mask_reads = []
+	read_mask = inference_dataset.read_nodata_mask
+	monkeypatch.setattr(
+		inference_dataset, 'read_nodata_mask', lambda src, window: mask_reads.append(window) or read_mask(src, window)
+	)
+	predicted = []
 
-	kept = _tile_origins(_dataset(path, skip_nodata_tiles=True))
-	without_skip = _tile_origins(_dataset(path))
+	def all_ones(images):
+		predicted.append(len(images))
+		return torch.ones(images.shape[0], *images.shape[2:], dtype=torch.uint8)
 
-	# A padded input spans col_off - 16 .. col_off + 48 and still sees valid pixels
-	# while it starts left of column 40; tiles further right only see nodata.
-	expected = [(col, row) for col, row in _every_window(128, 128) if col - PADDING < 40]
-	assert kept == expected
-	assert {col for col, _ in kept} == {-16, 16, 48}
-	assert without_skip == _every_window(128, 128)
+	out = np.zeros((128, 128), dtype=np.uint8)
+	dataset = _dataset(path)
+	for window, tile in predict_tiles(dataset, all_ones, torch.device('cpu'), batch_size=2):
+		out[window.toslices()] = tile
+
+	# Output windows start at -16, 16, 48, ...; only the first two columns reach left of 40.
+	kept = [(col, row) for col, row in _every_window(128, 128) if col < 40]
+	assert _tile_origins(dataset) == kept
+	assert sum(predicted) == len(kept) < len(dataset)
+	np.testing.assert_array_equal(out, alpha // 255)
+	# One mask read per tile and pass: a second one made metadata-less orthos ~3x slower to read.
+	assert len(mask_reads) == 2 * len(dataset)
 
 
 def test_predict_tiles_reassembles_the_raster_and_zeroes_nodata(tmp_path):
@@ -156,8 +170,8 @@ def test_readers_share_one_raster_wide_fill_scan(tmp_path, monkeypatch):
 	monkeypatch.setattr(nodata, '_padding_map', counting_padding_map)
 
 	def predict_red(threads):
-		out = np.full((96, 96), 7, dtype=np.uint8)
-		dataset = InferenceDataset(open_image, TILE_SIZE, PADDING, skip_nodata_tiles=True, reader_threads=threads)
+		out = np.zeros((96, 96), dtype=np.uint8)  # as in every caller: empty tiles are not written
+		dataset = InferenceDataset(open_image, TILE_SIZE, PADDING, reader_threads=threads)
 		for window, tile in predict_tiles(dataset, lambda images: images[:, 0], torch.device('cpu'), batch_size=2):
 			out[window.toslices()] = tile
 		return out

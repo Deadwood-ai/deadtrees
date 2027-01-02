@@ -1,6 +1,6 @@
 import pytest
 from fastapi.testclient import TestClient
-from shared.db import use_client
+from shared.db import use_client, use_service_client
 from shared.settings import settings
 from shared.models import TaskTypeEnum, LicenseEnum, PlatformEnum, DatasetAccessEnum, StatusEnum
 
@@ -167,3 +167,54 @@ def test_priority_queue_order(auth_token, test_user):
 		with use_client(auth_token) as supabaseClient:
 			for dataset_id in dataset_ids:
 				supabaseClient.table(settings.datasets_table).delete().eq('id', dataset_id).execute()
+
+
+def test_owner_reads_positions_of_own_datasets_in_one_request(auth_token, test_user, test_user2):
+	"""My Datasets (useQueuePositions.ts) joins the queue view to v2_datasets by owner through PostgREST.
+
+	The join must follow the dataset's owner, not whoever queued the run, and give the same
+	rows as asking for each dataset ID.
+	"""
+	dataset_ids = {}
+	with use_service_client() as service:
+		try:
+			for name, owner, requester in [
+				('own', test_user, test_user),
+				('queued-by-someone-else', test_user, test_user2),
+				('not-queued', test_user, None),
+				('foreign', test_user2, test_user),
+			]:
+				dataset = {
+					'user_id': owner,
+					'file_name': f'{name}.tif',
+					'license': LicenseEnum.cc_by.value,
+					'platform': PlatformEnum.drone.value,
+					'data_access': DatasetAccessEnum.public.value,
+					'authors': ['test_author'],
+				}
+				dataset_ids[name] = service.table(settings.datasets_table).insert(dataset).execute().data[0]['id']
+				if requester:
+					service.table(settings.queue_table).insert(
+						{'dataset_id': dataset_ids[name], 'user_id': requester, 'task_types': ['metadata'], 'priority': 1}
+					).execute()
+
+			with use_client(auth_token) as owner_client:
+				by_owner = (
+					owner_client.table(settings.queue_position_table)
+					.select('dataset_id,current_position,v2_datasets!inner()')
+					.eq('v2_datasets.user_id', test_user)
+					.order('current_position')
+					.execute()
+				).data
+				by_id = (
+					owner_client.table(settings.queue_position_table)
+					.select('dataset_id,current_position')
+					.in_('dataset_id', [dataset_ids[name] for name in ('own', 'queued-by-someone-else', 'not-queued')])
+					.order('current_position')
+					.execute()
+				).data
+			assert by_owner == by_id
+			assert [row['dataset_id'] for row in by_owner] == [dataset_ids['own'], dataset_ids['queued-by-someone-else']]
+		finally:
+			for dataset_id in dataset_ids.values():
+				service.table(settings.datasets_table).delete().eq('id', dataset_id).execute()

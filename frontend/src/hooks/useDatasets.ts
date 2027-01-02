@@ -160,14 +160,15 @@ export function useUserDatasets(options: DatasetQueryOptions = {}) {
   });
 }
 
-// Authors list - based on public datasets only
-export function useAuthors(options: DatasetQueryOptions = {}) {
+// Author options of the archive filter, from the feed the archive page already loads.
+// Elsewhere use contributor_names from useHomeStats: the same names without the feed.
+export function useAuthors() {
   const { status, user } = useAuth();
-  const { data: datasets } = usePublicDatasetArchiveItems({ enabled: options.enabled });
+  const { data: datasets } = usePublicDatasetArchiveItems();
 
   return useQuery({
     queryKey: ["authors", status, user?.id ?? "anonymous"],
-    enabled: (options.enabled ?? true) && !!datasets,
+    enabled: !!datasets,
     queryFn: () => {
       // Flatten all authors arrays and remove duplicates
       const allAuthors = datasets
