@@ -243,6 +243,43 @@ def test_a_review_answers_the_gate_until_the_ortho_changes(db):
 	assert outcome(db, dataset, 'review_required', 'evaluation_decision', 'cog_issue') == (['evaluation'], None, None)
 
 
+def test_the_decision_is_read_without_the_gates_output(db):
+	"""The output loads the gate row's views, tens of kB per dataset; the dataset views need only the word."""
+	as_admin(db)
+	read = 'EXPLAIN (VERBOSE, FORMAT JSON) SELECT {} FROM audit.evaluation_decisions'
+	plan = json.dumps(db.execute(read.format('dataset_id, decision, source')).fetchone()[0])
+	assert 'v2_evaluation_gates' in plan
+	assert 'evaluation_gate_output_v1' not in plan and 'evaluation_gate_call_v1' not in plan, 'the rule is inlined'
+	assert 'evaluation_gate_output_v1' in json.dumps(db.execute(read.format('output')).fetchone()[0])
+
+
+def test_an_owner_reads_only_their_own_decisions_one_by_one(db):
+	"""internal.audit_decisions: audit readers all, an owner their own, everyone else none."""
+	owner, other, nobody, auditor = *(create_user(db) for _ in range(3)), create_user(db, can_audit=True)
+	kept, reviewed, excluded, stale, foreign = (create_dataset(db, u) for u in (owner, owner, owner, owner, other))
+	for dataset, score in ((kept, 0.1), (reviewed, 0.9), (excluded, 0.1), (stale, 0.1), (foreign, 0.1)):
+		write_gate(db, dataset, score)
+	act_as(db, auditor)
+	for dataset in (excluded, stale):
+		db.execute(REVIEW, (dataset, 'dataset_evaluation', 'exclude', auditor, False))
+	add_ortho(db, stale, 'e' * 64)  # the review and the gate are of an earlier ortho
+	ids = [kept, reviewed, excluded, stale, foreign]
+	read = 'SELECT dataset_id, decision FROM internal.audit_decisions() WHERE dataset_id = ANY(%s) ORDER BY 1'
+	own = [(kept, 'keep'), (excluded, 'exclude')]
+	theirs = [(foreign, 'keep')]
+	for user, rows in ((owner, own), (other, theirs), (nobody, []), (auditor, own + theirs)):
+		act_as(db, user)
+		assert db.execute(read, (ids,)).fetchall() == rows
+	act_as_anon(db)
+	assert db.execute(read, (ids,)).fetchall() == []
+	# the gates and reviews are looked up per own dataset, never read for all datasets to pick from
+	as_admin(db)
+	db.execute('SET LOCAL enable_seqscan = off')
+	body = db.execute("SELECT prosrc FROM pg_proc WHERE oid = 'internal.audit_decisions()'::regprocedure").fetchone()[0]
+	plan = json.dumps(db.execute(f'EXPLAIN (FORMAT JSON) {body}').fetchone()[0])
+	assert plan.count('(dataset_id = own.id)') >= 2, plan
+
+
 def test_the_evaluation_runs_no_model_anymore(db):
 	assert (
 		db.execute(
