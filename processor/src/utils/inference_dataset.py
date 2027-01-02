@@ -59,12 +59,10 @@ class InferenceDataset:
 		open_image: Callable,
 		tile_size=512,
 		padding=56,
-		skip_nodata_tiles=False,
 		reader_threads=READER_THREADS,
 	):
 		self.tile_size = tile_size
 		self.padding = padding
-		self.skip_nodata_tiles = skip_nodata_tiles
 		self.reader_threads = reader_threads
 		self._open_image = open_image
 		self.image_src = open_image()
@@ -91,24 +89,22 @@ class InferenceDataset:
 	def tiles(self) -> Iterator[Tile]:
 		"""Yield tiles in window order, reading up to ``2 * reader_threads`` tiles ahead.
 
-		With ``skip_nodata_tiles``, tiles whose whole padded input is nodata are left
-		out: callers start from an all-zero output and zero nodata anyway, so predicting
-		them only costs GPU time. Order is kept so overlapping edge tiles are written in
-		the same order on every run.
+		Tiles whose whole output window is nodata are left out: predict_tiles zeroes nodata
+		and callers start from an all-zero output, so predicting them only costs GPU time.
+		Order is kept so overlapping edge tiles are written in the same order on every run.
 		"""
 		tiles = read_ahead(self._open_image, self.image_src, self.cropped_windows, self._read_tile, self.reader_threads)
 		yield from (tile for tile in tiles if tile is not None)
 
 	def _read_tile(self, src, cropped_window) -> Tile | None:
-		inference_window = self._inference_window(cropped_window)
-		raster = windows.Window(0, 0, self.width, self.height)
-		if self.skip_nodata_tiles and read_nodata_mask(src, windows.intersection(inference_window, raster)).all():
-			return None
-
 		out_window, rows, cols = clip_to_raster(cropped_window, self.width, self.height)
 		if out_window is None:
 			return None
+		nodata = read_nodata_mask(src, out_window)
+		if nodata.all():
+			return None
 
+		inference_window = self._inference_window(cropped_window)
 		try:
 			image = src.read((1, 2, 3), window=inference_window)
 		except Exception as e:
@@ -129,7 +125,7 @@ class InferenceDataset:
 				constant_values=0,
 			)
 
-		return Tile(out_window, rows, cols, image, read_nodata_mask(src, out_window))
+		return Tile(out_window, rows, cols, image, nodata)
 
 	def _inference_window(self, cropped_window):
 		return windows.Window(
