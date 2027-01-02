@@ -69,7 +69,9 @@ stages' rows into outputs; every check keeps its v2 tables. Nothing in the audit
 
 A dataset leaves the public surface only when its evaluation decision is `exclude`.
 `audit.is_dataset_excluded(dataset_id)` and `audit.excluded_dataset_ids()` (owner-run)
-are the one source; `internal.is_dataset_excluded_from_public_surface`,
+are the one source. Row policies ask them on every read, so they read people's current
+reviews alone and not the gate, which never excludes; a new source of exclusions must be
+added to both. `internal.is_dataset_excluded_from_public_surface`,
 `internal.public_surface_excluded_dataset_ids` and `internal.search_visible_dataset_ids`
 call them, so the public dataset view, the archive, search, labels and AOIs, the
 correction RPCs and PRIWA flights follow. Predictions are never hidden because of the
