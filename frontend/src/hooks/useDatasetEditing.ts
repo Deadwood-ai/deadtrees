@@ -450,12 +450,13 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
         clone.set("updated_at", f.get("updated_at"));
         return clone;
       });
-      setInitialFeatures(clonedFeatures);
 
       // Load into editor overlay
       const overlaySource = editor.getOverlayLayer()?.getSource();
       if (overlaySource) {
         hasLoadedFeatures.current = true;
+        // Only with the polygons on the layer: a save counts every one missing there as deleted.
+        setInitialFeatures(clonedFeatures);
         // Polygons drawn while the list was still loading are kept; they are saved as additions.
         const drawnWhileLoading = overlaySource
           .getFeatures()
@@ -467,6 +468,7 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
           .filter((f) => !drawnWhileLoading.includes(f))
           .forEach((f) => overlaySource.removeFeature(f));
         overlaySource.addFeatures(loadedGeometries);
+        editor.resetHistory();
         const copies = pendingCopyRef.current;
         pendingCopyRef.current = [];
         if (copies.length > 0) {
@@ -485,7 +487,7 @@ export function useDatasetEditing({ datasetId, user }: UseDatasetEditingOptions)
       } else {
         emitDebugEvent("load-geometries:overlay-missing-window", {
           loadedCount: loadedGeometries.length,
-          note: "Potential race window: initialFeatures set but overlay source missing",
+          note: "Overlay source missing; polygons not loaded into the editor",
         });
       }
     }

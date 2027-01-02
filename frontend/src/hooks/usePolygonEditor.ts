@@ -51,6 +51,8 @@ export interface UsePolygonEditorReturn {
   undoLastPoint: () => boolean;
   canUndo: boolean;
   saveHistorySnapshot: () => void; // Exposed for AI segmentation
+  /** Drops the undo steps. Call it after putting the stored polygons on the layer. */
+  resetHistory: () => void;
 }
 
 export default function usePolygonEditor({ mapRef, layerType }: UsePolygonEditorParams): UsePolygonEditorReturn {
@@ -152,6 +154,15 @@ export default function usePolygonEditor({ mapRef, layerType }: UsePolygonEditor
     historyRef.current.drop();
     setCanUndo(historyRef.current.canUndo);
   }, []);
+
+  // Steps saved before the stored polygons arrived lack them: undoing one would empty the layer,
+  // and a save would then delete every stored polygon. A drawing in progress keeps its own step,
+  // taken again from the layer as it is now.
+  const resetHistory = useCallback(() => {
+    historyRef.current.clear();
+    setCanUndo(false);
+    if (drawUndoPendingRef.current) saveHistory();
+  }, [saveHistory]);
 
   /**
    * Undo while drawing takes back the last vertex, and stops the drawing once none is left.
@@ -893,6 +904,7 @@ export default function usePolygonEditor({ mapRef, layerType }: UsePolygonEditor
       undoLastPoint,
       canUndo,
       saveHistorySnapshot: saveHistory,
+      resetHistory,
     }),
     [
       clearAll,
@@ -913,6 +925,7 @@ export default function usePolygonEditor({ mapRef, layerType }: UsePolygonEditor
       undoLastPoint,
       canUndo,
       saveHistory,
+      resetHistory,
     ],
   );
 }
