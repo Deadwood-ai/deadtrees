@@ -1,3 +1,6 @@
+import ssl
+
+import httpx
 import pytest
 
 import shared.db as db
@@ -195,3 +198,42 @@ def test_login_closes_its_client(fake_auth, monkeypatch):
 	with pytest.raises(Exception, match='Login failed'):
 		db.login('a@example.com', 'wrong', use_cached_session=False)
 	assert len(closed) == 2
+
+
+def test_clients_do_not_read_the_ca_bundle_again(monkeypatch):
+	"""Each read costs about 13 ms of CPU, and every API route and processor log row opens a client."""
+	monkeypatch.setattr(db.settings, 'SUPABASE_KEY', 'a.b.key')
+	monkeypatch.setattr(db.settings, 'SUPABASE_ANON_KEY', 'a.b.anon')
+	monkeypatch.setattr(db.settings, 'SUPABASE_SERVICE_ROLE_KEY', 'a.b.service')
+	reads = []
+	monkeypatch.setattr(ssl, 'create_default_context', lambda **kwargs: reads.append(kwargs) or ssl.SSLContext())
+
+	for open_client in (lambda: db.use_client('user-token'), db.use_anon_client, db.use_service_client):
+		with open_client() as client:
+			client.table('v2_logs')
+
+	assert reads == []
+
+
+def test_clients_share_no_token_and_auth_keeps_its_short_timeout(monkeypatch):
+	monkeypatch.setattr(db.settings, 'SUPABASE_KEY', 'a.b.key')
+	sent = []
+
+	def record(transport, request):
+		service = 'auth' if '/auth/v1/' in request.url.path else 'rest'
+		sent.append((service, request.headers['authorization'], request.extensions['timeout']['read']))
+		return httpx.Response(401 if service == 'auth' else 200, json=[], request=request)
+
+	monkeypatch.setattr(httpx.HTTPTransport, 'handle_request', record)
+	with db.use_client('token-a') as a, db.use_client('token-b') as b:
+		a.table('v2_logs').select('id').execute()
+		b.table('v2_logs').select('id').execute()
+		assert db.verify_token('token-c') is False
+		a.table('v2_logs').select('id').execute()
+
+	assert sent == [
+		('rest', 'Bearer token-a', 120),
+		('rest', 'Bearer token-b', 120),
+		('auth', 'Bearer token-c', 5),
+		('rest', 'Bearer token-a', 120),
+	]

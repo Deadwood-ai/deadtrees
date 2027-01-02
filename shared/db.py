@@ -13,6 +13,38 @@ from shared.settings import settings
 # Create logger instance at module level
 logger = logging.getLogger(__name__)
 
+# An httpx client without a context reads the whole CA bundle again (about 13 ms of CPU), and
+# supabase builds one for auth and one for the REST API. The context holds only the trusted
+# certificates, no connection, key or token, so every client in the process can use this one.
+_TLS_CONTEXT = httpx.create_ssl_context()
+# httpcore sets this same protocol list before every handshake. On a shared context that frees the
+# list while OpenSSL may be copying it for a handshake in another thread, so it is set once, here.
+_TLS_CONTEXT.set_alpn_protocols(['http/1.1', 'h2'])
+_TLS_CONTEXT.set_alpn_protocols = lambda protocols: None
+
+_AUTH_TIMEOUT = httpx.Timeout(5)
+
+
+def _limit_auth_requests(request: httpx.Request) -> None:
+	"""Auth shares the REST API's HTTP client but keeps its own short timeout, so checking a
+	token fails quickly when the auth service hangs."""
+	if '/auth/v1/' in request.url.path:
+		request.extensions['timeout'] = _AUTH_TIMEOUT.as_dict()
+
+
+def _new_client(key: str) -> Client:
+	"""A supabase client with an HTTP client of its own: connections and tokens are never
+	shared between clients, only the TLS context is."""
+	options = ClientOptions(auto_refresh_token=False)
+	options.httpx_client = httpx.Client(
+		verify=_TLS_CONTEXT,
+		timeout=options.postgrest_client_timeout,
+		follow_redirects=True,
+		http2=True,
+		event_hooks={'request': [_limit_auth_requests]},
+	)
+	return create_client(settings.SUPABASE_URL, key, options=options)
+
 
 def close_client(client: Client) -> None:
 	"""Close the client's HTTP connections. An unclosed client keeps its keep-alive sockets
@@ -51,11 +83,7 @@ def login(user: str, password: str, use_cached_session: bool = True) -> str:
 	# Imported here: shared.retry logs through shared.logging, which imports this module.
 	from shared.retry import retry_on_transient_error
 
-	client = create_client(
-		settings.SUPABASE_URL,
-		settings.SUPABASE_KEY,
-		options=ClientOptions(auto_refresh_token=False),
-	)
+	client = _new_client(settings.SUPABASE_KEY)
 	# A sign-in has no side effect, so a brief network or DNS failure is retried.
 	sign_in = retry_on_transient_error(client.auth.sign_in_with_password)
 	try:
@@ -108,11 +136,7 @@ def verify_token(jwt: str) -> Union[Literal[False], Any]:
 def open_client(access_token: Optional[str] = None) -> Client:
 	"""A supabase client for a long-lived caller (a worker that keeps one for its whole run),
 	which closes it with close_client. Everyone else uses use_client."""
-	client = create_client(
-		settings.SUPABASE_URL,
-		settings.SUPABASE_KEY,
-		options=ClientOptions(auto_refresh_token=False),
-	)
+	client = _new_client(settings.SUPABASE_KEY)
 	# set the access token to the postgrest (rest-api) client if available
 	if access_token is not None:
 		client.postgrest.auth(token=access_token)
@@ -146,11 +170,7 @@ def use_anon_client() -> Generator[Client, None, None]:
 	if not settings.SUPABASE_ANON_KEY:
 		raise ValueError('SUPABASE_ANON_KEY is required for anonymous database access')
 
-	client = create_client(
-		settings.SUPABASE_URL,
-		settings.SUPABASE_ANON_KEY,
-		options=ClientOptions(auto_refresh_token=False),
-	)
+	client = _new_client(settings.SUPABASE_ANON_KEY)
 
 	try:
 		yield client
@@ -164,11 +184,7 @@ def use_service_client() -> Generator[Client, None, None]:
 	if not settings.SUPABASE_SERVICE_ROLE_KEY:
 		raise ValueError('SUPABASE_SERVICE_ROLE_KEY is required for service-role database access')
 
-	client = create_client(
-		settings.SUPABASE_URL,
-		settings.SUPABASE_SERVICE_ROLE_KEY,
-		options=ClientOptions(auto_refresh_token=False),
-	)
+	client = _new_client(settings.SUPABASE_SERVICE_ROLE_KEY)
 
 	try:
 		yield client
@@ -182,11 +198,7 @@ def use_anon_client(access_token: Optional[str] = None) -> Generator[Client, Non
 	if not settings.SUPABASE_ANON_KEY:
 		raise ValueError('SUPABASE_ANON_KEY is required for anonymous/public client access')
 
-	client = create_client(
-		settings.SUPABASE_URL,
-		settings.SUPABASE_ANON_KEY,
-		options=ClientOptions(auto_refresh_token=False),
-	)
+	client = _new_client(settings.SUPABASE_ANON_KEY)
 
 	try:
 		if access_token is not None:
