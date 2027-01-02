@@ -27,7 +27,8 @@ begin
 end;
 $$;
 
--- the columns audit.georef_output_v1 reads
+-- the columns audit.georef_output_v1 reads; 20261231163002 adds the output itself, once the
+-- backfill has written it
 create trigger set_georef_audit_output
 	before insert or update of decision, reference_evidence on public.v2_georef_checks
 	for each row execute function internal.set_georef_audit_output();

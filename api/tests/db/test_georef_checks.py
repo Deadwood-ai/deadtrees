@@ -118,6 +118,12 @@ def test_the_stored_output_follows_the_check_whoever_writes_it(db):
 		check = check_json(dataset, decision, level, p90) | made_up
 		db.execute('SELECT public.store_georef_check(%s::jsonb)', (json.dumps(check),))
 		assert db.execute(stored, (dataset,)).fetchone() == (output, True)
+	# nor can the processor change the output alone, which would pass a check no one reviewed
+	db.execute(
+		'UPDATE public.v2_georef_checks SET audit_output=%s::jsonb WHERE dataset_id=%s',
+		(json.dumps({'status': 'passed', 'offset_m': 0}), dataset),
+	)
+	assert db.execute(stored, (dataset,)).fetchone() == ({'status': 'estimated', 'offset_m': 2.7}, True)
 	as_admin(db)
 	db.execute("UPDATE public.v2_georef_checks SET reference_evidence='[]' WHERE dataset_id=%s", (dataset,))
 	assert db.execute(stored, (dataset,)).fetchone() == ({'status': 'no_reference', 'offset_m': None}, True)

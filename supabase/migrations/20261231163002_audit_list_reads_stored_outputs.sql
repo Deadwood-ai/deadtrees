@@ -11,6 +11,13 @@
 -- replacing the view takes a short lock on it.
 set local lock_timeout = '5s';
 
+-- The view trusts the column from here on, and the processor may update the table directly: an
+-- update of the output alone is worked out from the evidence again too. Not in 20261231163000,
+-- where it would make the backfill work every output out twice, holding the row locks.
+create or replace trigger set_georef_audit_output
+	before insert or update of decision, reference_evidence, audit_output on public.v2_georef_checks
+	for each row execute function internal.set_georef_audit_output();
+
 create or replace view audit.dataset_outcomes
 with (security_invoker = true)
 as

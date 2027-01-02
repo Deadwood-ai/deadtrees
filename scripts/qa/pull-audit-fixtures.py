@@ -231,6 +231,11 @@ def main() -> int:
 						load(local, schema, table, rows)
 					print(f'{schema}.{table}: {len(rows)}')
 				prod.execute('rollback')
+		# set by a trigger, which is off here; rows exported before the column existed have none
+		local.execute(
+			'update public.v2_georef_checks c set audit_output = audit.georef_output_v1(c) where dataset_id = any(%(ids)s)',
+			{'ids': args.ids},
+		)
 		bump_sequences(local)
 		local.commit()
 		paths = files(local, args.ids)
