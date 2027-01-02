@@ -132,7 +132,7 @@ their labels stay.
    already have a result need Janusch's go, with the count and the expected GPU time.
 
 A new target or threshold of the evaluation gate is a change of
-`audit.evaluation_gate_output_v1` and applies to every dataset at once
+`audit.evaluation_gate_call_v1` and applies to every dataset at once
 ([evaluation-gate.md](../evaluation-gate.md)). The patch classifier's counts switch to a new
 version with `internal.patch_quality_version()` ([patch-quality.md](../patch-quality.md)).
 

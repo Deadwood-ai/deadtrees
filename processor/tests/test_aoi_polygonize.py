@@ -2,8 +2,10 @@ import numpy as np
 import pytest
 import rasterio
 import shapely
+import torch
 from rasterio.transform import from_origin
 from scipy.ndimage import gaussian_filter
+from shapely.geometry import box
 from shapely.ops import unary_union
 
 from processor.src.aoi_segmentation.inference import aoi_inference
@@ -52,6 +54,32 @@ def test_empty_mask_has_no_aoi_polygons(tmp_path, monkeypatch):
 	assert aoi_inference.polygonize_inside_aoi(str(path), lambda message, **extra: None) == []
 
 
+def _run_with_model_that_always_answers_inside(path, version):
+	"""AOIInference.inference() without weights; returns the AOI parts, tiles predicted and logs."""
+	model = aoi_inference.AOIInference.__new__(aoi_inference.AOIInference)
+	model.version, model.device = version, torch.device('cpu')
+	tiles, logged = [], {}
+
+	def predict(images):
+		tiles.extend(images)
+		return torch.ones(images.shape[0], *images.shape[2:], dtype=torch.uint8)
+
+	model.predict = predict
+	parts = model.inference(str(path), log=lambda message, **extra: logged.update({message: extra}))
+	return parts, len(tiles), logged
+
+
+def _write_ortho(path, valid):
+	height, width = valid.shape
+	with rasterio.open(
+		path, 'w', driver='GTiff', height=height, width=width, count=4, dtype=np.uint8, crs='EPSG:32632',
+		transform=from_origin(500000, 5300000, 0.1, 0.1), photometric='RGB', alpha='YES',
+	) as dst:
+		# Black everywhere: valid black pixels are image data, only the alpha band says nodata (DT-1374).
+		dst.write(np.zeros((3, height, width), dtype=np.uint8), (1, 2, 3))
+		dst.write(valid.astype(np.uint8) * 255, 4)
+
+
 @pytest.fixture
 def ragged_outline(tmp_path):
 	"""Pixel outline of a 60 m mask with a ragged edge, a hole, a narrow neck and an island."""
@@ -82,6 +110,37 @@ def test_erosion_equals_the_negative_buffer(ragged_outline):
 @pytest.mark.parametrize('size_m', [3.0, 10.0])
 def test_erosion_of_an_area_no_wider_than_the_opening_is_empty(size_m):
 	assert aoi_inference._erode(shapely.box(400000, 5300000, 400000 + size_m, 5300100), 5.0).is_empty
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('version', [V1, V2], ids=lambda v: v.task_type)
+def test_empty_tiles_are_not_predicted_and_stay_outside_the_aoi(tmp_path, version):
+	"""Even a model that calls everything inside draws the AOI only where the ortho has data."""
+	valid = np.zeros((2600, 2600), dtype=bool)
+	valid[:600, :600] = True  # 60 m x 60 m of imagery in a 260 m x 260 m extent
+	_write_ortho(tmp_path / 'ortho.tif', valid)
+
+	parts, predicted, logged = _run_with_model_that_always_answers_inside(tmp_path / 'ortho.tif', version)
+
+	total = logged['Predicting AOI tiles']['tiles']
+	assert predicted < total / 2
+	assert logged['AOI tiles predicted'] | {'seconds': 0} == {
+		'tiles_done': predicted, 'tiles_empty': total - predicted, 'seconds': 0,
+	}
+	(part,) = aoi_inference.reproject_polygons(parts, 'EPSG:4326', 'EPSG:32632')
+	footprint = box(500000, 5300000 - 60, 500000 + 60, 5300000)
+	assert part.area > 0.65 * footprint.area  # the cleanup shrinks it and cuts the corners
+	assert part.difference(footprint.buffer(0.01)).area == pytest.approx(0, abs=0.01)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('version', [V1, V2], ids=lambda v: v.task_type)
+def test_an_ortho_without_data_has_no_aoi_and_never_runs_the_model(tmp_path, version):
+	_write_ortho(tmp_path / 'ortho.tif', np.zeros((1500, 1500), dtype=bool))
+
+	parts, predicted, _ = _run_with_model_that_always_answers_inside(tmp_path / 'ortho.tif', version)
+
+	assert parts == [] and predicted == 0
 
 
 @pytest.mark.unit

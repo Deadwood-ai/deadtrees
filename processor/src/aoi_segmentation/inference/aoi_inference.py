@@ -321,7 +321,8 @@ class AOIInference:
 		tmp_mask_path = None
 		try:
 			# Binary mask written tile-by-tile so the full-resolution array never
-			# lives in RAM. predict_tiles forces nodata pixels to outside-AOI (0).
+			# lives in RAM. predict_tiles forces nodata pixels to outside-AOI (0) and
+			# leaves out tiles without any data, which the sparse mask reads as 0 too.
 			with tempfile.NamedTemporaryFile(suffix='_aoi_mask.tif', delete=False) as f:
 				tmp_mask_path = f.name
 
@@ -341,6 +342,7 @@ class AOIInference:
 			log('Predicting AOI tiles', tiles=total_tiles, width=dataset.width, height=dataset.height)
 			with rasterio.open(tmp_mask_path, 'w', **tif_kwargs) as dst_mask:
 				predicted = predict_tiles(dataset, self.predict, self.device, BATCH_SIZE, 'aoi inference')
+				done = 0
 				for done, (out_window, mask_arr) in enumerate(predicted, start=1):
 					dst_mask.write(mask_arr, 1, window=out_window)
 					if done % log_every == 0:
@@ -350,6 +352,12 @@ class AOIInference:
 							tiles=total_tiles,
 							seconds=round(time.monotonic() - started),
 						)
+			log(
+				'AOI tiles predicted',
+				tiles_done=done,
+				tiles_empty=total_tiles - done,
+				seconds=round(time.monotonic() - started),
+			)
 
 			src_crs = vrt_src.crs
 			vrt_src.close()

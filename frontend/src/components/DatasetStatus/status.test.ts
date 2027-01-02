@@ -63,7 +63,7 @@ describe("processing outcome", () => {
     expect(
       processingStatus(complete, {
         state: "loaded",
-        item: { dataset_id: 12, current_position: 4, estimated_time: null, task_types: ["cog_processing"] },
+        item: { dataset_id: 12, current_position: 4 },
       }).label,
     ).toBe("Queued");
   });
@@ -150,7 +150,7 @@ describe("attention and summary", () => {
     expect(
       statusSummary(complete, {
         state: "loaded",
-        item: { dataset_id: 12, current_position: 2, estimated_time: null, task_types: null },
+        item: { dataset_id: 12, current_position: 2 },
       }).next,
     ).toBe("Nothing to do while it waits.");
     expect(statusSummary(complete, emptyQueue).next).toBeNull();
