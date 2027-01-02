@@ -16,6 +16,7 @@ from api.src.download import jobs
 from api.src.download.jobs import ExportKind, JobState, Manifest, PreparedFileJob
 from api.src.download.downloads import create_consolidated_geopackage, read_export_scope
 from api.src.download.keys import get_bundle_filename, labels_content_version, prepared_job
+from api.src.routers import download
 from api.src.server import app
 from shared.db import login, use_client, use_service_client
 from shared.labels import create_label_with_geometries
@@ -398,6 +399,8 @@ def test_private_dataset_labels_are_exported_when_the_default_key_is_anon(
 	dataset_id = private_test_dataset_for_download
 	create_label_with_geometries(_label_payload(dataset_id), test_user, auth_token)
 	monkeypatch.setattr(settings, 'SUPABASE_KEY', settings.SUPABASE_ANON_KEY)
+	# Build in this process: a build process reads its settings from the environment, not from this patch.
+	monkeypatch.setattr(download, 'run_in_build_process', lambda job, build, manifest: job.run(build, manifest))
 	try:
 		prepared = _prepare(f'/api/v1/download/datasets/{dataset_id}/labels.gpkg', auth_token)
 		assert prepared['status'] in ('processing', 'completed')
