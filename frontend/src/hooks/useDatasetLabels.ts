@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../hooks/useSupabase";
 import { ILabel, ILabelData } from "../types/labels";
 import { Settings } from "../config";
@@ -18,42 +18,35 @@ interface ModelPreference {
   model_config: ModelPreferenceConfig;
 }
 
-function useModelPreferences() {
-  return useQuery({
-    queryKey: ["model-preferences"],
-    queryFn: async (): Promise<Map<string, ModelPreferenceConfig>> => {
-      const { data, error } = await supabase
-        .from("v2_model_preferences")
-        .select("label_data,model_config");
-      if (error) {
-        console.error("Error fetching model preferences:", error);
-        return new Map();
-      }
-      return new Map(
-        (data as ModelPreference[]).map((row) => [
-          row.label_data,
-          row.model_config,
-        ]),
-      );
-    },
-    staleTime: 5 * 60 * 1000,
-  });
-}
+const modelPreferencesQuery = queryOptions({
+  queryKey: ["model-preferences"],
+  queryFn: async (): Promise<Map<string, ModelPreferenceConfig>> => {
+    const { data, error } = await supabase
+      .from("v2_model_preferences")
+      .select("label_data,model_config");
+    if (error) {
+      console.error("Error fetching model preferences:", error);
+      return new Map();
+    }
+    return new Map(
+      (data as ModelPreference[]).map((row) => [
+        row.label_data,
+        row.model_config,
+      ]),
+    );
+  },
+  staleTime: 5 * 60 * 1000,
+});
 
 export function useDatasetLabels({
   datasetId,
   labelData: labelType = ILabelData.DEADWOOD,
   enabled = true,
 }: UseDatasetLabelsProps) {
-  const { data: preferences } = useModelPreferences();
+  const queryClient = useQueryClient();
 
   return useQuery({
-    queryKey: [
-      "labels",
-      datasetId,
-      labelType,
-      preferences ? "prefs-loaded" : "prefs-pending",
-    ],
+    queryKey: ["labels", datasetId, labelType],
     queryFn: async (): Promise<ILabel | null> => {
       if (!datasetId) return null;
 
@@ -67,6 +60,8 @@ export function useDatasetLabels({
         query.eq("label_data", labelType);
       }
 
+      // Loads beside the labels, for the choice between several of them below.
+      void queryClient.prefetchQuery(modelPreferencesQuery);
       const { data, error } = await query;
 
       if (error) {
@@ -78,10 +73,13 @@ export function useDatasetLabels({
         return null;
       }
 
+      // A single label needs no choice, so it does not wait for the preferences.
       return selectPreferredModelLabel(
         data as ILabel[],
         labelType,
-        preferences,
+        data.length > 1
+          ? await queryClient.fetchQuery(modelPreferencesQuery)
+          : undefined,
       );
     },
     enabled,

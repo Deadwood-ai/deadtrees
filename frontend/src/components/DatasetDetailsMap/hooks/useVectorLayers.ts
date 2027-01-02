@@ -1,4 +1,4 @@
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef, useCallback, useState } from "react";
 import type { Map as OLMap } from "ol";
 import VectorTileLayer from "ol/layer/VectorTile";
 import { Style, Stroke } from "ol/style";
@@ -6,10 +6,6 @@ import type { FeatureLike } from "ol/Feature";
 import { palette } from "../../../theme/palette";
 
 import { createDeadwoodVectorLayer, createForestCoverVectorLayer } from "../createVectorLayer";
-
-type DisposableSource = {
-	dispose: () => void;
-};
 
 export interface UseVectorLayersOptions {
 	/** Map instance */
@@ -77,7 +73,8 @@ export function useVectorLayers({
 	const forestCoverLayerRef = useRef<VectorTileLayer | null>(null);
 	const selectionLayerRef = useRef<VectorTileLayer | null>(null);
 	const hoveredLabelIdRef = useRef<number | null>(null);
-	const isInitializedRef = useRef(false);
+	const [deadwoodLayer, setDeadwoodLayer] = useState<VectorTileLayer | null>(null);
+	const [forestCoverLayer, setForestCoverLayer] = useState<VectorTileLayer | null>(null);
 
 	// Set hovered label ID (triggers style update when it changes)
 	const setHoveredLabelId = useCallback((id: number | null) => {
@@ -89,86 +86,70 @@ export function useVectorLayers({
 		}
 	}, []);
 
-	// Create layers when map and label IDs are available
+	// Each layer is built on its own, so one label arriving (or being switched) never
+	// rebuilds the other layer. Labels can arrive after the map, so the layers are also
+	// kept in state: the hover and click handlers attach once a layer exists.
 	useEffect(() => {
-		if (!map || isInitializedRef.current) return;
+		if (!map || !deadwoodLabelId) return;
 
-		// Create deadwood layer
-		if (deadwoodLabelId) {
-			const deadwoodLayer = createDeadwoodVectorLayer(deadwoodLabelId, { 
-				showCorrectionStyling,
-				filterCorrectionStatus,
-			});
-			deadwoodLayer.setZIndex(13);
-			map.addLayer(deadwoodLayer);
-			deadwoodLayerRef.current = deadwoodLayer;
+		const layer = createDeadwoodVectorLayer(deadwoodLabelId, { showCorrectionStyling, filterCorrectionStatus });
+		layer.setZIndex(13);
+		layer.setVisible(getDeadwoodVisible?.() ?? true);
+		layer.setOpacity(opacity);
+		map.addLayer(layer);
+		deadwoodLayerRef.current = layer;
+		setDeadwoodLayer(layer);
 
-			// Create selection layer for hover (shares source with deadwood)
-			const selectionLayer = new VectorTileLayer({
-				source: deadwoodLayer.getSource()!,
-				style: (feature: FeatureLike) => {
-					if (hoveredLabelIdRef.current !== null && feature.get("id") === hoveredLabelIdRef.current) {
-						return new Style({
-							stroke: new Stroke({ color: palette.state.hover, width: 3 }),
-						});
-					}
-					return undefined;
-				},
-				renderMode: "vector",
-				renderBuffer: 512,
-			});
-			selectionLayer.setZIndex(14);
-			map.addLayer(selectionLayer);
-			selectionLayerRef.current = selectionLayer;
-		}
+		// Selection layer for hover (shares source with deadwood)
+		const selection = new VectorTileLayer({
+			source: layer.getSource()!,
+			style: (feature: FeatureLike) => {
+				if (hoveredLabelIdRef.current !== null && feature.get("id") === hoveredLabelIdRef.current) {
+					return new Style({
+						stroke: new Stroke({ color: palette.state.hover, width: 3 }),
+					});
+				}
+				return undefined;
+			},
+			renderMode: "vector",
+			renderBuffer: 512,
+		});
+		selection.setZIndex(14);
+		map.addLayer(selection);
+		selectionLayerRef.current = selection;
 
-		// Create forest cover layer
-		if (forestCoverLabelId && isForestCoverDone) {
-			const forestCoverLayer = createForestCoverVectorLayer(forestCoverLabelId, { 
-				showCorrectionStyling,
-				filterCorrectionStatus,
-			});
-			forestCoverLayer.setZIndex(12);
-			map.addLayer(forestCoverLayer);
-			forestCoverLayerRef.current = forestCoverLayer;
-		}
-
-		isInitializedRef.current = true;
-
-		// Set initial visibility
-		if (getDeadwoodVisible && deadwoodLayerRef.current) {
-			deadwoodLayerRef.current.setVisible(getDeadwoodVisible());
-		}
-		if (getForestCoverVisible && forestCoverLayerRef.current) {
-			forestCoverLayerRef.current.setVisible(getForestCoverVisible());
-		}
-
-		// Cleanup
 		return () => {
-			if (map) {
-				if (deadwoodLayerRef.current) {
-					map.removeLayer(deadwoodLayerRef.current);
-					const source = deadwoodLayerRef.current.getSource();
-					if (source && "dispose" in source) (source as DisposableSource).dispose();
-					deadwoodLayerRef.current = null;
-				}
-				if (forestCoverLayerRef.current) {
-					map.removeLayer(forestCoverLayerRef.current);
-					const source = forestCoverLayerRef.current.getSource();
-					if (source && "dispose" in source) (source as DisposableSource).dispose();
-					forestCoverLayerRef.current = null;
-				}
-				if (selectionLayerRef.current) {
-					map.removeLayer(selectionLayerRef.current);
-					selectionLayerRef.current = null;
-				}
-			}
-			isInitializedRef.current = false;
+			map.removeLayer(selection);
+			selectionLayerRef.current = null;
+			map.removeLayer(layer);
+			layer.getSource()?.dispose();
+			deadwoodLayerRef.current = null;
+			setDeadwoodLayer(null);
 		};
-	// Note: getDeadwoodVisible/getForestCoverVisible intentionally excluded from deps
-	// They're only used for initial visibility - updates handled by separate effects below
+	// Note: the visibility getter and opacity are only read for the initial state;
+	// updates are handled by the separate effects below
 	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [map, deadwoodLabelId, forestCoverLabelId, isForestCoverDone, showCorrectionStyling, filterCorrectionStatus]);
+	}, [map, deadwoodLabelId, showCorrectionStyling, filterCorrectionStatus]);
+
+	useEffect(() => {
+		if (!map || !forestCoverLabelId || !isForestCoverDone) return;
+
+		const layer = createForestCoverVectorLayer(forestCoverLabelId, { showCorrectionStyling, filterCorrectionStatus });
+		layer.setZIndex(12);
+		layer.setVisible(getForestCoverVisible?.() ?? true);
+		layer.setOpacity(opacity);
+		map.addLayer(layer);
+		forestCoverLayerRef.current = layer;
+		setForestCoverLayer(layer);
+
+		return () => {
+			map.removeLayer(layer);
+			layer.getSource()?.dispose();
+			forestCoverLayerRef.current = null;
+			setForestCoverLayer(null);
+		};
+	// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [map, forestCoverLabelId, isForestCoverDone, showCorrectionStyling, filterCorrectionStatus]);
 
 	// Visibility controls
 	const setDeadwoodVisible = useCallback((visible: boolean) => {
@@ -221,8 +202,8 @@ export function useVectorLayers({
 	}, []);
 
 	return {
-		deadwoodLayer: deadwoodLayerRef.current,
-		forestCoverLayer: forestCoverLayerRef.current,
+		deadwoodLayer,
+		forestCoverLayer,
 		selectionLayer: selectionLayerRef.current,
 		hoveredLabelId: hoveredLabelIdRef.current,
 		setHoveredLabelId,

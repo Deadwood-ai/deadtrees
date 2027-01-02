@@ -114,7 +114,7 @@ const DatasetAuditMap = forwardRef<DatasetAuditMapHandle, DatasetAuditMapProps>(
 	const { viewport, setViewport, layerControl } = useDatasetDetailsMap();
 
 	// Fetch label data
-	const { deadwood, forestCover, isLoading: isLoadingLabels } = useDatasetLabelTypes({
+	const { deadwood, forestCover } = useDatasetLabelTypes({
 		datasetId: data?.id,
 		enabled: !!data?.id,
 	});
@@ -148,7 +148,6 @@ const DatasetAuditMap = forwardRef<DatasetAuditMapHandle, DatasetAuditMapProps>(
 		onMapReady,
 		onOrthoLayerReady,
 		minZoom: 2,
-		isReady: !isLoadingLabels && !isAOILoading && !!data?.file_name,
 	});
 
 	// Basemap layer
