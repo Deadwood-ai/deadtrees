@@ -26,6 +26,13 @@ dump_cipher() {
 	"$openssl_bin" enc -aes-256-ctr -pbkdf2 -pass "file:$key_file" "$@"
 }
 
+# A compromised API container could plant a symlink in the dump folder. noclobber
+# opens the file with O_EXCL, so the dump never writes through one.
+write_new_file() (
+	set -o noclobber
+	dump_cipher >"$1"
+)
+
 read_dump() {
 	dump_cipher -d -in "$dump_file" | "$zstd_bin" -q "$@"
 }
@@ -72,7 +79,7 @@ case "$command" in
 			pg_dump --no-password --clean --if-exists --username postgres \
 			--format custom --compress=0 postgres \
 			| "$zstd_bin" -q -3 -T4 -c \
-			| dump_cipher -out "$dump_file.partial"
+			| write_new_file "$dump_file.partial"
 		mv -- "$dump_file.partial" "$dump_file"
 		;;
 	space-status)

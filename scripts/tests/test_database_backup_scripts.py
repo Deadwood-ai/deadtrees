@@ -530,6 +530,31 @@ def test_dump_is_encrypted_on_disk_and_streams_uncompressed(tmp_path, helper):
 	assert (stage / 'dump.key').read_text() != first_key
 
 
+@pytest.mark.parametrize('helper', [DATABASE_BACKUP_REMOTE, DATABASE_BACKUP_REMOTE_HOLIDAY])
+def test_dump_never_writes_through_a_planted_symlink(tmp_path, helper):
+	stage = tmp_path / 'stage'
+	victim = tmp_path / 'authorized_keys'
+	victim.write_text('keep me')
+	openssl = tmp_path / 'openssl'
+	# Plant the link in the gap between creating the dump folder and opening the file.
+	_write_executable(
+		openssl,
+		f"""#!/usr/bin/env bash
+if [[ "$1" == rand ]]; then ln -s '{victim}' '{tmp_path}/dump/postgres.dump.zst.enc.partial'; fi
+exec openssl "$@"
+""",
+	)
+	env = {
+		**_dump_environment(tmp_path, stage),
+		'DEADTREES_DB_BACKUP_OPENSSL_BIN': str(openssl),
+		'SSH_ORIGINAL_COMMAND': 'dump',
+	}
+	result = subprocess.run([helper], env=env, capture_output=True, check=False)
+	assert result.returncode != 0
+	assert victim.read_text() == 'keep me'
+	assert not (tmp_path / 'dump' / 'postgres.dump.zst.enc').exists()
+
+
 def test_verify_rejects_a_corrupt_compressed_dump(tmp_path):
 	stage, _ = _staged_dump(tmp_path, _zstd(b'dump-bytes')[:-4])
 	env = _dump_environment(tmp_path, stage)

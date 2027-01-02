@@ -44,6 +44,9 @@ encryption does. Every dump gets a new random key in
 every container mount). `cleanup` deletes the key with the dump. Never copy the
 key to `/data`.
 
+The container can still delete or damage the file, which fails `verify`. The
+helper never writes through a symlink planted there.
+
 The file is renamed from `.partial` only after `pg_dump`, `zstd` and `openssl`
 all succeed, and `verify` runs `zstd -t` over the decrypted file before listing
 the archive with `pg_restore`. The transport decrypts and decompresses the file
