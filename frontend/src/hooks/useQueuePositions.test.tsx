@@ -64,7 +64,19 @@ describe("useQueuePositions", () => {
       select: "dataset_id,current_position,v2_datasets!inner()",
       "v2_datasets.user_id": `eq.${owner}`,
       order: "current_position.asc",
+      offset: "0",
+      limit: "1000",
     });
+  });
+
+  it("reads on when more datasets wait than one answer holds", async () => {
+    const waiting = Array.from({ length: 1216 }, (_, i): [number, number] => [i + 1, i + 1]);
+    respond.mockImplementationOnce(rows(...waiting.slice(0, 1000))).mockImplementationOnce(rows(...waiting.slice(1000)));
+    const { result } = setup([1216]);
+    await waitFor(() => expect(result.current.data?.[1216]?.current_position).toBe(1216));
+
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(new URL(String(request.mock.calls[1][0])).searchParams.get("offset")).toBe("1000");
   });
 
   it("keeps the later position of a dataset that waits twice", async () => {
