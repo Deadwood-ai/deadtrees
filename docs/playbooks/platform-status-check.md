@@ -219,6 +219,18 @@ shell login there (the `dendro` login with the legacy storage key is refused).
 These need a session on the operator's Mac, which logs in as `dendro`; keep such
 a pass read-only and list env key names, never values.
 
+Every API deploy on that host builds a new image and leaves the old one and its
+build cache on the root disk, next to the database. A weekly `dendro` cron entry
+removes untagged images and build cache older than seven days, so the builds of
+the last week stay for a rollback:
+
+```cron
+30 5 * * 0 (docker image prune -f --filter until=168h && docker builder prune -f --filter until=168h) >> /apps/deadtrees/docker-cleanup.log 2>&1
+```
+
+Docker never removes an image that a container still uses. Do not add `-a` to
+the image prune: it would also delete tagged images that only a stopped service needs.
+
 ## Backup Checks
 
 The platform monitor (every 30 minutes in working hours, every two hours
