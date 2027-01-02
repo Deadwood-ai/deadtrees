@@ -32,16 +32,28 @@ The direct database stage is split across two least-privilege entry points:
 
 The database is dumped with `pg_dump --format custom --compress=0`, run through
 `docker exec` in the unchanged `supabase-db` container. The helper compresses
-the stream with `zstd` on the database host into
-`/home/dendro/.deadtrees-db-backup-stage/postgres.dump.zst` (mode `0700`, on the
-root disk but outside every application-container mount). The file is renamed
-from `.partial` only after `pg_dump` and `zstd` both succeed, and `verify` runs
-`zstd -t` before listing the archive with `pg_restore`. The transport
-decompresses the file while streaming, so Borg chunks the uncompressed dump and
-keeps deduplicating unchanged data. Before creating the stage, the helper
-requires available space to exceed 50% of the current database size plus a
-50 GiB write-safety reserve; a failed capacity check exits before `pg_dump`
-starts.
+the stream with `zstd`, encrypts it with `openssl` (AES-256-CTR) and writes
+`/data/.deadtrees-db-backup-dump/postgres.dump.zst.enc`. The dump is about half
+the size of the database, which shares the root disk, so it goes to the much
+larger `/data` volume.
+
+The API container mounts all of `/data` as the same host user, and the storage
+backup covers `/data`. Folder permissions therefore do not protect the dump;
+encryption does. Every dump gets a new random key in
+`/home/dendro/.deadtrees-db-backup-stage/dump.key` (folder mode `0700`, outside
+every container mount). `cleanup` deletes the key with the dump. Never copy the
+key to `/data`.
+
+The container can still delete or damage the file, which fails `verify`. The
+helper never writes through a symlink planted there.
+
+The file is renamed from `.partial` only after `pg_dump`, `zstd` and `openssl`
+all succeed, and `verify` runs `zstd -t` over the decrypted file before listing
+the archive with `pg_restore`. The transport decrypts and decompresses the file
+while streaming, so Borg chunks the uncompressed dump and keeps deduplicating
+unchanged data. Before creating the stage, the helper requires available space
+on `/data` to exceed 50% of the current database size plus a 50 GiB write-safety
+reserve; a failed capacity check exits before `pg_dump` starts.
 Before the dump starts, the wrapper performs a Borg protocol handshake through
 the complete reverse-tunnel path. After PostgreSQL connections close, the
 database host sends a tar stream through a private `borg`-owned Unix socket to
@@ -105,8 +117,12 @@ The tracked sources map to these production locations:
 | `scripts/backup/tmpfiles.d/deadtrees-database-backup.conf` | `/etc/tmpfiles.d/deadtrees-database-backup.conf` on the database host |
 | `scripts/backup/tmpfiles.d/deadtrees-database-backup-repository.conf` | `/etc/tmpfiles.d/deadtrees-database-backup-repository.conf` on the backup host |
 
-The helpers create and remove the stage directory themselves as `dendro` and
-need `zstd` on the database host.
+The helpers create and remove the stage and dump directories themselves as
+`dendro` and need `zstd` and `openssl` on the database host. `remote`,
+`remote-holiday` and `stream` must agree on both paths, so replace the installed
+ones together and only while the dump stage is absent. Exclude
+`/data/.deadtrees-db-backup-dump` in the backup host's `storage.yaml`, otherwise
+a preserved dump is copied into the storage repository.
 
 Install executable scripts with mode `0755` and configuration with mode `0600`,
 using an atomic replacement and retaining the previous files for rollback. The
@@ -156,6 +172,15 @@ therefore stops before `pg_dump` instead of silently discarding recovery data.
 After an operator has validated or re-archived the retained dump, explicitly run
 `release`, verify the marker is gone with `status`, and only then run `cleanup`.
 Do not release a preserved stage merely to make the next nightly job green.
+
+To read a preserved dump by hand on the database host, decrypt it with the key
+that is still in the stage:
+
+```bash
+openssl enc -d -aes-256-ctr -pbkdf2 \
+  -pass file:/home/dendro/.deadtrees-db-backup-stage/dump.key \
+  -in /data/.deadtrees-db-backup-dump/postgres.dump.zst.enc | zstd -dc
+```
 
 Create the dedicated backup-host identity, then install both tmpfiles and the
 SSH policy before starting the tunnel. Replace

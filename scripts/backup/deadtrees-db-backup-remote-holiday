@@ -5,8 +5,10 @@ umask 077
 
 readonly container="${DEADTREES_DB_CONTAINER:-supabase-db}"
 readonly stage="${DEADTREES_DB_BACKUP_STAGE:-/home/dendro/.deadtrees-db-backup-stage}"
+readonly dump_dir="${DEADTREES_DB_BACKUP_DUMP_DIR:-/data/.deadtrees-db-backup-dump}"
 readonly df_bin="${DEADTREES_DB_BACKUP_DF_BIN:-df}"
 readonly zstd_bin="${DEADTREES_DB_BACKUP_ZSTD_BIN:-zstd}"
+readonly openssl_bin="${DEADTREES_DB_BACKUP_OPENSSL_BIN:-openssl}"
 readonly socket_path="${DEADTREES_DB_BACKUP_SOCKET_PATH:-/tmp/borg.sock}"
 readonly socket_test_bin="${DEADTREES_DB_BACKUP_SOCKET_TEST_BIN:-/usr/bin/test}"
 readonly ss_bin="${DEADTREES_DB_BACKUP_SS_BIN:-/usr/bin/ss}"
@@ -14,8 +16,26 @@ readonly docker_bin="${DEADTREES_DOCKER_BIN:-docker}"
 readonly capacity_percent="${DEADTREES_DB_BACKUP_CAPACITY_PERCENT:-50}"
 readonly reserve_bytes="${DEADTREES_DB_BACKUP_RESERVE_BYTES:-53687091200}"
 readonly command="${SSH_ORIGINAL_COMMAND:-}"
-readonly dump_file="$stage/postgres.dump.zst"
+readonly dump_file="$dump_dir/postgres.dump.zst.enc"
+readonly key_file="$stage/dump.key"
 readonly preserve_marker="$stage/.deadtrees-preserve"
+
+# The API container mounts /data as the same host user, so the dump there is
+# encrypted with a one-time key that never leaves the private stage.
+dump_cipher() {
+	"$openssl_bin" enc -aes-256-ctr -pbkdf2 -pass "file:$key_file" "$@"
+}
+
+# A compromised API container could plant a symlink in the dump folder. noclobber
+# opens the file with O_EXCL, so the dump never writes through one.
+write_new_file() (
+	set -o noclobber
+	dump_cipher >"$1"
+)
+
+read_dump() {
+	dump_cipher -d -in "$dump_file" | "$zstd_bin" -q "$@"
+}
 
 assert_dump_capacity() {
 	local database_bytes available_bytes required_bytes
@@ -26,7 +46,7 @@ assert_dump_capacity() {
 	database_bytes="$("$docker_bin" exec --user postgres "$container" \
 		psql -XAt --username postgres --dbname postgres \
 		--command "select pg_database_size('postgres');")"
-	available_bytes="$("$df_bin" -PB1 "$(dirname "$stage")" | awk 'NR == 2 { print $4 }')"
+	available_bytes="$("$df_bin" -PB1 "$(dirname "$dump_dir")" | awk 'NR == 2 { print $4 }')"
 	if [[ ! "$database_bytes" =~ ^[0-9]+$ || ! "$available_bytes" =~ ^[0-9]+$ ]]; then
 		printf 'Could not determine database size and available dump capacity.\n' >&2
 		exit 1
@@ -44,19 +64,22 @@ assert_dump_capacity() {
 case "$command" in
 	prepare)
 		if [[ -f "$preserve_marker" ]]; then
-			printf 'A recoverable database dump is preserved at %s.\n' "$stage" >&2
+			printf 'A recoverable database dump is preserved at %s.\n' "$dump_dir" >&2
 			exit 78
 		fi
-		exec rm -rf -- "$stage"
+		exec rm -rf -- "$stage" "$dump_dir"
 		;;
 	dump)
 		test ! -e "$stage"
+		test ! -e "$dump_dir"
 		assert_dump_capacity >/dev/null
-		mkdir -m 0700 -- "$stage"
+		mkdir -m 0700 -- "$stage" "$dump_dir"
+		"$openssl_bin" rand -hex 32 >"$key_file"
 		"$docker_bin" exec --user postgres "$container" \
 			pg_dump --no-password --clean --if-exists --username postgres \
 			--format custom --compress=0 postgres \
-			| "$zstd_bin" -q -3 -T4 -c >"$dump_file.partial"
+			| "$zstd_bin" -q -3 -T4 -c \
+			| write_new_file "$dump_file.partial"
 		mv -- "$dump_file.partial" "$dump_file"
 		;;
 	space-status)
@@ -64,19 +87,21 @@ case "$command" in
 		;;
 	stream-local)
 		test -f "$dump_file"
-		exec "$zstd_bin" -q -dc -- "$dump_file"
+		read_dump -dc
 		;;
 	verify)
 		test -f "$dump_file"
-		"$zstd_bin" -q -t -- "$dump_file"
+		read_dump -t
 		# pg_restore stops after the table of contents; zstd -t above covers the whole file.
-		{ "$zstd_bin" -q -dc -- "$dump_file" || true; } \
+		{ read_dump -dc 2>/dev/null || true; } \
 			| "$docker_bin" exec -i --user postgres "$container" pg_restore --list >/dev/null
 		printf 'verified\n'
 		;;
 	status)
-		if [[ -d "$stage" ]]; then
-			du -sb -- "$stage"
+		if [[ -d "$stage" || -d "$dump_dir" ]]; then
+			if [[ -d "$dump_dir" ]]; then
+				du -sb -- "$dump_dir"
+			fi
 			if [[ -f "$preserve_marker" ]]; then
 				printf 'preserved\n'
 			fi
@@ -98,10 +123,10 @@ case "$command" in
 		;;
 	cleanup)
 		if [[ -f "$preserve_marker" ]]; then
-			printf 'Refusing to delete recoverable database dump at %s.\n' "$stage" >&2
+			printf 'Refusing to delete recoverable database dump at %s.\n' "$dump_dir" >&2
 			exit 78
 		fi
-		exec rm -rf -- "$stage"
+		exec rm -rf -- "$stage" "$dump_dir"
 		;;
 	*)
 		printf 'Command denied.\n' >&2

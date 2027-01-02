@@ -6,6 +6,8 @@ import subprocess
 import time
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).parents[2]
 DATABASE_BACKUP = ROOT / 'scripts' / 'backup' / 'deadtrees-database-backup'
 DATABASE_BACKUP_HOLIDAY = ROOT / 'scripts' / 'backup' / 'deadtrees-database-backup-holiday'
@@ -38,6 +40,21 @@ def _zstd(data: bytes) -> bytes:
 
 def _unzstd(data: bytes) -> bytes:
 	return subprocess.run(['zstd', '-q', '-dc'], input=data, capture_output=True, check=True).stdout
+
+
+def _dump_cipher(data: bytes, stage: Path, *flags: str) -> bytes:
+	command = ['openssl', 'enc', '-aes-256-ctr', '-pbkdf2', '-pass', f'file:{stage / "dump.key"}', *flags]
+	return subprocess.run(command, input=data, capture_output=True, check=True).stdout
+
+
+def _staged_dump(tmp_path: Path, compressed: bytes) -> tuple[Path, Path]:
+	"""Lay out a finished dump: the key in the private stage, the encrypted file in the dump folder."""
+	stage, dump_dir = tmp_path / 'stage', tmp_path / 'dump'
+	stage.mkdir()
+	dump_dir.mkdir()
+	(stage / 'dump.key').write_text('test-key\n')
+	(dump_dir / 'postgres.dump.zst.enc').write_bytes(_dump_cipher(compressed, stage))
+	return stage, dump_dir
 
 
 def _write_executable(path: Path, content: str) -> None:
@@ -391,6 +408,7 @@ esac
 		'DEADTREES_DOCKER_BIN': str(docker),
 		'DEADTREES_DB_BACKUP_DF_BIN': str(df),
 		'DEADTREES_DB_BACKUP_STAGE': str(stage),
+		'DEADTREES_DB_BACKUP_DUMP_DIR': str(tmp_path / 'dump'),
 		'DEADTREES_DB_BACKUP_CAPACITY_PERCENT': '150',
 		'DEADTREES_DB_BACKUP_RESERVE_BYTES': '0',
 		'FAKE_PG_DUMP_MARKER': str(pg_dump_marker),
@@ -402,13 +420,16 @@ esac
 	assert 'Insufficient dump capacity' in result.stderr
 	assert not pg_dump_marker.exists()
 	assert not stage.exists()
+	assert not (tmp_path / 'dump').exists()
 
 
 def test_remote_helper_requires_explicit_release_before_recovery_cleanup(tmp_path):
-	stage = tmp_path / 'stage'
-	stage.mkdir()
-	(stage / 'postgres.dump.zst').write_bytes(_zstd(b'dump-bytes'))
-	base_env = {**os.environ, 'DEADTREES_DB_BACKUP_STAGE': str(stage)}
+	stage, dump_dir = _staged_dump(tmp_path, _zstd(b'dump-bytes'))
+	base_env = {
+		**os.environ,
+		'DEADTREES_DB_BACKUP_STAGE': str(stage),
+		'DEADTREES_DB_BACKUP_DUMP_DIR': str(dump_dir),
+	}
 
 	def run(command: str) -> subprocess.CompletedProcess[str]:
 		return subprocess.run(
@@ -424,10 +445,12 @@ def test_remote_helper_requires_explicit_release_before_recovery_cleanup(tmp_pat
 		assert run('status').stdout.endswith('preserved\n')
 	assert run('prepare').returncode == 78
 	assert run('cleanup').returncode == 78
-	assert (stage / 'postgres.dump.zst').exists()
+	assert (dump_dir / 'postgres.dump.zst.enc').exists()
+	assert (stage / 'dump.key').exists()
 	assert run('release').returncode == 0
 	assert run('cleanup').returncode == 0
 	assert not stage.exists()
+	assert not dump_dir.exists()
 	assert run('status').stdout == 'absent\n'
 
 
@@ -459,6 +482,7 @@ esac
 		'DEADTREES_DOCKER_BIN': str(docker),
 		'DEADTREES_DB_BACKUP_DF_BIN': str(df),
 		'DEADTREES_DB_BACKUP_STAGE': str(stage),
+		'DEADTREES_DB_BACKUP_DUMP_DIR': str(tmp_path / 'dump'),
 		'DEADTREES_DB_BACKUP_CAPACITY_PERCENT': '100',
 		'DEADTREES_DB_BACKUP_RESERVE_BYTES': '0',
 		'FAKE_COMMAND_LOG': str(tmp_path / 'docker.log'),
@@ -466,23 +490,29 @@ esac
 	}
 
 
-def test_dump_compresses_into_the_stage_and_streams_it_uncompressed(tmp_path):
-	stage = tmp_path / 'stage'
+@pytest.mark.parametrize('helper', [DATABASE_BACKUP_REMOTE, DATABASE_BACKUP_REMOTE_HOLIDAY])
+def test_dump_is_encrypted_on_disk_and_streams_uncompressed(tmp_path, helper):
+	stage, dump_dir = tmp_path / 'stage', tmp_path / 'dump'
 	env = _dump_environment(tmp_path, stage)
 
-	def run(helper: Path, command: str, **extra: str) -> subprocess.CompletedProcess[bytes]:
+	def run(script: Path, command: str, **extra: str) -> subprocess.CompletedProcess[bytes]:
 		return subprocess.run(
-			[helper], env={**env, 'SSH_ORIGINAL_COMMAND': command, **extra}, capture_output=True, check=False
+			[script], env={**env, 'SSH_ORIGINAL_COMMAND': command, **extra}, capture_output=True, check=False
 		)
 
-	dump = run(DATABASE_BACKUP_REMOTE, 'dump')
+	dump = run(helper, 'dump')
 	assert dump.returncode == 0, dump.stderr
-	staged = stage / 'postgres.dump.zst'
-	assert _unzstd(staged.read_bytes()) == b'dump-bytes'
+	# The API container can read the dump folder: it must hold ciphertext only, never the key.
+	assert [path.name for path in dump_dir.iterdir()] == ['postgres.dump.zst.enc']
+	staged = (dump_dir / 'postgres.dump.zst.enc').read_bytes()
+	assert _zstd(b'dump-bytes') not in staged
+	assert _unzstd(_dump_cipher(staged, stage, '-d')) == b'dump-bytes'
 	assert oct(stage.stat().st_mode & 0o777) == '0o700'
-	assert not (stage / 'postgres.dump.zst.partial').exists()
+	assert oct((stage / 'dump.key').stat().st_mode & 0o777) == '0o600'
+	first_key = (stage / 'dump.key').read_text()
+	assert len(first_key.strip()) == 64
 
-	verify = run(DATABASE_BACKUP_REMOTE, 'verify')
+	verify = run(helper, 'verify')
 	assert verify.returncode == 0, verify.stderr
 	assert verify.stdout == b'verified\n'
 
@@ -495,11 +525,38 @@ def test_dump_compresses_into_the_stage_and_streams_it_uncompressed(tmp_path):
 	assert stream.returncode == 0, stream.stderr
 	assert stream.stdout == b'dump-bytes'
 
+	assert run(helper, 'cleanup').returncode == 0
+	assert run(helper, 'dump').returncode == 0
+	assert (stage / 'dump.key').read_text() != first_key
+
+
+@pytest.mark.parametrize('helper', [DATABASE_BACKUP_REMOTE, DATABASE_BACKUP_REMOTE_HOLIDAY])
+def test_dump_never_writes_through_a_planted_symlink(tmp_path, helper):
+	stage = tmp_path / 'stage'
+	victim = tmp_path / 'authorized_keys'
+	victim.write_text('keep me')
+	openssl = tmp_path / 'openssl'
+	# Plant the link in the gap between creating the dump folder and opening the file.
+	_write_executable(
+		openssl,
+		f"""#!/usr/bin/env bash
+if [[ "$1" == rand ]]; then ln -s '{victim}' '{tmp_path}/dump/postgres.dump.zst.enc.partial'; fi
+exec openssl "$@"
+""",
+	)
+	env = {
+		**_dump_environment(tmp_path, stage),
+		'DEADTREES_DB_BACKUP_OPENSSL_BIN': str(openssl),
+		'SSH_ORIGINAL_COMMAND': 'dump',
+	}
+	result = subprocess.run([helper], env=env, capture_output=True, check=False)
+	assert result.returncode != 0
+	assert victim.read_text() == 'keep me'
+	assert not (tmp_path / 'dump' / 'postgres.dump.zst.enc').exists()
+
 
 def test_verify_rejects_a_corrupt_compressed_dump(tmp_path):
-	stage = tmp_path / 'stage'
-	stage.mkdir()
-	(stage / 'postgres.dump.zst').write_bytes(_zstd(b'dump-bytes')[:-4])
+	stage, _ = _staged_dump(tmp_path, _zstd(b'dump-bytes')[:-4])
 	env = _dump_environment(tmp_path, stage)
 
 	result = subprocess.run(
@@ -519,19 +576,26 @@ def test_failed_pg_dump_leaves_no_verifiable_dump(tmp_path):
 	)
 
 	assert result.returncode != 0
-	assert not (stage / 'postgres.dump.zst').exists()
+	assert not (tmp_path / 'dump' / 'postgres.dump.zst.enc').exists()
 	verify = subprocess.run(
 		[DATABASE_BACKUP_REMOTE], env={**env, 'SSH_ORIGINAL_COMMAND': 'verify'}, capture_output=True, check=False
 	)
 	assert verify.returncode != 0
 
 
-def test_stage_helpers_share_the_default_stage():
+@pytest.mark.parametrize(
+	('variable', 'expected'),
+	[
+		('DEADTREES_DB_BACKUP_STAGE', '/home/dendro/.deadtrees-db-backup-stage'),
+		('DEADTREES_DB_BACKUP_DUMP_DIR', '/data/.deadtrees-db-backup-dump'),
+	],
+)
+def test_stage_helpers_share_the_default_paths(variable, expected):
 	defaults = {
-		helper.name: re.search(r'DEADTREES_DB_BACKUP_STAGE:-([^}]+)\}', helper.read_text()).group(1)
+		helper.name: re.search(variable + r':-([^}]+)\}', helper.read_text()).group(1)
 		for helper in (DATABASE_BACKUP_REMOTE, DATABASE_BACKUP_REMOTE_HOLIDAY, DATABASE_BACKUP_STREAM)
 	}
-	assert set(defaults.values()) == {'/home/dendro/.deadtrees-db-backup-stage'}, defaults
+	assert set(defaults.values()) == {expected}, defaults
 
 
 def test_stream_helper_denies_lifecycle_commands(tmp_path):
@@ -877,9 +941,7 @@ exit 0
 
 
 def test_holiday_remote_helper_keeps_legacy_stream_local_contract(tmp_path):
-	stage = tmp_path / 'stage'
-	stage.mkdir()
-	(stage / 'postgres.dump.zst').write_bytes(_zstd(b'dump-bytes'))
+	stage, dump_dir = _staged_dump(tmp_path, _zstd(b'dump-bytes'))
 	docker = tmp_path / 'docker'
 	docker_marker = tmp_path / 'docker-ran'
 	_write_executable(docker, '#!/usr/bin/env bash\ntouch "$FAKE_DOCKER_MARKER"\n')
@@ -887,6 +949,7 @@ def test_holiday_remote_helper_keeps_legacy_stream_local_contract(tmp_path):
 		**os.environ,
 		'DEADTREES_DOCKER_BIN': str(docker),
 		'DEADTREES_DB_BACKUP_STAGE': str(stage),
+		'DEADTREES_DB_BACKUP_DUMP_DIR': str(dump_dir),
 		'SSH_ORIGINAL_COMMAND': 'stream-local',
 		'FAKE_DOCKER_MARKER': str(docker_marker),
 	}
@@ -899,10 +962,12 @@ def test_holiday_remote_helper_keeps_legacy_stream_local_contract(tmp_path):
 
 
 def test_holiday_remote_helper_requires_release_before_cleanup(tmp_path):
-	stage = tmp_path / 'stage'
-	stage.mkdir()
-	(stage / 'postgres.dump.zst').write_bytes(_zstd(b'dump-bytes'))
-	base_env = {**os.environ, 'DEADTREES_DB_BACKUP_STAGE': str(stage)}
+	stage, dump_dir = _staged_dump(tmp_path, _zstd(b'dump-bytes'))
+	base_env = {
+		**os.environ,
+		'DEADTREES_DB_BACKUP_STAGE': str(stage),
+		'DEADTREES_DB_BACKUP_DUMP_DIR': str(dump_dir),
+	}
 
 	def run(command: str) -> subprocess.CompletedProcess[str]:
 		return subprocess.run(
@@ -918,10 +983,12 @@ def test_holiday_remote_helper_requires_release_before_cleanup(tmp_path):
 		assert run('status').stdout.endswith('preserved\n')
 	assert run('prepare').returncode == 78
 	assert run('cleanup').returncode == 78
-	assert (stage / 'postgres.dump.zst').exists()
+	assert (dump_dir / 'postgres.dump.zst.enc').exists()
+	assert (stage / 'dump.key').exists()
 	assert run('release').returncode == 0
 	assert run('cleanup').returncode == 0
 	assert not stage.exists()
+	assert not dump_dir.exists()
 	assert run('status').stdout == 'absent\n'
 
 
